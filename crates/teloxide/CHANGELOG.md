@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The facade re-exports checked UTF-16 offset mapping and strict entity
+  parsing from core. Existing best-effort parsing is unchanged.
+
 - Add opt-in Axum webhook registration helpers with explicit `allowed_updates`.
   Existing registration helpers still preserve Telegram's prior subscription.
 

@@ -683,7 +683,9 @@ converts valid ranges and returns the first malformed range as an
 overflowed, out-of-bounds, and surrogate-splitting ranges.
 
 The existing `MessageEntityRef::parse` remains best-effort: it skips ranges
-that cannot be mapped and retains its historical empty-entity behavior. Use
+that cannot be mapped and retains its historical empty-entity behavior.
+The checked APIs are also available through the facade as
+`telorite::types::Utf16OffsetMap` and `telorite::types::MessageEntityRef::parse_checked`. Use
 `parse_checked` when malformed input must be reported rather than ignored.
 
 #### Outbound window deadlines

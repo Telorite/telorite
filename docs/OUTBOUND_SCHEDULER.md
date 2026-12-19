@@ -209,7 +209,10 @@ request. A caller that proves no request started may report `NoRequest`; that
 explicit local no-op completion refunds the exact grant accounting. For
 each refunded window, the scheduler wakes its still-waiting owner first;
 otherwise it recalculates when the next live parked ticket fits without
-reordering the parked queue. Cancelling a waiting job consumes nothing.
+reordering the parked queue. It also rechecks owners of other windows
+whose deadlines depended on the refunded budget. The first blocking
+window still owns the reservation. Cancelling a waiting job consumes
+nothing.
 
 ## Cancellation and permit lifecycle
 

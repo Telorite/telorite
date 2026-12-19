@@ -229,3 +229,159 @@ async fn refund_of_only_debit_wakes_parked_job_even_if_window_state_is_reclaimed
         }
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn foreign_window_refund_rearms_owner_at_remaining_deadline() {
+    for class_short in [false, true] {
+        for class_long in [false, true] {
+            for refunded in [false, true] {
+                for different_refund_class in [false, true] {
+                    if class_long && different_refund_class {
+                        continue; // a different class never contributed to this
+                                  // class-chat window
+                    }
+                    let class = OutboundClass::new(0);
+                    let mut settings = OutboundSettings::default();
+                    let mut class_limits = OutboundClassLimits::default();
+                    let short = Duration::from_secs(5);
+                    let long = Duration::from_secs(60);
+                    if class_short {
+                        class_limits.global.push(OutboundClassWindowLimit::new(class, 2, short));
+                    } else {
+                        settings.limits.global.push(WindowLimit::new(2, short));
+                    }
+                    if class_long {
+                        class_limits.chat.push(OutboundClassWindowLimit::new(class, 1, long));
+                    } else {
+                        settings.limits.chat.push(WindowLimit::new(1, long));
+                    }
+                    let queue =
+                        OutboundQueue::new_spawn_with_class_limits(settings, class_limits).unwrap();
+                    let handle = queue.handle();
+                    let meta = |chat| OutboundMetadata {
+                        scope: OutboundScope::Chat(OutboundChatKey::id(chat)),
+                        class,
+                        priority: OutboundPriority::HIGHEST,
+                        weight: NonZeroU32::MIN,
+                    };
+                    let base = Instant::now();
+                    let old_class =
+                        if different_refund_class { OutboundClass::new(1) } else { class };
+                    let old = handle
+                        .acquire(OutboundMetadata { class: old_class, ..meta(1) })
+                        .await
+                        .unwrap();
+                    advance(Duration::from_secs(6)).await;
+                    for chat in [2, 3] {
+                        handle
+                            .acquire(meta(chat))
+                            .await
+                            .unwrap()
+                            .complete(OutboundCompletion::Success);
+                    }
+                    let lane = handle.serial_lane();
+                    let mut waiting = lane.acquire(meta(1));
+                    assert!(futures::poll!(&mut waiting).is_pending());
+                    // Enqueue and snapshots use distinct actor channels.
+                    for _ in 0..100 {
+                        if handle.snapshot().await.unwrap().pending == 1 {
+                            break;
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                    assert_eq!(handle.snapshot().await.unwrap().pending, 1);
+
+                    advance(Duration::from_secs(1)).await;
+                    old.complete(if refunded {
+                        OutboundCompletion::NoRequest
+                    } else {
+                        OutboundCompletion::Success
+                    });
+
+                    // No candidate may be granted while the short debits from
+                    // t=6 are still live. The long debit from t=0 is the only
+                    // refundable one: its short debit has already expired.
+                    advance(Duration::from_secs(3)).await;
+                    assert!(futures::poll!(&mut waiting).is_pending());
+                    let selected =
+                        timeout(Duration::from_secs(51), waiting).await.unwrap().unwrap();
+                    selected.complete(OutboundCompletion::Success);
+                    assert_eq!(
+                        base.elapsed(),
+                        Duration::from_secs(if refunded { 11 } else { 60 }),
+                        "class_short={class_short}, class_long={class_long}, refunded={refunded}, \
+                         different_refund_class={different_refund_class}"
+                    );
+                    let grant_at = Instant::now();
+                    handle.acquire(meta(4)).await.unwrap().complete(OutboundCompletion::Success);
+                    // The selected owner had no parked peers. It cannot leave a
+                    // stale primary hold behind after an early grant.
+                    assert_eq!(grant_at.elapsed(), Duration::ZERO);
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn foreign_class_refund_rearms_an_owner_in_the_ordinary_window() {
+    for per_chat in [false, true] {
+        for refunded in [false, true] {
+            let class = OutboundClass::new(0);
+            let short = WindowLimit::new(2, Duration::from_secs(5));
+            let long = OutboundClassWindowLimit::new(class, 1, Duration::from_secs(60));
+            let mut settings = OutboundSettings::default();
+            let mut class_limits = OutboundClassLimits::default();
+            if per_chat {
+                settings.limits.chat.push(short);
+                class_limits.chat.push(long);
+            } else {
+                settings.limits.global.push(short);
+                class_limits.global.push(long);
+            }
+            let queue = OutboundQueue::new_spawn_with_class_limits(settings, class_limits).unwrap();
+            let handle = queue.handle();
+            let meta = |class| OutboundMetadata {
+                scope: if per_chat {
+                    OutboundScope::Chat(OutboundChatKey::id(1))
+                } else {
+                    OutboundScope::Global
+                },
+                class,
+                priority: OutboundPriority::HIGHEST,
+                weight: NonZeroU32::MIN,
+            };
+            let base = Instant::now();
+            let old = handle.acquire(meta(class)).await.unwrap();
+            advance(Duration::from_secs(6)).await;
+            let other_class = OutboundClass::new(1);
+            for _ in 0..2 {
+                handle
+                    .acquire(meta(other_class))
+                    .await
+                    .unwrap()
+                    .complete(OutboundCompletion::Success);
+            }
+            let mut waiting = handle.acquire(meta(class));
+            assert!(futures::poll!(&mut waiting).is_pending());
+            // Enqueue and snapshots use distinct actor channels.
+            for _ in 0..100 {
+                if handle.snapshot().await.unwrap().pending == 1 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(handle.snapshot().await.unwrap().pending, 1);
+            advance(Duration::from_secs(1)).await;
+            old.complete(if refunded {
+                OutboundCompletion::NoRequest
+            } else {
+                OutboundCompletion::Success
+            });
+            advance(Duration::from_secs(3)).await;
+            assert!(futures::poll!(&mut waiting).is_pending());
+            waiting.await.unwrap().complete(OutboundCompletion::Success);
+            assert_eq!(base.elapsed(), Duration::from_secs(if refunded { 11 } else { 60 }));
+        }
+    }
+}

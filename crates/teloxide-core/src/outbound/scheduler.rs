@@ -1429,6 +1429,60 @@ impl SchedulerState {
         }
     }
 
+    /// Rechecks owners whose primary reservation is earlier in admission
+    /// order than the refunded window. The blocked deadline is the maximum
+    /// of all applicable windows, not just the one the owner reserved.
+    fn rearm_foreign_reservation_owners(&mut self, refunded: &WindowRef, now: Instant) {
+        let affected = |window: &WindowRef| {
+            let Some(job) = self
+                .reservations
+                .get(window)
+                .and_then(|reservation| reservation.owner_job)
+                .and_then(|job| self.jobs.get(&job))
+            else {
+                return false;
+            };
+            job.reservation_owner.as_ref() == Some(window)
+                && match refunded {
+                    WindowRef::Global => false,
+                    WindowRef::ClassGlobal(class) => job.meta.class == *class,
+                    WindowRef::Chat(chat) => job.meta.scope.chat_key() == Some(chat),
+                    WindowRef::ClassChat(chat, class) => {
+                        job.meta.scope.chat_key() == Some(chat) && job.meta.class == *class
+                    }
+                }
+        };
+        let mut rearm = Vec::new();
+        if !matches!(refunded, WindowRef::Global) && affected(&WindowRef::Global) {
+            rearm.push(WindowRef::Global);
+        }
+        match refunded {
+            WindowRef::Global | WindowRef::ClassGlobal(_) => {}
+            WindowRef::Chat(_) => {
+                // A chat debit is shared across classes. Only configured
+                // class-global keys can hold a foreign owner here; there is
+                // no backlog, blocked-heap or per-chat reservation scan.
+                rearm.extend(
+                    self.class_global_windows
+                        .keys()
+                        .copied()
+                        .map(WindowRef::ClassGlobal)
+                        .filter(affected),
+                );
+            }
+            WindowRef::ClassChat(chat, class) => {
+                rearm.extend(
+                    [WindowRef::ClassGlobal(*class), WindowRef::Chat(chat.clone())]
+                        .into_iter()
+                        .filter(affected),
+                );
+            }
+        }
+        for window in rearm {
+            self.rearm_reservation_owner(&window, now);
+        }
+    }
+
     /// Rebuilds the blocked heap when stale entries dominate, so that a
     /// hot latest-wins slot cannot grow the heap without bound while a
     /// long penalty or window keeps the slot blocked.
@@ -1588,6 +1642,15 @@ impl SchedulerState {
             let window = window.clone();
             let until = {
                 let Some(reservation) = self.reservations.get(&window) else { continue };
+                // A foreign refund can let the selected owner leave before
+                // the old hold expires. If nobody remains to protect, retire
+                // the hold rather than trapping the next new arrival.
+                if reservation.stale == reservation.queue.len()
+                    && reservation.owner_job.is_none_or(|id| !self.jobs.contains_key(&id))
+                {
+                    self.reservations.remove(&window);
+                    continue;
+                }
                 let Some(weight) = reservation.queue.iter().find_map(|id| {
                     let job = self.jobs.get(id)?;
                     (job.parked_in.as_ref() == Some(&window)).then_some(job.meta.weight.get())
@@ -2272,6 +2335,7 @@ impl SchedulerState {
                 // is no longer waiting, recalculate the first live ticket's
                 // deadline without releasing or reshuffling its FIFO.
                 self.rearm_reservation_owner(&window, now);
+                self.rearm_foreign_reservation_owners(&window, now);
                 if self.reservations.get(&window).is_some_and(|reservation| {
                     reservation.owner_job.is_none_or(|id| !self.jobs.contains_key(&id))
                 }) {

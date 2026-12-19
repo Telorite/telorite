@@ -4257,7 +4257,7 @@ checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
 
 [[package]]
 name = "telorite"
-version = "0.21.0-rc.2"
+version = "0.21.0-rc.3"
 dependencies = [
  "axum",
  "chrono",
@@ -4314,7 +4314,7 @@ dependencies = [
 
 [[package]]
 name = "telorite-core"
-version = "0.17.0-rc.3"
+version = "0.17.0-rc.4"
 dependencies = [
  "aho-corasick",
  "bitflags",
@@ -4363,7 +4363,7 @@ checksum = "7ff7d9952e4710756ca5c09d718105e5de5bac68e12b099d1b83a406d532a4fd"
 
 [[package]]
 name = "telorite-macros"
-version = "0.11.2-rc.1"
+version = "0.11.2-rc.2"
 dependencies = [
  "heck",
  "proc-macro-crate",

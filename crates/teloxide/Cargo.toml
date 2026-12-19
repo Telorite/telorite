@@ -1,6 +1,6 @@
 [package]
 name = "telorite"
-version = "0.21.0-rc.2"
+version = "0.21.0-rc.3"
 description = "An elegant Telegram bots framework for Rust"
 
 rust-version.workspace = true
@@ -128,10 +128,10 @@ full = [
 
 [dependencies]
 # Keep workspace paths for local builds and versions for crates.io publishing.
-teloxide-core = { package = "telorite-core", path = "../teloxide-core", version = "0.17.0-rc.3", default-features = false }
+teloxide-core = { package = "telorite-core", path = "../teloxide-core", version = "0.17.0-rc.4", default-features = false }
 teloxide-renderer = { package = "telorite-renderer", path = "../teloxide-renderer", version = "0.1.0" }
 teloxide-url = { package = "telorite-url", path = "../teloxide-url", version = "0.1.0" }
-teloxide-macros = { package = "telorite-macros", path = "../teloxide-macros", version = "0.11.2-rc.1", optional = true }
+teloxide-macros = { package = "telorite-macros", path = "../teloxide-macros", version = "0.11.2-rc.2", optional = true }
 
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }

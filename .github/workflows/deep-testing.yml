@@ -192,10 +192,15 @@ jobs:
           retention-days: 14
 
   mutants-teloxide-url:
+    name: mutants-teloxide-url (${{ matrix.source }})
     if: github.event_name != 'pull_request' || github.base_ref == 'master'
     runs-on: ubuntu-26.04
     # Leaf mutation run is report-oriented until the missed set is burned
-    # down (see crates/teloxide-url/SPEC.md); artifacts always upload.
+    # down (see crates/teloxide-url/SPEC.md). Keep a result per source.
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [telegram, extract]
     timeout-minutes: 120
     continue-on-error: true
     steps:
@@ -215,17 +220,16 @@ jobs:
         run: echo "RUSTFMT=$(rustup which --toolchain nightly-2025-06-12 rustfmt)" >> "$GITHUB_ENV"
       - name: Install mutation runner
         run: cargo +stable install cargo-mutants --locked
-      - name: Mutate teloxide-url telegram classification and builders
+      - name: Mutate teloxide-url ${{ matrix.source }}.rs
+        env:
+          MUTATION_FILE: crates/teloxide-url/src/${{ matrix.source }}.rs
         run: |
-          cargo +stable mutants -p telorite-url --file crates/teloxide-url/src/telegram.rs --timeout 120 -- --lib --tests
-      - name: Mutate teloxide-url extraction scanner
-        run: |
-          cargo +stable mutants -p telorite-url --file crates/teloxide-url/src/extract.rs --timeout 120 -- --lib --tests
+          cargo +stable mutants -p telorite-url --file "$MUTATION_FILE" --timeout 120 -- --lib --tests
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: mutation-results-teloxide-url
+          name: mutation-results-teloxide-url-${{ matrix.source }}
           path: mutants.out/
           if-no-files-found: ignore
           retention-days: 14

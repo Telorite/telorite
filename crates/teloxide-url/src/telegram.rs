@@ -1022,6 +1022,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn path_percent_decodes_complete_escapes_once() {
+        for (path, username) in
+            [("alice%32", "alice2"), ("alice%5fbob", "alice_bob"), ("%41lice%5Fbob", "alice_bob")]
+        {
+            assert_eq!(
+                parse_telegram_link(&format!("https://t.me/{path}")),
+                Some(TelegramLink::Profile { username: username.into() }),
+                "{path}"
+            );
+        }
+        for (path, route) in [("alice%2532", "alice%32"), ("caf%C3%A9", "café"), ("café", "café")]
+        {
+            assert_eq!(
+                parse_telegram_link(&format!("https://t.me/{path}")),
+                Some(TelegramLink::Other { route: route.into() }),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn path_preserves_incomplete_or_nonhex_escapes() {
+        for (path, route) in [
+            ("alice%", "alice%"),
+            ("alice%2", "alice%2"),
+            ("alice%2G", "alice%2G"),
+            ("alice%G2", "alice%G2"),
+            ("ali%63e%2", "alice%2"),
+        ] {
+            for raw in [format!("https://t.me/{path}"), format!("https://t.me/{path}?start=demo")] {
+                assert_eq!(
+                    parse_telegram_link(&raw),
+                    Some(TelegramLink::Other { route: route.into() }),
+                    "{raw}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn private_chat_ids_are_only_calculated_from_c_routes() {
         assert_eq!(
             parse_telegram_link("t.me/c/123456/789"),

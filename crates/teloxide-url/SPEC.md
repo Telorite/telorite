@@ -317,9 +317,10 @@ the "fuzz hard locally, light in CI" policy):
   already implied by a later check); builder rejection branches covered
   by the suites above were added from the first triage. A report-oriented
   `mutants-teloxide-url` job in `deep-testing.yml` (same non-PR/master
-  gating as the existing mutant jobs) re-runs telegram/extract mutation
-  and uploads results; burning the equivalent-mutant tail down is
-  follow-up work, tracked here rather than hidden.
+  gating as the existing mutant jobs) runs telegram and extract as
+  independent lanes with separate results and artifacts when available.
+  Burning the equivalent-mutant tail down is follow-up work, tracked
+  here rather than hidden.
 
 Lane 2 disposition (typed internal links via
 `LinkManager::get_message_link_info`): the public entry point does not

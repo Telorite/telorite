@@ -46,11 +46,46 @@ impl<S> SqliteStorage<S> {
     /// The special path `":memory:"` opens a separate in-memory database.
     /// All other paths are literal filenames: `file:` does not enable URI
     /// mode, and `state%20backup.sqlite` differs from `state backup.sqlite`.
+    ///
+    /// When upgrading an existing deployment, prefer [`Self::open_existing`]
+    /// with the verified filesystem path to avoid accidentally creating a
+    /// second database from a legacy connection-URL spelling.
     pub async fn open(
         path: &str,
         serializer: S,
     ) -> Result<Arc<Self>, SqliteStorageError<Infallible>> {
+        Self::open_inner(path, serializer, true).await
+    }
+
+    /// Opens an existing on-disk dialogue database without creating a new file.
+    ///
+    /// Paths are interpreted literally, as in [`Self::open`]. Pass the actual
+    /// filesystem path when upgrading from a version that interpreted the
+    /// argument as part of a SQLite connection URL. This method checks for
+    /// the dialogue table before applying storage migrations, but it does not
+    /// verify that the file holds the expected application's rows.
+    ///
+    /// Returns an error if the path is `":memory:"`, if the file cannot be
+    /// opened, or if its dialogue table or required columns are missing.
+    pub async fn open_existing(
+        path: &str,
+        serializer: S,
+    ) -> Result<Arc<Self>, SqliteStorageError<Infallible>> {
+        Self::open_inner(path, serializer, false).await
+    }
+
+    async fn open_inner(
+        path: &str,
+        serializer: S,
+        create_if_missing: bool,
+    ) -> Result<Arc<Self>, SqliteStorageError<Infallible>> {
         let options = match classify_sqlite_path(path.as_bytes()) {
+            SqlitePathKind::Memory if !create_if_missing => {
+                return Err(sqlx::Error::InvalidArgument(
+                    "opening an existing dialogue database requires a filesystem path".into(),
+                )
+                .into());
+            }
             SqlitePathKind::Memory => {
                 // Keep SQLx's unique, shared in-memory database for each pool.
                 "sqlite::memory:?mode=rwc".parse()?
@@ -58,15 +93,32 @@ impl<S> SqliteStorage<S> {
             SqlitePathKind::FilePrefix => {
                 // Keep a literal `file:` prefix out of SQLite's URI position.
                 SqliteConnectOptions::new()
-                    .create_if_missing(true)
+                    .create_if_missing(create_if_missing)
                     .filename(Path::new(".").join(path))
             }
             SqlitePathKind::Literal => {
-                SqliteConnectOptions::new().create_if_missing(true).filename(path)
+                SqliteConnectOptions::new().create_if_missing(create_if_missing).filename(path)
             }
         };
         let pool = SqlitePool::connect_with(options).await?;
         let mut migration = pool.begin().await?;
+        if !create_if_missing {
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = \
+                 'teloxide_dialogues' COLLATE NOCASE)",
+            )
+            .fetch_one(&mut *migration)
+            .await?;
+            if !exists {
+                return Err(sqlx::Error::InvalidArgument(
+                    "existing SQLite database does not contain the teloxide_dialogues table".into(),
+                )
+                .into());
+            }
+            sqlx::query("SELECT chat_id, dialogue FROM main.teloxide_dialogues LIMIT 0")
+                .execute(&mut *migration)
+                .await?;
+        }
         sqlx::query(
             "
 CREATE TABLE IF NOT EXISTS teloxide_dialogues (
@@ -460,6 +512,103 @@ where
 mod tests {
     use super::*;
     use crate::serializer::Json;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn open_existing_preserves_verified_legacy_database_paths() {
+        let directory = temp_db_path("existing-paths");
+        std::fs::create_dir(&directory).unwrap();
+
+        // Old spellings and the files 0.20 actually selected, corroborated
+        // by independent historical-binary fixtures. Only the original
+        // dialogue table is seeded before the upgrade.
+        for (old, actual) in [
+            (format!("{directory}/state%20backup.sqlite"), "state backup.sqlite"),
+            (format!("{directory}/state%23backup.sqlite"), "state#backup.sqlite"),
+            (format!("{directory}/%D1%82%D0%B5%D1%81%D1%82.sqlite"), "тест.sqlite"),
+            (format!("{directory}/state%25backup.sqlite"), "state%backup.sqlite"),
+            (format!("file:{directory}/state.sqlite"), "state.sqlite"),
+        ] {
+            let actual = format!("{directory}/{actual}");
+            let pool = SqlitePool::connect_with(
+                SqliteConnectOptions::new().create_if_missing(true).filename(&actual),
+            )
+            .await
+            .unwrap();
+            sqlx::query(
+                "CREATE TABLE teloxide_dialogues (chat_id BIGINT PRIMARY KEY, dialogue BLOB NOT \
+                 NULL)",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query("INSERT INTO teloxide_dialogues VALUES (42, ?)")
+                .bind(br#""legacy value""#.as_slice())
+                .execute(&pool)
+                .await
+                .unwrap();
+            pool.close().await;
+
+            assert!(SqliteStorage::open_existing(&old, Json).await.is_err(), "{old}");
+            assert!(!Path::new(&old).exists(), "unexpected second database: {old}");
+            let storage = SqliteStorage::open_existing(&actual, Json).await.unwrap();
+            let value: Option<String> = storage.clone().get_dialogue(ChatId(42)).await.unwrap();
+            assert_eq!(value.as_deref(), Some("legacy value"));
+            storage.pool.close().await;
+        }
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 5);
+
+        // A running 0.21 application might already have made the alternate
+        // literal file. Never infer which one should win.
+        let alternate = format!("{directory}/state%20backup.sqlite");
+        let storage = SqliteStorage::open(&alternate, Json).await.unwrap();
+        storage.clone().update_dialogue(ChatId(42), "alternate value".to_owned()).await.unwrap();
+        storage.pool.close().await;
+        for (name, expected) in
+            [("state%20backup.sqlite", "alternate value"), ("state backup.sqlite", "legacy value")]
+        {
+            let storage =
+                SqliteStorage::open_existing(&format!("{directory}/{name}"), Json).await.unwrap();
+            let value: Option<String> = storage.clone().get_dialogue(ChatId(42)).await.unwrap();
+            assert_eq!(value.as_deref(), Some(expected));
+            storage.pool.close().await;
+        }
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn open_existing_refuses_new_and_unrelated_files() {
+        assert!(SqliteStorage::open_existing(":memory:", Json).await.is_err());
+        let path = temp_db_path("unrelated-existing");
+        assert!(SqliteStorage::open_existing(&path, Json).await.is_err());
+        assert!(!Path::new(&path).exists());
+
+        std::fs::File::create_new(&path).unwrap();
+        assert!(SqliteStorage::open_existing(&path, Json).await.is_err());
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+
+        let pool =
+            SqlitePool::connect_with(SqliteConnectOptions::new().filename(&path)).await.unwrap();
+        sqlx::query("CREATE TABLE teloxide_dialogues (chat_id BIGINT PRIMARY KEY)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        let before = std::fs::read(&path).unwrap();
+        assert!(SqliteStorage::open_existing(&path, Json).await.is_err());
+        assert!(std::fs::read(&path).unwrap() == before, "wrong schema was modified");
+        std::fs::remove_file(&path).unwrap();
+
+        // The normal open constructor can still create an explicit literal
+        // name, including a percent escape that would once have been decoded.
+        let literal = temp_db_path("explicit-%20-literal");
+        let storage = SqliteStorage::open(&literal, Json).await.unwrap();
+        storage.pool.close().await;
+        assert!(Path::new(&literal).is_file());
+        let storage = SqliteStorage::open_existing(&literal, Json).await.unwrap();
+        storage.pool.close().await;
+        std::fs::remove_file(&literal).unwrap();
+    }
 
     #[tokio::test]
     async fn stale_decode_observation_uses_first_error_and_preserves_winner() {

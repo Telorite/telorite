@@ -10,6 +10,33 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### SQLite dialogue databases: verify the existing file before upgrading
+
+The 0.20 `SqliteStorage::open` interpreted its argument as part of a SQLite
+connection URL. 0.21 interprets it as a literal filesystem path: for example,
+`state%20backup.sqlite` can now refer to a different file than
+`state backup.sqlite`, and `file:state.sqlite` does not mean `state.sqlite`.
+An unchanged setting can therefore create a second, empty database when
+passed to `open`.
+
+1. Identify the actual database opened by your 0.20 deployment (for example
+   with SQLite's `PRAGMA database_list` on its live connection). Record the
+   absolute path and verify known dialogue records. Do not blanket-decode
+   percent escapes or strip prefixes from configuration values.
+2. Stop writers and take a consistent SQLite backup before switching. Test
+   the 0.21 application against a copy first. Do not have the two versions
+   write concurrently during the upgrade.
+3. Point 0.21 at the verified absolute path and use
+   `SqliteStorage::open_existing(path, serializer)`. This refuses a missing
+   file or a database without the dialogue table instead of initializing an
+   empty one. Confirm known records before resuming writes. If both filenames
+   already exist, inspect the data before deciding which to keep; neither
+   method chooses or combines files for you.
+
+This verifies file selection, not the application's serialized dialogue
+schema. Use the same compatible serializer and follow any state-schema
+migration separately.
+
 ### Message nesting and size
 
 No migration is required: the public `Message` types and fields are unchanged,

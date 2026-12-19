@@ -324,6 +324,22 @@ pub(crate) fn validate_set_game_score_inline(
     validate_game_score_value(payload.score)
 }
 
+/// The server only parses this optional list when access is restricted.
+pub(crate) fn validate_set_managed_bot_access_settings(
+    payload: &crate::payloads::SetManagedBotAccessSettings,
+) -> Result<(), RequestValidationError> {
+    const MAX_ADDED_USER_IDS: usize = 10;
+    if payload.is_access_restricted
+        && payload.added_user_ids.as_ref().is_some_and(|ids| ids.len() > MAX_ADDED_USER_IDS)
+    {
+        return Err(RequestValidationError::InvalidValue {
+            path: RequestFieldPath::field("added_user_ids"),
+            reason: InvalidValueReason::MustBeInRange { min: 0, max: MAX_ADDED_USER_IDS },
+        });
+    }
+    Ok(())
+}
+
 /// Validate the only locally checkable numeric constraint of setMySettings.
 /// The API allows 0 to disable feedback or 1, 10, 100 and 1000.
 pub(crate) fn validate_set_my_settings(

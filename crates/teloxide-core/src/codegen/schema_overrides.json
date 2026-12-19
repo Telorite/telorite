@@ -2021,7 +2021,8 @@
     }
    },
    "tg_category": "Available methods",
-   "tg_doc": "https://core.telegram.org/bots/api#setmanagedbotaccesssettings"
+   "tg_doc": "https://core.telegram.org/bots/api#setmanagedbotaccesssettings",
+   "validation": "crate::requests::validation::validate_set_managed_bot_access_settings"
   },
   "setMessageReaction": {
    "param_ty": {

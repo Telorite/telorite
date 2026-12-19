@@ -37,6 +37,21 @@ This verifies file selection, not the application's serialized dialogue
 schema. Use the same compatible serializer and follow any state-schema
 migration separately.
 
+### Dialogue entry and local file streaming
+
+`TELOXIDE_DIALOGUE_BEHAVIOUR=default` no longer replaces state following a
+backend read error or a failed initial write. Dialogue entry logs the failure
+and skips the update. A decode failure can reset the observed state only when
+the backend supports conditional replacement; backends without that support
+leave unreadable rows untouched.
+
+`Bot::download_file_stream` still uses HTTP and reports `reqwest::Error`,
+including when the Bot API server is local. For native local streaming,
+open the file using your application's trusted filesystem policy, then pass
+the opened handle to [`telorite::net::stream_local_file`](crates/teloxide-core/src/net/download.rs).
+The helper never resolves a Bot API response path automatically and reports
+I/O errors separately.
+
 ### Message nesting and size
 
 No migration is required: the public `Message` types and fields are unchanged,

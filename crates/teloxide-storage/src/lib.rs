@@ -210,9 +210,12 @@ pub trait Storage<D> {
     ///
     /// The default implementation returns
     /// [`DialogueRecovery::Unsupported`]: plain `Storage` has no
-    /// conditional-write primitive, and callers must not fall back to
-    /// a blind upsert on that outcome. Implementations must make the
-    /// version comparison and the write one indivisible operation on
+    /// conditional-write primitive. Never upsert after an undecodable
+    /// observation. After a confirmed miss, the framework's dialogue
+    /// entry retains its one legacy non-atomic write for backends that
+    /// return `Unsupported`; callers that need atomic initialization
+    /// must handle `Unsupported` without writing. Implementations must make
+    /// the version comparison and the write one indivisible operation on
     /// the key (including across connections); a read-then-write
     /// implementation violates this contract. The version token must
     /// distinguish delete→recreate even when the stored bytes are

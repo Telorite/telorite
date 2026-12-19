@@ -353,7 +353,7 @@
   "createInvoiceLink": {
    "param_ty": {
     "max_tip_amount": {
-     "Option": "u32"
+     "Option": "u64"
     },
     "photo_height": {
      "Option": "u32"
@@ -371,7 +371,7 @@
     },
     "suggested_tip_amounts": {
      "Option": {
-      "ArrayOf": "u32"
+      "ArrayOf": "u64"
      }
     }
    },
@@ -1454,7 +1454,7 @@
      }
     },
     "max_tip_amount": {
-     "Option": "u32"
+     "Option": "u64"
     },
     "message_thread_id": {
      "Option": {
@@ -1472,7 +1472,7 @@
     },
     "suggested_tip_amounts": {
      "Option": {
-      "ArrayOf": "u32"
+      "ArrayOf": "u64"
      }
     }
    },

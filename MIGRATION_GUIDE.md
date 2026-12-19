@@ -288,9 +288,27 @@ should use `u32::try_from(payment.total_amount)` and handle overflow.
 
 JSON and RON still use numbers. The wire range is `0..=9_007_199_254_740_991`
 (nonnegative TDLib int53); it is not a per-currency limit. Negative totals and
-out-of-range values are rejected, without clamping. Invoice tip fields and
-request builders are unchanged. See [BC-021-04](docs/releases/0.21-api-decisions.md#bc-021-04-invoice-and-payment-totals-sendinvoicecreateinvoicelink-tips-input-invoice-requester-adaptors)
+out-of-range values are rejected, without clamping. See [BC-021-04](docs/releases/0.21-api-decisions.md#bc-021-04-invoice-and-payment-totals-sendinvoicecreateinvoicelink-tips-input-invoice-requester-adaptors)
 and the [pinned TDLib schema](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/generate/scheme/td_api.tl).
+
+### teloxide-core — wider invoice tip amounts
+
+`SendInvoice`, `CreateInvoiceLink`, and `InputMessageContentInvoice`
+use `u64` for `max_tip_amount` and for elements of `suggested_tip_amounts`.
+If a variable is typed `u32`, use `.max_tip_amount(u64::from(cents))`.
+For a `Vec<u32>`, use `.suggested_tip_amounts(tips.into_iter().map(u64::from))`.
+Likewise widen typed fields in struct literals. Unannotated integer literals
+normally need no change. JSON and CBOR preserve existing nonnegative numbers
+in these fields; the new representation does not change currency or provider
+limits, or enable tips for Telegram Stars.
+
+Unversioned Bincode is not a width-neutral interchange format. Fixed-width
+encodings of a nested invoice with present tip fields used four bytes per
+value and now use eight. Do not reopen an existing Bincode store containing
+these DTOs as if the schema were unchanged. Read it with the original type
+and settings, widen the values, and rewrite into a new or versioned store
+before switching. Do not assume compatibility for an entire archive from
+matching bytes under one varint configuration.
 
 ### teloxide-core — private chat content protection
 

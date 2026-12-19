@@ -1077,23 +1077,32 @@
       "compile_detection": "partial",
       "compile_detection_note": "Only explicit Rust API changes are compiler-detectable; wire/runtime behavior needs regressions.",
       "migration": "Handle unknown in downstream matches; explicitly map recognized outbound entities.",
-      "constraints": "Require storage round-trip, renderer text parity, explicit raw if needed; generator/schema changes held for separate approval.",
+      "constraints": "Opaque entity archival and typed outgoing-request rejection are verified for the documented fixtures. Archives preserve semantic fields, not source bytes or JSON lexemes. Producer alignment in #860 is not an approval or proof of arbitrary generator/schema changes.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "Update and entity fixtures preserve the unknown tag, UTF-16 range and extension fields, without losing the text or adjacent known ranges",
+        "ron": "Entity archive round-trips the unknown tag, range and extras; recognized struct and map forms remain covered",
+        "cbor": "Facade archive fixture covers recognized entities and the unknown tag, range and extras",
+        "persistence": "Verified serde archive fixtures only; this does not assert backend migration or original-byte recovery"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "73c261a9fc22312568c6184e7e380ef503ae7b38",
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
-        "behavioral": [],
-        "wire": [],
+        "behavioral": [
+          "crates/teloxide-renderer/src/render.rs: unknown_entity_does_not_change_visible_text_or_known_formatting",
+          "https://github.com/Telorite/telorite/actions/runs/50058376644/job/154322449081"
+        ],
+        "wire": [
+          "crates/teloxide-core/tests/unknown_entity_update.rs: unknown_entity_does_not_discard_update_text_or_neighboring_utf16_ranges",
+          "crates/teloxide-core/tests/unknown_entity_update.rs: typed_requests_reject_unknown_message_entities_before_transport",
+          "crates/teloxide-core/tests/unknown_entity_update.rs: ron_archive_keeps_unknown_tag_range_and_extra_fields",
+          "crates/teloxide/tests/update_serde_contract.rs: message_entities_preserve_kind_and_range_in_cbor_archives"
+        ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 860
     },
     {
       "id": "BC-021-28",

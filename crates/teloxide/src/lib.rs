@@ -3,12 +3,12 @@
 //! your business logic. Currently, version `10.5` of [Telegram Bot API] is
 //! supported.
 //!
-//! For a high-level overview, see [our GitHub repository](https://github.com/teloxide/teloxide).
+//! For a high-level overview, see [our GitHub repository](https://github.com/Telorite/telorite).
 //!
-//! [[`examples/throw_dice.rs`](https://github.com/teloxide/teloxide/blob/master/crates/teloxide/examples/throw_dice.rs)]
+//! [[`examples/throw_dice.rs`](https://github.com/Telorite/telorite/blob/next/crates/teloxide/examples/throw_dice.rs)]
 //! ```no_run
 //! # #[cfg(feature = "ctrlc_handler")]
-//! use teloxide::prelude::*;
+//! use telorite::prelude::*;
 //!
 //! # #[cfg(feature = "ctrlc_handler")]
 //! # #[tokio::main]
@@ -18,7 +18,7 @@
 //!
 //! let bot = Bot::from_env();
 //!
-//! teloxide::repl(bot, |bot: Bot, msg: Message| async move {
+//! telorite::repl(bot, |bot: Bot, msg: Message| async move {
 //!     bot.send_dice(msg.chat.id).await?;
 //!     Ok(())
 //! })
@@ -28,7 +28,7 @@
 //!
 //! <div align="center">
 //!   <kbd>
-//!     <img src=https://github.com/teloxide/teloxide/raw/master/media/throw-dice.gif width=420px />
+//!     <img src=https://raw.githubusercontent.com/Telorite/telorite/next/media/throw-dice.gif width=420px />
 //!   </kbd>
 //! </div>
 //!
@@ -55,7 +55,7 @@
 //! Here is a quick example (filter text message and inject it's text into the
 //! handler function):
 //! ```no_run
-//! use teloxide::{prelude::*, types::User};
+//! use telorite::{prelude::*, types::User};
 //!
 //! pub type Error = Box<dyn std::error::Error + Send + Sync>;
 //!
@@ -91,7 +91,8 @@
 //!        - User is provided by the (1)
 //!        - String is provided by the (2)
 //!     */
-//!     let _ = bot.send_message(format!("Hi! You sent: {message_text}")).chat_id(user.id).await?;
+//!     let chat_id = ChatId::try_from(user.id)?;
+//!     let _ = bot.send_message(format!("Hi! You sent: {message_text}")).chat_id(chat_id).await?;
 //!     Ok(())
 //! }
 //! ```
@@ -107,7 +108,7 @@
 //! [`MessageFilterExt`]: crate::dispatching::MessageFilterExt
 //! [`Update::filter_message`]: crate::dispatching::UpdateFilterExt::filter_message
 //! [`filter_map`]: crate::prelude::Handler::filter_map
-//! [_this guide_]: https://github.com/teloxide/teloxide/blob/master/DPTREE_GUIDE.md
+//! [_this guide_]: https://github.com/Telorite/telorite/blob/next/DPTREE_GUIDE.md
 
 // This hack is used to cancel formatting for a Markdown table. See [1], [2], and [3].
 //
@@ -115,10 +116,9 @@
 // [2]: https://github.com/rust-lang/rustfmt/issues/4787
 // [3]: https://github.com/rust-lang/rust/issues/82768#issuecomment-803935643
 #![cfg_attr(feature = "nightly", cfg_attr(feature = "nightly", doc = include_str!("features.md")))]
-// https://github.com/teloxide/teloxide/raw/master/media/teloxide-logo.svg doesn't work in html_logo_url, I don't know why.
 #![doc(
-    html_logo_url = "https://github.com/teloxide/teloxide/raw/master/media/teloxide-logo.png",
-    html_favicon_url = "https://github.com/teloxide/teloxide/raw/master/teloxide-logo.png"
+    html_logo_url = "https://raw.githubusercontent.com/Telorite/telorite/next/media/teloxide-logo.png",
+    html_favicon_url = "https://raw.githubusercontent.com/Telorite/telorite/next/media/teloxide-logo.png"
 )]
 // To properly build docs of this crate run
 // ```console
@@ -133,10 +133,15 @@
 // https://github.com/rust-lang/rust-clippy/issues/7422
 #![allow(clippy::nonstandard_macro_braces)]
 
+// Proc-macro expansions use the same path in this library and in its examples.
+#[cfg(feature = "macros")]
+extern crate self as telorite;
+
 #[cfg(feature = "ctrlc_handler")]
 pub use repls::{repl, repl_with_listener};
 
 pub mod backoff;
+mod config_limits;
 pub mod dispatching;
 #[cfg(feature = "drafter")]
 pub mod drafter;
@@ -152,6 +157,10 @@ pub mod utils;
 #[doc(inline)]
 pub use teloxide_core::*;
 
+/// Canonical Telegram URL semantics (leaf crate, #215).
+#[doc(inline)]
+pub use teloxide_url;
+
 #[cfg(feature = "macros")]
 pub use teloxide_macros as macros;
 
@@ -159,7 +168,7 @@ pub use dispatching::{filter_command, filter_mention_command};
 pub use dptree::{self, case as handler};
 
 #[cfg(all(feature = "nightly", doctest))]
-#[cfg_attr(feature = "nightly", cfg_attr(feature = "nightly", doc = include_str!("../../../README.md")))]
+#[cfg_attr(feature = "nightly", cfg_attr(feature = "nightly", doc = include_str!("../README.md")))]
 enum ReadmeDocTests {}
 
 use teloxide_core::requests::ResponseResult;

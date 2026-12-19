@@ -7,6 +7,211 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- [**BC**] Preserve the tag and extension fields when archiving unknown
+  message entities; typed Bot requests reject them before transport (#662).
+  See the migration guide for the new unknown-entity match arm.
+
+- [**BC**] Preserve unfamiliar poll response tags in `ReportedPollType`.
+  `SendPoll` still takes the closed `PollType`; see the migration guide
+  for Rust and saved RON response changes (#657).
+
+- Telegram URL semantics centralized in the new `teloxide-url` leaf crate
+  (#215): `Message::url_of`/`comment_url_of`/`url_in_thread_of`,
+  `User::tme_url`, `UserId::url`, `BotFullInfo::tme_url` and `Story::url`
+  now delegate to it, and `types::extract_from_message` /
+  `types::extract_text_entities` expose the typed entity/RichMessage
+  adapter above the leaf. Invalid wire usernames now yield `None` from
+  `User::tme_url`/`Message::url_of` instead of a fabricated link or a
+  parse panic; public signatures and wire formats are unchanged.
+- Add borrowed `TransactionPartnerUserKind` accessors alongside the existing
+  owned getters; the owned getters still clone their payloads.
+
+- Expose `VideoChatEnded::duration`, returning the video chat duration as
+  `Seconds`; the field itself stays private.
+- `AffiliateInfo` fields are public, so downstream crates can inspect the
+  affiliate user/chat, commission, and signed `amount`/`nanostar_amount`
+  refunds without reserializing the object. The wire format is unchanged.
+- Decode the existing `InputMessageContent::Rich` variant without changing
+  the decoding of the other content forms or adding public nested deserializers.
+
+- Add `ChatAction::ChooseSticker`, completing the eleven actions documented for
+  `sendChatAction`. Adding an enum variant is a breaking change for downstream
+  exhaustive matches.
+
+- Preserve unknown message content as opaque `MessageKind::Unknown` data and
+  retain unrecognized top-level fields on common messages through
+  `MessageCommon::api_kwargs`. The new `UnknownMessageContent`,
+  `MessageApiKwargs`/`MessageApiKwargsError` and `MessageCommonMetadata` types
+  expose the opaque payload, extension fields and recognized metadata. Known
+  auxiliary fields accompanying future content discriminators remain opaque
+  with that content.
+- Support paid-media captions, caption entities, and caption positioning through
+  `MediaPaid` and the message getters.
+- Add `UpdateKind::Malformed` and `QuarantinedUpdate` for polling updates whose
+  body is invalid but whose `update_id` is unique and valid. `StoredUpdate`
+  provides a separate versioned persistence format for updates and
+  quarantined payloads; the Telegram `Update` decoder does not accept it.
+- Preserve the legacy top-level `photo` field on `MediaLivePhoto`.
+
+### Changed
+
+- [**BC**] Preserve `has_protected_content` in private `ChatFullInfo` responses.
+  Exhaustive `ChatFullInfoPrivate` literals now need this field; see the migration guide.
+
+- [**BC**] `SetGameScore.chat_id` now uses signed `ChatId` instead of `u32`, preserving negative and wide chat identifiers. Score and inline behavior are unchanged (BC-021-09, #690).
+
+- [**BC**] `ChatId(0)` is now unclassified, aligning with TDLib
+  `DialogId(0)` (`None`, #176): `is_user`/`is_group`/
+  `is_channel_or_supergroup` return `false` and `as_user` returns `None`
+  for `ChatId(0)` (previously `User(0)`). The value still deserializes
+  and serializes as `0`; downstream code relying on
+  `ChatId(0).is_user() == true` must be updated.
+- Outbound rejects unrepresentable rate-window durations without replacing
+  the active limits. Huge RetryAfter deadlines no longer panic or release the
+  penalty early; the timer rechecks without shortening the penalty.
+
+- [**BC**] Outbox rejects unrepresentable lease and retry deadlines with
+  typed errors instead of substituting an immediate deadline. Exhaustive
+  matches must handle the new error variants; no 1 ms lease minimum is added.
+- Guest query results receive the default parse mode at request construction
+  without requiring the inner request to implement `Clone`; a subsequently
+  replaced result is sent as configured by the caller.
+
+- [**BC**] WebhookInfo retains future update tags as ReportedUpdate.
+  Outgoing AllowedUpdate remains strict and Copy.
+
+- [**BC**] `FileMeta.size` is now `Option<u64>`, not `u32`. Handle a missing
+  size as `None` and wrap a supplied size in `Some`. Telegram's documented
+  52-bit file sizes fit exactly; an explicit old `u32::MAX` stays a number.
+- [**BC**] File paths preserve absence. Resolve a usable download path with
+  File::download_path before invoking the transport.
+
+- [**BC**] Widen all three UserRating values to signed 64-bit integers.
+- [**BC**] ChatAdministratorRights requires story booleans and makes the
+  channel direct-message right optional.
+- [**BC**] StickerKind preserves Mask and CustomEmoji tags even when
+  their variant-specific fields are absent.
+
+- [**BC**] Serializing a negative suggested-post TON payout now fails, as
+  decoding one already did. The amount field stays `Option<i64>`.
+
+- [**BC**] StarAmount now compares and hashes by exact nanostars. An omitted
+  fraction equals explicit zero as a collection key; wire fields are unchanged.
+
+- [**BC**] Inbound invoice, pre-checkout, successful-payment and refunded-payment
+  totals now use `u64` and preserve the nonnegative TDLib int53 wire range.
+  Outgoing invoice tip fields and requester signatures are unchanged.
+- [**BC**] Labeled price components now use signed 64-bit amounts. Discount
+  components can be negative; invoice totals and tip rules are unchanged.
+- [**BC**] Order details in pre-checkout and successful-payment objects now
+  use an option; absent details are no longer serialized as an empty object.
+- [**BC**] Remove unused generic parameters from the inline photo thumbnail
+  and location accuracy setters; drop any explicit type argument.
+- Raise MSRV from Rust 1.85 to 1.88; cap `takecell <0.1.2` and
+  `uuid <1.27` (newer releases require Rust 1.96/1.89) so fresh
+  downstream resolution stays within the declared MSRV (#120).
+- Raise workspace MSRV from Rust 1.88 to 1.94, required by the sqlx 0.9
+  upgrade in the sibling `teloxide` crate; `proptest` is uncapped to the
+  1.x line (1.12 requires Rust 1.88).
+- [**BC**] `SuggestedPostPaid::amount` is now `Option<i64>` instead of
+  `Option<u32>`, matching the documented nanotoncoin range up to 10^13. Valid
+  payments above `u32::MAX` no longer fail to decode; struct literals and code
+  that expects `u32` must be updated.
+
+- [**BC**] Add `completed_by_chat` to `ChecklistTask`; direct struct literals
+  must initialize the new field (use `None` when the task was not completed
+  by a chat).
+
+- Recognize all three known getUpdates conflict descriptions:
+  `Conflict: terminated by setWebhook request` gains the additive
+  `ApiError::TerminatedBySetWebhook` variant, and the full
+  webhook-active Conflict form classifies as the existing
+  `ApiError::CantGetUpdates` (legacy short form kept as its Display).
+
+- [**BC**] Add `MessageKind::Unknown` and `MessageCommon::api_kwargs`; exhaustive
+  matches and `MessageCommon` struct literals must account for the new API.
+- [**BC**] Add `caption`, `caption_entities`, and
+  `show_caption_above_media` to `MediaPaid`; direct struct literals must
+  initialize these fields.
+- [**BC**] Add `photo` to `MediaLivePhoto`; struct literals must initialize it
+  (use `None` when no legacy static photo is present). `Message::photo()` and
+  `filter_photo` now also match live-photo messages containing a static photo.
+- [**BC**] `RequestError` uses a manual `Display`/`Debug`/`Error`
+  implementation. `InvalidJson` redacts the raw response body from formatting
+  and does not expose the parser error through the standard source chain.
+- Reject duplicate decoded JSON object keys while deserializing message
+  content and updates, before extension-field ownership is assigned.
+
+### Fixed
+
+- Native HTTP file streams now stop after yielding a response body error,
+  instead of repeating the same timeout indefinitely.
+
+- Reject incomplete inline Venue content with Foursquare or Google Places
+  metadata instead of decoding it as Location and silently losing that data.
+
+- Multipart uploads report local file-open failures as `RequestError::Io` before
+  dispatch. I/O failures after streaming starts keep their transport behavior (#778).
+
+- [**BC**] `Bot::edit_ephemeral_message_media` returns a `MultipartRequest` so new files are uploaded with their media reference. Explicit request type annotations must be updated (BC-021-33).
+
+
+- [**BC**] Convert `UserId` to `ChatId` and `Recipient` with `TryFrom`;
+  out-of-range values no longer wrap onto unrelated chats or scheduler scopes.
+
+- [**BC**] External replies without a recognized content field now decode.
+  `ExternalReplyInfo::kind` is optional, and unrecognized top-level reply
+  fields are preserved separately.
+- `TopicId` uses `i64` to cover the Bot API’s documented 52-bit direct-message topic IDs. Explicitly widen typed `i32` values at the constructor; see `MIGRATION_GUIDE.md`.
+
+- `KeyboardButtonPollType` now decodes the documented omitted `type`
+  discriminator and unrecognized type strings as `Any`, matching the pinned
+  Bot API 10.5 server. `Quiz`/`Regular` decoding and the existing wire encoding,
+  including the empty string for `Any`, are unchanged.
+- Serialize the required `date: 0` discriminator for `InaccessibleMessage`, so
+  `MaybeInaccessibleMessage` and the messages containing it round-trip.
+- `UntilDate` rejects unsigned timestamps above `i64::MAX` instead of wrapping
+  them into a negative date; `0`/`Forever` and valid timestamps are unchanged.
+- `Rgb` rejects wire values above `0xFFFFFF` instead of silently discarding the
+  high byte. `Rgb::from_u32` keeps its documented truncating contract and `Argb`
+  still accepts the full 32-bit range.
+
+- `User::is_anonymous`, `User::is_channel` and `User::is_telegram` classify
+  solely by the documented special account id; debug builds no longer panic when
+  the mutable profile fields differ from the historical values.
+- `WebhookInfo` now always serializes its required `url` field, using the
+  documented empty string when no webhook is configured.
+- `ChatMemberUpdated::mentioned_users` now yields the invite-link creator when
+  the update carries an invite link, in addition to the performer and the new
+  chat member. `Update::mentioned_users` inherits the fix for both
+  `chat_member` and `my_chat_member` updates. The old chat member is still
+  skipped and duplicate users remain possible.
+
+- `Percentage` deserialization now rejects values outside the documented
+  `0..=100` range instead of bypassing the invariant enforced by `from_u8`
+  and `TryFrom<u8>`.
+
+- A cancelled read from a cloned reader-backed `InputFile` now returns an I/O
+  error to the other uploads instead of leaving them pending. The last clone
+  also reuses an already buffered upload instead of reading again from EOF.
+
+- Reject invalid outgoing reply-keyboard button styles before sending an HTTP request.
+
+- Do not inject a default parse mode when the corresponding entity list is
+  explicitly supplied, even if it is empty. Explicit parse modes are unchanged.
+
+- Decode `Update::id` through a typed `UpdateId` instead of a JSON value, so
+  marker-shaped objects such as
+  `{"$serde_json::private::Number":"42"}` are rejected with and without
+  `serde_json/arbitrary_precision`. An already-normalized
+  `serde_json::Value` still cannot recover the original marker shape; see the
+  repository's `docs/serde-json-limitations.md`.
+- Restore polling HTTP response compatibility: success responses ignore
+  error-only `description` and `parameters` fields, while error responses
+  still validate them.
+
 ## 0.17.0-rc.3 - 2026-11-30
 
 ### Added

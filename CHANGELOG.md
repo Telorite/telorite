@@ -6,17 +6,460 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-## 0.21.0-rc.3 - 2026-11-30
+- Reject duplicate Bot API error codes without treating retry or migration
+  parameters as authorization to replay a request (#273).
+- Native HTTP file streams now stop after yielding a response body error,
+  instead of repeating the same timeout indefinitely.
+- Rebind repeated Rich and Inline multipart attachments with unique names in
+  each request while preserving file names and bytes (#397).
+
+- **Package names:** this fork uses `telorite` and `telorite-*` for the
+  planned crates.io distribution. The facade's canonical Rust import is
+  `telorite`; Cargo aliases can retain existing `teloxide::` imports.
+  See the [package transition](docs/releases/telorite-packaging.md).
 
 ### Added
 
-- Expose the checked UTF-16 entity-offset mapping and strict entity parser from
-  `teloxide-core 0.17.0-rc.3` through the `teloxide` facade. The existing
-  best-effort parser behavior is unchanged.
+- The facade re-exports checked UTF-16 offset mapping and strict entity
+  parsing from core. Existing best-effort parsing is unchanged.
+
+- Add opt-in Axum webhook registration helpers with explicit `allowed_updates`.
+  Existing registration helpers still preserve Telegram's prior subscription.
+
+- [**BC**] Preserve the tag and extension fields when archiving unknown
+  message entities; typed Bot requests reject them before transport (#662).
+  See the migration guide for the new unknown-entity match arm.
+
+- [**BC**] Preserve unfamiliar poll response tags in `ReportedPollType`.
+  `SendPoll` still takes the closed `PollType`; see the migration guide
+  for Rust and saved RON response changes (#657).
+- Expose active usernames in private and channel `ChatFullInfo`, alongside supergroups.
+
+- Add `Renderer::try_new` and `InvalidEntityRange` for checked UTF-16
+  entity endpoints and zero text-mention IDs; existing valid rendering is unchanged.
+
+- `DispatcherBuilder::try_worker_queue_size` and `PollingBuilder::validate` /
+  `try_build` reject invalid configuration with typed errors instead of a panic.
+  The existing setters and `build` retain their signatures and panic APIs.
+- `OnError::on_error_dyn` accepts a shared erased error handler without changing
+  the existing `OnError::on_error` signature.
+- `Update::chat_id_with_business` exposes business user-chat IDs without changing
+  default dispatcher distribution or dialogue keys.
+
+- Re-export the new `teloxide-url` leaf crate as `teloxide::teloxide_url`
+  (#215), the single authority for Telegram URL parsing, deep-link
+  classification/builders and plain-text extraction. Facade time rendering
+  (`tg://time`/`tg://emoji` destinations) delegates to it; rendered output
+  is unchanged.
+
+
+- The opt-in `command-cleanup` feature adds `cleanup_command_on_success`
+  for terminal command handlers. It attempts to delete the original message
+  only when the handler reports `CommandCompletion::Applied`, leaving
+  command parsing, routing, and the handler's result unchanged.
+
+- `AffiliateInfo` fields are public, so affiliate commissions and signed
+  refund amounts are readable without reserializing the object.
+- Decode the existing `InputMessageContent::Rich` variant without changing
+  the decoding of the other content forms or adding public nested deserializers.
+
+- `ChatAction::ChooseSticker` (teloxide-core) completes the documented
+  `sendChatAction` action set.
+
+- `BotMessagesExt::try_iter_star_transactions` reports pagination errors instead of treating them as the end of the stream (opt in with `star-transaction-stream`).
+
+- Opt-in `atomic-dialogue-storage`: conditional insert without overwriting an
+  existing dialogue, and explicit atomic initialization via
+  `Dialogue::get_or_default_atomic`. Existing `Storage` implementations and
+  dialogue handlers retain their existing behavior.
+
+- Dialogue storage backends moved to the new `teloxide-storage` crate (0.1.0);
+  `teloxide::dispatching::dialogue::*` paths and persisted formats are
+  unchanged. The crate also adds Storage V2 contracts
+  (`teloxide_storage::v2`: scoped keys, versioned CAS, leases/fencing) with
+  InMem, SQLite and PostgreSQL implementations.
+
+- The opt-in `typed-reply-filter` feature adds `Message::filter_reply_to_message_typed`.
+  It keeps the update's own `Message` and injects the replied-to message as
+  `ReplyToMessage`. The legacy `filter_reply_to_message` still injects the
+  replied-to message as `Message`.
+
+### Changed
+
+- [**BC**] Normal and inline game scores use non-negative `i32`;
+  migrate old `u64` scores with `i32::try_from` (#361).
+
+- The opt-in Turso Storage V2 backend uses upstream `0.9.0-pre.10` from
+  crates.io instead of the older SDK, without enabling FTS by default (#636).
+
+- [**BC**] Preserve `has_protected_content` in private `ChatFullInfo` responses.
+  Exhaustive `ChatFullInfoPrivate` literals now need this field; see the migration guide.
+
+- [**BC**] `Bot::edit_ephemeral_message_media` returns a `MultipartRequest` so new files are uploaded with their media reference. Explicit request type annotations must be updated (BC-021-33).
+
+- [**BC**] Checklist, game and live-location edits accept only `InlineKeyboardMarkup` where the Bot API requires it. Ordinary messages retain `ReplyMarkup` (BC-021-34).
+
+- [**BC**] `SetGameScore.chat_id` now uses signed `ChatId` instead of `u32`, preserving negative and wide chat identifiers. Score and inline behavior are unchanged (BC-021-09, #690).
+
+- [**BC**] `send_media_group` now takes `InputMediaGroupItem` rather than
+  `InputMedia`, so animations cannot enter an album. Permitted media retain
+  their wire representation. See BC-021-32 in `MIGRATION_GUIDE.md`.
+
+
+- [**BC**] `EncryptedPassportElement` now dispatches on the wire `type`
+  discriminator (13 element types) instead of untagged structural
+  matching, and serialization emits `type`. The temporary-registration
+  variant is renamed to `TemporaryRegistration`, `selfie` is now
+  `Option<PassportFile>` on the four document elements, and unknown or
+  missing tags are errors instead of becoming `personal_details`.
+  `PassportElementErrorUnspecified`'s `type` now names a passport
+  element via the new `PassportElementType` (aliased as
+  `PassportElementErrorUnspecifiedType`) instead of an error source.
+  See `MIGRATION_GUIDE.md` (BC-021-30, BC-021-31).
+
+- [**BC**] Selected request dimensions and durations on `InputMediaVideo`,
+  `InputMediaAnimation`, `InputMediaAudio`, `InputPaidMediaVideo` and
+  `InputMediaVoiceNote` now use `u32` instead of `u16`. Convert typed
+  `u16` values with `u32::from`. Existing absent fields stay absent;
+  `InputPaidMediaVideo::duration` remains `Seconds`.
+
+- [**BC**] Drafter rejects active timer settings whose deadlines cannot be
+  represented, with `DraftConfigError::UnrepresentableDeadline`. Valid
+  durations have no fixed 24-hour limit. Very large preview retry delays no
+  longer cause overflow or an early retry, and refresh settings unused by
+  non-expiring backends are not evaluated. Standalone scheduled requests
+  with an unrepresentable timeout now return the existing timeout error
+  without sending the request or consuming outbound quota.
+
+- Drafter terminal retries that cannot happen before the operation deadline
+  now report the existing deadline error and finish cleanup, even when the
+  server delay cannot be represented.
+
+- In-memory Outbox indexes ready requests and lease expiry, so claims no
+  longer scan retained terminal records. Claim ordering remains unchanged.
+
+- Outbound rejects unrepresentable rate-window durations without replacing
+  the active limits. Huge RetryAfter deadlines no longer panic or release the
+  penalty early; the timer rechecks without shortening the penalty.
+
+- [**BC**] Outbox rejects unrepresentable lease and retry deadlines with
+  typed errors instead of substituting an immediate deadline. Exhaustive
+  matches must handle the new error variants; no 1 ms lease minimum is added.
+- Guest query results receive the default parse mode at request construction
+  without requiring the inner request to implement `Clone`; a subsequently
+  replaced result is sent as configured by the caller.
+
+- [**BC**] WebhookInfo retains future update tags as ReportedUpdate.
+  Outgoing AllowedUpdate remains strict and Copy.
+
+- [**BC**] `FileMeta.size` is now `Option<u64>`, not `u32`. Handle a missing
+  size as `None` and wrap a supplied size in `Some`. Telegram's documented
+  52-bit file sizes fit exactly; an explicit old `u32::MAX` stays a number.
+- [**BC**] File paths preserve absence. Resolve a usable download path with
+  File::download_path before invoking the transport.
+
+- [**BC**] Widen all three UserRating values to signed 64-bit integers.
+- [**BC**] ChatAdministratorRights requires story booleans and makes the
+  channel direct-message right optional.
+- [**BC**] StickerKind preserves Mask and CustomEmoji tags even when
+  their variant-specific fields are absent.
+
+- [**BC**] Serializing a negative suggested-post TON payout now fails, as
+  decoding one already did. The amount field stays `Option<i64>`.
+
+- [**BC**] StarAmount now compares and hashes by exact nanostars. An omitted
+  fraction equals explicit zero as a collection key; wire fields are unchanged.
+
+- [**BC**] Labeled price components now use signed 64-bit amounts. Discount
+  components can be negative; invoice totals and tip rules are unchanged.
+- [**BC**] Order details in pre-checkout and successful-payment objects now
+  use an option; absent details are no longer serialized as an empty object.
+- [**BC**] Remove unused generic parameters from the inline photo thumbnail
+  and location accuracy setters; drop any explicit type argument.
+- Outbound enqueue and settings updates share the same window applicability and weight checks.
+- Text and rich Drafter backends share status-preview cleanup without changing their API or behavior.
+- Outbound candidate-heap compaction ignores cancelled jobs without a candidate entry and resets its trigger on rebuild.
+- Drafter terminal outcomes carry their failure disposition in the outcome type; behavior is unchanged.
+- Outbound aging preserves the complete quantum and checks promotion wake-up arithmetic instead of truncating large durations.
+
+- Redis dialogue deletion uses one typed `DEL` instead of wrapping it in
+  a transaction; deleting a missing dialogue still returns `DialogueNotFound`.
+- `TraceStorage` logs read and removal attempts when their futures are
+  polled, not when created; unpolled futures emit no trace.
+
+- Traverse multipart media files without allocating a temporary collection;
+  the order and identity of attachment fields are unchanged.
+
+- Bound the renderer's shared blockquote newline index to the last quote.
+- Format DateTime tags without temporary timestamp strings.
+- `PostgresStorage` dialogue lookup now borrows the pool instead of
+  cloning its `Arc` per read (internal only, no behavior change).
+- Refresh storage dependencies: `sqlx` 0.8 → 0.9 and `deadpool-redis` 0.22 → 0.23.
+  Upstream removed the combined `runtime-tokio-native-tls` / `runtime-tokio-rustls`
+  sqlx features; the `sqlite-storage-*` / `postgres-storage-*` teloxide features
+  now forward `runtime-tokio` plus `tls-native-tls` / `tls-rustls`. Public
+  teloxide feature names are unchanged.
+- Raise MSRV from Rust 1.88 to 1.94, as required by sqlx 0.9.
+- `DefaultParseMode` now visits each `InputChecklist` task independently.
+  An explicit mode wins, and explicit entities (including an empty list)
+  suppress the default. Poll question/description and guest-query results
+  are unchanged in this slice (#390).
+
+- `teloxide-core` no longer depends on `vecrem`. The legacy `vecrem` feature
+  remains available as a no-op for downstream manifests, and `throttle` still
+  enables the throttle adaptor without pulling in that dependency (#560).
+
+- Documented timeout precedence: the HTTP client timeout governs the
+  bundled transports; `Payload::timeout_hint` is advisory and currently
+  not acted on (no behavior change) — see #404 inventory.
+
+- Clarified Bot API 10.5 callback modes and added fixtures for callback
+  field presence and documented Dice/BackgroundFill constraints.
+
+- Added bounded dialogue-storage contract tests for InMem, SQLite, PostgreSQL and Redis (#378).
+
+- `TELOXIDE_DIALOGUE_BEHAVIOUR=default` no longer blindly overwrites dialogue
+  state after an error. SQLite attempts to recover unreadable state only while
+  the observed row is unchanged. A generation table and triggers keep SQLite
+  row versions current, including writes from older Teloxide processes (#188, #357).
+
+- Added requester and adaptor wire contract tests for JSON and multipart (#381).
+
+- Added schema-gate fixtures for legacy false negatives to guide the replacement checker (#250).
+
+- The axum webhook handler no longer acknowledges updates it cannot decode:
+  a malformed update with exactly one trustworthy `update_id` is delivered
+  as `UpdateKind::Malformed` (mirroring polling quarantine), and bodies
+  without one are answered `422` instead of `200`. Telegram may retry non-2xx
+  responses. Acknowledgement means enqueueing in memory, not durable delivery.
+
+- [**BC**] `teloxide-core` `SuggestedPostPaid::amount` is now `Option<i64>`
+  instead of `Option<u32>` so nanotoncoin payments above `u32::MAX` decode;
+  adjust struct literals and `u32` consumers.
+
+- `BotCommands` macro expansion resolves the `teloxide` runtime crate at
+  expansion time (via `proc-macro-crate`), so the derive works under a
+  Cargo-renamed dependency and cannot be shadowed by a caller-local
+  `teloxide` module.
+
+- `DispatcherBuilder::worker_queue_size` now panics on 0 or a size above
+  `tokio::sync::Semaphore::MAX_PERMITS` at configuration time, instead of
+  inside `mpsc::channel` when the first worker spawns.
+
+- `PollingBuilder::build` checks directly assigned `limit` values against
+  the same 1–100 range as the setter, before starting the polling stream.
+
+- [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
+  over it must handle the new case.
+- [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.
+  Add `photo: None` to existing struct literals that do not provide it.
+  `Message::photo()` and `filter_photo` now also match live-photo messages
+  containing a static photo.
+- [**BC**] `UpdateKind::Malformed` represents polling updates whose body is
+  invalid but whose `update_id` is unique and valid; exhaustive matches on
+  `UpdateKind` must handle this new quarantine variant.
+- `StoredUpdate` provides a separate versioned persistence format for updates
+  and quarantined payloads. The Telegram `Update` decoder does not accept that
+  storage format; the default dispatcher logs and drops malformed polling
+  updates without invoking the update handler, and requires no custom handler
+  or WAL. Consumers needing retention should persist them before dispatch.
+- [**BC**] `RequestError` now redacts `InvalidJson` response bodies from
+  `Display`/`Debug` and omits the parser error from the standard source chain.
+  Inspect the `source` and `raw` fields directly when diagnostics require them.
+- [**BC**] Add opaque preservation for unknown message content and
+  common-message extension fields in `teloxide-core`; see the core changelog
+  and `MIGRATION_GUIDE.md`.
+
+### Fixed
+
+- SQLite Storage V2 checks lease expiry after acquiring SQLite's writer lock,
+  preventing a queued renewal from reviving an expired lease.
+
+- URL normalization rejects canonical spellings over its 4096-byte input
+  budget. Telegram emoji links apply the same trimmed input limit before
+  ignoring fragments.
+
+- Storage V2 rejects provisional compare-and-swap versions outside the
+  originating transaction until commit is confirmed. Read-only observations
+  keep their existing behavior; re-observe after an uncertain commit.
+
+- Multipart uploads report local file-open failures as `RequestError::Io` before
+  dispatch. I/O failures after streaming starts keep their transport behavior (#778).
+
+- SQLite, PostgreSQL and Turso Storage V2 no longer reuse lease fencing tokens
+  after transaction rollback. Turso retains concurrent MVCC transactions. Stop old lease writers before upgrading; see the
+  storage README for crash and restore caveats (#778).
+
+- Apply the default parse mode to poll descriptions independently of
+  explanations, without injecting a default into poll questions.
+- In MarkdownV2 code spans and fenced blocks, escape only backticks and
+  backslashes.
+
+- Multipart attachment traversal skips server-stored file IDs and URLs before
+  cloning or moving them. Public full file traversal still visits all files.
+- [**BC**] A chat administrator's channel-only direct-message right now
+  distinguishes omission from an explicit false.
+- Add an explicit opt-in dispatcher key for sharing queue order across
+  business-connection and ordinary chat updates; defaults are unchanged.
+
+- MarkdownV2 entity rendering no longer inserts visible carriage returns
+  for italics or underlines. Ambiguous adjacent delimiters use a separator
+  that preserves visible text and the original entity ranges.
+- Add an experimental, opt-in `rich-text-projection` feature for plain-text
+  views of rich messages and quotes with UTF-8/UTF-16 spans and loss diagnostics.
+
+- [**BC**] Convert `UserId` to `ChatId` and `Recipient` with `TryFrom`;
+  out-of-range values no longer wrap onto unrelated chats or scheduler scopes.
+
+- [**BC**] External replies without a recognized content field now decode.
+  `ExternalReplyInfo::kind` is optional, and unrecognized top-level reply
+  fields are preserved separately.
+
+- Release admitted shutdown waiters if the dispatch future is cancelled,
+  without reporting that the workers drained (#208).
+- Outbound preserves same-priority FIFO when a promoted reservation head is parked again in the same pass.
+- Outbound reservation rearming preserves the actual chat and class windows; parked candidates join the window that blocked them.
+- A newly created Outbound lane does not inherit a retired lane's reservation owner exemption when its key is reused.
+- Reject malformed, duplicated or conflicting reply-keyboard action fields instead of silently turning the button into plain text.
+- Coalesce concurrent cold `getMe` calls per cache generation; an error or cancellation releases the slot without populating the cache.
+- The in-process Drafter limiter rejects unrepresentable reservation intervals before reserving either budget and retains the full server retry delay instead of admitting work after a one-day fallback.
+- Avoid the global in-memory dialogue lock while cloning snapshots; remove keys without leaving empty slots.
+- Preserve nested relative Bot API file paths component by component.
+- Keep absent private chat and optional regular sticker fields absent on re-serialization.
+- Drain idle Dispatcher workers concurrently and cancel owned joins when cleanup is abandoned.
+- Upload replacement stickers as multipart, including local files.
+- Diagnose ambiguous or unreachable command names and ignored attributes at derive time. Configured parsers also run for unit variants.
+- Preserve valid empty split fields while reporting zero arguments for failed whitespace-only input.
+- Reject incomplete multipart map entries with typed errors and preserve completed parts on recoverable serializer errors.
+- Match ordinary inline keyboard styles to the Bot API server, including ASCII case and the default style; leave Rich styles unchanged.
+- Validate reply-keyboard `request_users.max_quantity` (1–10) before sending.
+- Require the Bot API `date` field on every `MessageOrigin` variant; the explicit Unix epoch remains valid.
+- Canonicalize absent optional fields in `ChatPrivate`, `ChatShared` and `SharedUser` by omitting them on output.
+- Drop replaced or cleared Drafter previews outside the source mutex, preserving the rule that a closed source cannot reopen.
+- Keep dispatcher workers registered across a cancelled queue send.
+- Stop the optional Ctrl+C listener when its dispatcher is dropped.
+- Wake every independently polled `StopFlag` clone when its token stops, without retaining dropped waiters.
+- `TopicId` uses `i64` to cover the Bot API’s documented 52-bit direct-message topic IDs. Explicitly widen typed `i32` values at the constructor; see `MIGRATION_GUIDE.md`.
+- [**BC**] Drafter backends that edit ordinary previews now reject business
+  edit options and business or ephemeral preview send options at configuration
+  time, including legacy ephemeral fields. To apply those send options only
+  to a final message, set `final_send_options` on a status backend. Native
+  draft options and final-send payloads are unchanged.
+- Fix Outbound sequence rebasing when the candidate heap still contains stale entries.
+- Reclaim idle per-chat per-class Outbound rate windows.
+- Preserve bounded Outbound lane state until the last active permit completes.
+
+- Keep Telegram API errors with unknown response parameters on both response paths.
+- Release the throttle queue-full timestamp lock before invoking the callback factory.
+
+- Do not panic on an overflowing renderer entity range or a zero mention ID.
+- LLM time-marker recovery preserves UTF-8 boundaries and makes progress.
+
+- The `chat_member_updates` and `middlewares_fallible` examples declare the
+  `ctrlc_handler` feature they use, allowing minimal builds to skip them.
+- Drafter segment rotation no longer reopens a stopped preview source.
+  Stop wins over an in-flight segment rotation in both preview modes (#352).
+- Redis dialogue reads release the pool connection before deserializing
+  the fetched bytes, so a slow decoder no longer occupies a pool slot (#186).
+
+- The Axum webhook listener buffers at most 256 accepted updates by default.
+  A full queue returns HTTP 503 rather than acknowledging the update, so
+  Telegram can retry. The new `*_with_queue_capacity` entry points override
+  that limit without changing existing webhook options or signatures (#538).
+
+- For `BotCommands` with `parse_with = "split"`, an empty argument input
+  that fails to parse now reports `TooFewArguments { expected, found: 0, .. }`
+  instead of a field-format error or counting an implicit empty token.
+  Successful parses, literal whitespace, and explicit empty fields delimited
+  by a separator are unchanged (#537).
+
+- Rich-text frontend lexing uses bounded prefix checks for automatic URI
+  detection and HTML extensions, without changing explicit link destinations.
+
+- `Update::mentioned_users` for chat join requests now also includes the
+  invite-link creator after the requesting user.
+
+- `BotCommands` derives parse generic command enums without colliding with
+  caller-selected generic parameter names.
+
+- Local Bot API file downloads recognize IPv6 loopback (`[::1]`) as well as
+  IPv4 loopback and `localhost`. Relative paths still use HTTP; streaming
+  downloads are unchanged.
+- `Message::mentioned_users` now includes `sender_business_bot`,
+  `receiver_user` and `direct_messages_topic.user`, and
+  `ChatFullInfo::mentioned_users` includes `guard_bot`.
+- `Poll::mentioned_users` now includes poll option authors
+  (`added_by_user`) and users from question, option-text and description
+  entities, in field order; previously only explanation entities were
+  traversed.
+- Multipart serialization of unsupported custom payload shapes (tuple/map/unit
+  field values, `None` values, non-string flattened map keys) now returns a
+  typed serialization error instead of panicking.
+- Multipart JSON parts now append each field/element directly into the
+  single output buffer (no per-field intermediate JSON string) and JSON
+  escape field keys instead of interpolating them raw.
+- `teloxide-core` `KeyboardButtonPollType` now decodes an omitted `type`
+  discriminator and unrecognized type strings as `Any`, matching the Bot API
+  server; existing variants and wire output are unchanged.
+- `teloxide-core` now serializes the required `date: 0` discriminator for
+  inaccessible messages, so `MaybeInaccessibleMessage` round-trips.
+- `teloxide-core` `UntilDate` rejects unsigned timestamps above `i64::MAX`
+  instead of wrapping them into a negative date.
+- `teloxide-core` `Rgb` rejects wire values above `0xFFFFFF` instead of
+  silently discarding the high byte; `Rgb::from_u32` keeps its truncating
+  contract and `Argb` is unchanged.
+- `teloxide-core` special-account predicates (`User::is_anonymous`,
+  `User::is_channel`, `User::is_telegram`) no longer panic in debug builds when
+  the account profile differs from the historical values.
+- `teloxide-core` `WebhookInfo` now keeps the required `url` field when
+  serializing a bot without a webhook, emitting the documented empty string.
+- `ChatMemberUpdated::mentioned_users` (and `Update::mentioned_users` for
+  both member-update variants) now includes the invite-link creator.
+- `teloxide-core` `Percentage` deserialization now rejects values outside the
+  documented `0..=100` range.
+- Escape literal text in HTML and MarkdownV2 even when `Renderer` has no
+  renderable entities. Do not pre-escape text passed to `Renderer`.
+- Command help no longer panics when the `get_me` response omits the bot username.
+- `Renderer` equality now compares formatting kinds and payloads, including link URLs,
+  mention IDs, code languages, custom emoji IDs, and date-time values and formats.
+  HTML and Markdown rendering are unchanged.
+- Star transaction streams advance by the actual page length and finish at the first empty page.
+
+
+- `dialogue::enter` now uses one default value for both storage and the handler
+  when initializing a missing dialogue or applying the configured default
+  recovery. Direct `Dialogue::get_or_default` calls keep the released
+  `D: Default` bound and legacy behavior; with a nondeterministic `Default`,
+  the value returned by that method can differ from the value stored.
+- Render nested message entities in containment order when they share a boundary.
+- Command parsing no longer panics when a literal custom prefix contains
+  whitespace. The plain helper rejects empty command names; both it and
+  derived `BotCommands` reject empty or repeated `@` bot suffixes instead of
+  accepting a truncated address. `WrongBotName` includes the full invalid
+  suffix. The derive still splits arguments using its configured
+  `command_separator`; prefixes that overlap that separator are unchanged.
+
+- Decode `Update::id` through a typed `UpdateId` instead of a JSON value, so
+  marker-shaped objects such as
+  `{"$serde_json::private::Number":"42"}` are rejected with and without
+  `serde_json/arbitrary_precision`. An already-normalized
+  `serde_json::Value` still cannot recover the original marker shape; see
+  `docs/serde-json-limitations.md`.
+- Use the documented empty bold delimiter when composing MarkdownV2 italic and
+  underline helpers instead of adding an escaped visible `r`.
+- Restore polling HTTP response compatibility: success responses ignore
+  error-only `description` and `parameters` fields, while error responses
+  still validate them.
+- Render custom emoji in MarkdownV2 with image syntax, not ordinary links.
 
 ## 0.21.0-rc.2 - 2026-11-23
 
 ### Added
+
+- Native applications can explicitly stream an already opened local file using
+  `teloxide::net::stream_local_file`. The existing Bot download stream keeps HTTP
+  streaming and its `reqwest::Error` contract. The helper doesn't resolve or open
+  paths from Bot API responses.
 
 - Support Telegram Bot API 10.5: `set_my_settings`, `BotFullInfo`, owner-invited `WriteAccessAllowed` events and expandable rich quotes containing blocks. See `docs/bot-api-10.5/README.md` for the official-source audit.
 - Forward `set_my_settings` through all request adaptors and classify it in the outbound scheduler.

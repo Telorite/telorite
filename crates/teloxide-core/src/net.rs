@@ -1,7 +1,10 @@
 //! Network-specific API.
 
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
 use std::time::Duration;
 
+#[cfg(not(target_family = "wasm"))]
+pub use self::download::stream_local_file;
 pub use self::download::{download_file, download_file_stream, Download};
 
 pub(crate) use self::{
@@ -11,6 +14,7 @@ pub(crate) use self::{
 
 mod download;
 mod request;
+mod server_failure_policy;
 mod telegram_response;
 
 /// The default Telegram API URL.
@@ -34,6 +38,7 @@ pub const TELEGRAM_API_URL: &str = "https://api.telegram.org";
 /// ## Panics
 ///
 /// If `TELOXIDE_PROXY` exists, but isn't correct url.
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
 #[must_use]
 pub fn client_from_env() -> reqwest::Client {
     use reqwest::Proxy;
@@ -48,6 +53,14 @@ pub fn client_from_env() -> reqwest::Client {
     }
     .build()
     .expect("creating reqwest::Client")
+}
+
+/// Constructs a host-Fetch client on Emscripten. Proxy behavior is provided by
+/// the Worker host, not TELOXIDE_PROXY.
+#[cfg(all(target_os = "emscripten", feature = "workers"))]
+#[must_use]
+pub fn client_from_env() -> reqwest::Client {
+    default_reqwest_settings().build().expect("creating reqwest::Client")
 }
 
 /// Returns a reqwest client builder with default settings.
@@ -69,11 +82,25 @@ pub fn client_from_env() -> reqwest::Client {
 ///    guaranteed to work over long time durations.
 ///
 /// [issue 223]: https://github.com/teloxide/teloxide/issues/223
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
 pub fn default_reqwest_settings() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(17))
         .tcp_nodelay(true)
+}
+
+/// Creates a host-Fetch client builder. The timeout is set on each request.
+#[cfg(all(target_os = "emscripten", feature = "workers"))]
+pub fn default_reqwest_settings() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+}
+
+/// Use the same timeout as the native default for Emscripten Fetch requests.
+fn with_default_timeout(builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    #[cfg(all(target_os = "emscripten", feature = "workers"))]
+    let builder = builder.timeout(std::time::Duration::from_secs(17));
+    builder
 }
 
 /// Creates URL for making HTTPS requests. See the [Telegram documentation].
@@ -85,6 +112,7 @@ fn method_url(base: reqwest::Url, token: &str, method_name: &str) -> reqwest::Ur
         // `Bot::set_api_url` rejects cannot-be-a-base URLs at configuration
         // time, so this expect guards a documented invariant.
         let mut segments = url.path_segments_mut().expect("API URL must be a base URL");
+        segments.pop_if_empty();
         segments.push(&format!("bot{token}"));
         segments.push(method_name);
     }
@@ -100,9 +128,14 @@ fn file_url(base: reqwest::Url, token: &str, file_path: &str) -> reqwest::Url {
         // See `method_url`: cannot-be-a-base URLs are rejected in
         // `Bot::set_api_url`.
         let mut segments = url.path_segments_mut().expect("API URL must be a base URL");
+        segments.pop_if_empty();
         segments.push("file");
         segments.push(&format!("bot{token}"));
-        segments.push(file_path);
+        // A Bot API file path is relative and slash-separated. Preserve its
+        // directory separators while escaping each path component separately.
+        for segment in file_path.split('/') {
+            segments.push(segment);
+        }
     }
     url
 }
@@ -165,5 +198,54 @@ mod tests {
 	    url.as_str(),
 	    "https://example.com/telegram/file/bot535362388:AAF7-g0gYncWnm5IyfZlpPRqRRv6kNAGlao/AgADAgADyqoxG2g8aEsu_KjjVsGF4-zetw8ABAEAAwIAA20AA_8QAwABFgQ"
 	);
+    }
+    #[test]
+    fn api_base_path_treats_a_final_slash_as_a_separator() {
+        for (base_path, prefix) in [
+            ("/", ""),
+            ("/telegram", "/telegram"),
+            ("/telegram/", "/telegram"),
+            ("/gateway//telegram/", "/gateway//telegram"),
+        ] {
+            let base = reqwest::Url::parse(&format!("https://example.com{base_path}")).unwrap();
+            assert_eq!(
+                method_url(base.clone(), "fixture-token", "getMe").path(),
+                format!("{prefix}/botfixture-token/getMe"),
+                "{base_path}"
+            );
+            assert_eq!(
+                file_url(base, "fixture-token", "photos/my photo.jpg").path(),
+                format!("{prefix}/file/botfixture-token/photos/my%20photo.jpg"),
+                "{base_path}"
+            );
+        }
+    }
+
+    #[test]
+    fn file_url_preserves_nested_path_segments() {
+        // Ordinary nested file paths keep their separators (previously the
+        // whole path was one segment and `/` encoded to `%2F`).
+        let url = file_url(
+            reqwest::Url::parse(TELEGRAM_API_URL).unwrap(),
+            "TOKEN",
+            "documents/file_1.pdf",
+        );
+        assert_eq!(url.as_str(), "https://api.telegram.org/file/botTOKEN/documents/file_1.pdf");
+
+        // Custom base path prefix + per-segment escaping of ordinary
+        // characters (space) in nested segments.
+        let url = file_url(
+            reqwest::Url::parse("https://example.com/telegram").unwrap(),
+            "TOKEN",
+            "photos/my photo.jpg",
+        );
+        assert_eq!(
+            url.as_str(),
+            "https://example.com/telegram/file/botTOKEN/photos/my%20photo.jpg"
+        );
+
+        // Deeper nesting.
+        let url = file_url(reqwest::Url::parse(TELEGRAM_API_URL).unwrap(), "TOKEN", "a/b/c/d.bin");
+        assert_eq!(url.path(), "/file/botTOKEN/a/b/c/d.bin");
     }
 }

@@ -1,5 +1,6 @@
 use jiff::Timestamp;
 use teloxide_core::types::InputRichMessage;
+#[cfg(test)]
 use url::Url;
 
 use super::{
@@ -583,7 +584,8 @@ fn render_fragment(
                     Frontend::Markdown => {
                         result.compiled.push_str("![");
                         result.compiled.push_str(&escape_markdown_label(&normalized.fallback_text));
-                        result.compiled.push_str("](tg://time?unix=");
+                        result.compiled.push_str("](");
+                        result.compiled.push_str(teloxide_url::TG_TIME_PREFIX);
                         result.compiled.push_str(&normalized.unix_time.to_string());
                         result.compiled.push_str("&format=");
                         result.compiled.push_str(normalized.format.wire_value());
@@ -675,7 +677,8 @@ fn render_fragment(
                             Frontend::Markdown => {
                                 result.compiled.push_str("![");
                                 result.compiled.push_str(&escape_markdown_label(fallback));
-                                result.compiled.push_str("](tg://emoji?id=");
+                                result.compiled.push_str("](");
+                                result.compiled.push_str(teloxide_url::TG_CUSTOM_EMOJI_PREFIX);
                                 result.compiled.push_str(&custom_emoji_id.0);
                                 result.compiled.push(')');
                             }
@@ -774,7 +777,7 @@ fn resolve_link(
                         "literal URI scheme is not allowed",
                     );
                 }
-                if Url::parse(value).is_err() {
+                if teloxide_url::parse_whatwg_url(value).is_err() {
                     return invalid_literal_link(
                         policies,
                         source,
@@ -786,7 +789,7 @@ fn resolve_link(
                 value.clone()
             } else {
                 let candidate = format!("https://{value}");
-                if Url::parse(&candidate).is_err() {
+                if teloxide_url::parse_whatwg_url(&candidate).is_err() {
                     return invalid_literal_link(
                         policies,
                         source,
@@ -1247,11 +1250,35 @@ fn malformed_llm(
     dialect: &'static str,
     message: &str,
 ) -> MarkerScan {
-    let end = end.min(source.len());
-    MarkerScan::MalformedIntent {
-        error: RenderError::invalid(dialect, source, index, &source[index..end], message),
-        range: index..end,
+    // Callers derive `end` from byte-oriented scanning, so it can land
+    // inside a multi-byte character (e.g. one past the first byte of an
+    // invalid unit). Snap the range to char boundaries and guarantee
+    // progress past `index` so the scan loop always advances.
+    let start = floor_char_boundary(source, index);
+    let mut end = floor_char_boundary(source, end);
+    if end <= start {
+        end = ceil_char_boundary(source, start.saturating_add(1));
     }
+    MarkerScan::MalformedIntent {
+        error: RenderError::invalid(dialect, source, start, &source[start..end], message),
+        range: start..end,
+    }
+}
+
+fn floor_char_boundary(source: &str, mut index: usize) -> usize {
+    index = index.min(source.len());
+    while index > 0 && !source.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+fn ceil_char_boundary(source: &str, mut index: usize) -> usize {
+    index = index.min(source.len());
+    while index < source.len() && !source.is_char_boundary(index) {
+        index += 1;
+    }
+    index
 }
 
 fn scan_html(source: &str) -> Result<ScanResult, RenderError> {
@@ -1520,8 +1547,11 @@ fn has_html_closing_tag(source: &str, start: usize, name: &str) -> bool {
 }
 
 fn looks_like_html_extension_prefix(source: &str) -> bool {
-    let source = source.to_ascii_lowercase();
-    ["<tg-time", "<tg-emoji", "<a ", "<a>", "<a\n"].iter().any(|prefix| source.starts_with(prefix))
+    // Bounded prefix comparison: lowercasing the whole suffix here made
+    // the tail lexer allocate O(suffix) per '<' candidate.
+    ["<tg-time", "<tg-emoji", "<a ", "<a>", "<a\n"].iter().any(|prefix| {
+        source.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    })
 }
 
 fn html_tag_name(tag: &str) -> Option<&str> {
@@ -1840,12 +1870,7 @@ fn scan_uri(source: &str, index: usize) -> Option<(usize, Option<String>)> {
         (index + 1, true)
     } else {
         let rest = source.get(index..)?;
-        let scheme = uri_scheme(rest)?;
-        if !matches!(
-            scheme.to_ascii_lowercase().as_str(),
-            "http" | "https" | "tg" | "mailto" | "ftp"
-        ) || !is_boundary_before(source, index)
-        {
+        if !has_scanned_uri_scheme(rest) || !is_boundary_before(source, index) {
             return None;
         }
         (index, false)
@@ -1911,6 +1936,15 @@ fn uri_scheme(value: &str) -> Option<&str> {
             .iter()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.' | b'-')))
     .then_some(&value[..colon])
+}
+
+fn has_scanned_uri_scheme(value: &str) -> bool {
+    // Limit automatic detection to its existing allowlist, without
+    // imposing any length limit on explicitly supplied destinations.
+    let bytes = value.as_bytes();
+    [b"http:".as_slice(), b"https:", b"tg:", b"mailto:", b"ftp:"].iter().any(|prefix| {
+        bytes.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    })
 }
 
 fn trim_uri_end(source: &str, start: usize, end: usize) -> usize {
@@ -2114,6 +2148,156 @@ mod tests {
                 ..RichTextPolicies::llm()
             });
         assert!(formatter.render_with_context_at("24:::00/", &strict, instant()).is_err());
+    }
+
+    #[test]
+    fn llm_malformed_marker_recovery_preserves_utf8_boundaries() {
+        // The invalid unit/byte after a marker prefix can be the first
+        // byte of a multi-byte character; recovery ranges must snap to
+        // char boundaries (and still progress), not slice inside it.
+        let formatter = LlmMarkdownFormatter::new();
+        for source in ["now+1é/", "12:::34é"] {
+            let rendered = formatter.render_at(source, &context(), instant()).unwrap();
+            assert_eq!(rendered.fallback_text, source, "{source}");
+            assert_eq!(rendered.diagnostics.len(), 1, "{source}");
+        }
+
+        // Directly: every byte-derived end used by the numeric/relative
+        // recovery paths snaps down to a char boundary and progresses.
+        for (source, end) in [("now+1é/", 6_usize), ("12:::34é", 8), ("2026-01-01T12:34éx/", 19)]
+        {
+            let MarkerScan::MalformedIntent { range, .. } =
+                malformed_llm(source, 0, end, "llm", "malformed")
+            else {
+                panic!("expected malformed intent for {source}");
+            };
+            assert!(range.start < range.end, "{source}: {range:?}");
+            assert!(source.is_char_boundary(range.start), "{source}: {range:?}");
+            assert!(source.is_char_boundary(range.end), "{source}: {range:?}");
+            assert_eq!(&source[range.clone()], &source[..range.end], "{source}");
+        }
+    }
+
+    #[test]
+    fn llm_unicode_marker_recovery_class() {
+        let formatter = LlmMarkdownFormatter::new();
+        let time = context();
+        let bindings = TimeBindings::default();
+        let rich = RichTextBindings::default();
+        let strict = RichTextRenderContext::for_llm(&time, &bindings, &rich).with_policies(
+            RichTextPolicies { invalid_time: InvalidTimePolicy::Error, ..RichTextPolicies::llm() },
+        );
+        let valid_tail = "now/14:::00/";
+        let valid = formatter.render_at(valid_tail, &time, instant()).unwrap();
+        assert_eq!(valid.markdown.matches("tg://time?unix=").count(), 2);
+
+        for (marker_prefix, byte_budget) in [
+            ("now+", 0),
+            ("now+1", 1),
+            ("now-2", 1),
+            ("12:::34", 1),
+            ("12:::3", 2),
+            ("2026-08-01T12:::", 3),
+            ("2026-08-01 12:::3", 2),
+        ] {
+            for scalar in ['x', 'é', '\u{301}', '時', '🦊', '𐐷'] {
+                for before in ["", "é字🦊 ", "`now+1x/`\n🦊 "] {
+                    let source = format!("{before}{marker_prefix}{scalar}xx/{valid_tail}");
+                    let start = before.len();
+                    let raw_end = start + marker_prefix.len() + byte_budget;
+                    // Independent oracle: str iteration enumerates whole scalar offsets.
+                    let boundaries: Vec<_> = source
+                        .char_indices()
+                        .map(|(i, _)| i)
+                        .chain(std::iter::once(source.len()))
+                        .collect();
+                    let end = *boundaries.iter().take_while(|&&i| i <= raw_end).last().unwrap();
+                    assert!(start < end, "{source:?}");
+                    let token = &source[start..end];
+
+                    let cursors = std::cell::RefCell::new(Vec::new());
+                    scan(&source, "llm", |input, index, dialect| {
+                        cursors.borrow_mut().push(index);
+                        scan_llm_marker(input, index, dialect)
+                    })
+                    .unwrap();
+                    let cursors = cursors.into_inner();
+                    assert!(cursors.iter().all(|i| boundaries.binary_search(i).is_ok()));
+                    assert!(cursors.windows(2).all(|pair| pair[0] < pair[1]), "{source:?}");
+                    assert!(cursors.windows(2).any(|pair| pair == [start, end]), "{source:?}");
+
+                    let parsed = formatter.parse(&source).unwrap();
+                    let tail_start = source.len() - valid_tail.len();
+                    let markers: Vec<_> = parsed
+                        .nodes
+                        .iter()
+                        .filter_map(|node| match node {
+                            RichNode::InvalidTime { literal, source_range } => {
+                                assert_eq!(literal, token, "{source:?}");
+                                Some((false, source_range.clone()))
+                            }
+                            RichNode::DateTime(node) => Some((true, node.source_range.clone())),
+                            _ => None,
+                        })
+                        .collect();
+                    assert_eq!(
+                        markers,
+                        [
+                            (false, start..end),
+                            (true, tail_start..tail_start + 4),
+                            (true, tail_start + 4..source.len()),
+                        ],
+                        "{source:?}"
+                    );
+
+                    let rendered = formatter.render_at(&source, &time, instant()).unwrap();
+                    assert_eq!(
+                        rendered.fallback_text,
+                        format!("{}{}", &source[..tail_start], valid.fallback_text)
+                    );
+                    assert_eq!(
+                        rendered.diagnostics,
+                        [RichTextDiagnostic::InvalidTimeToken { token: token.to_owned() },]
+                    );
+                    assert!(rendered.markdown.ends_with(&valid.markdown));
+                    let Err(RenderError::InvalidMarkup {
+                        dialect: "llm",
+                        byte_offset,
+                        literal,
+                        ..
+                    }) = formatter.render_with_context_at(&source, &strict, instant())
+                    else {
+                        panic!("strict mode did not reject {source:?}")
+                    };
+                    assert_eq!((byte_offset, literal.as_str()), (start, token));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn llm_truncated_and_code_marker_class_remain_literal() {
+        let formatter = LlmMarkdownFormatter::new();
+        for source in [
+            "",
+            "🦊 now+",
+            "é now-1",
+            "字 now+1h",
+            "🦊 12:::",
+            "é 12:::3",
+            "字 2026-08-01T12:::0",
+            "`now+1é/`",
+            "```\n12:::34🦊\n```",
+        ] {
+            let parsed = formatter.parse(source).unwrap();
+            assert!(
+                parsed.nodes.iter().all(|node| matches!(node, RichNode::Text(_))),
+                "{source:?}"
+            );
+            let rendered = formatter.render_at(source, &context(), instant()).unwrap();
+            assert_eq!(rendered.fallback_text, source);
+            assert!(rendered.diagnostics.is_empty(), "{source:?}");
+        }
     }
 
     #[test]
@@ -2626,5 +2810,67 @@ mod tests {
         assert_eq!(rendered.fallback_text, "15:::00/ :party: [x](source_1)");
         assert_eq!(rendered.compiled, rendered.fallback_text);
         assert!(rendered.diagnostics.is_empty());
+    }
+    #[test]
+    fn auto_uri_prefix_matches_the_existing_allowlist_for_all_ascii_casings() {
+        for scheme in ["http", "https", "tg", "mailto", "ftp", "other"] {
+            for mask in 0..(1 << scheme.len()) {
+                let name: String = scheme
+                    .chars()
+                    .enumerate()
+                    .map(
+                        |(index, ch)| {
+                            if mask & (1 << index) == 0 {
+                                ch
+                            } else {
+                                ch.to_ascii_uppercase()
+                            }
+                        },
+                    )
+                    .collect();
+                for tail in [":", "://example.com", ":hello", "x:hello", "", "é:hello", " :"] {
+                    let value = format!("{name}{tail}");
+                    let expected = uri_scheme(&value).is_some_and(|detected| {
+                        ["http", "https", "tg", "mailto", "ftp"]
+                            .iter()
+                            .any(|candidate| detected.eq_ignore_ascii_case(candidate))
+                    });
+                    assert_eq!(has_scanned_uri_scheme(&value), expected, "{value:?}");
+                }
+            }
+        }
+        for value in ["éhttps://example.com", "httéps:foo", "ahttp:foo"] {
+            assert!(!has_scanned_uri_scheme(value), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn explicit_uri_syntax_has_no_automatic_scanner_length_limit() {
+        for length in [1, 63, 64, 65, 256] {
+            let scheme = "a".repeat(length);
+            let value = format!("{scheme}:value");
+            assert!(has_uri_scheme(&value));
+            assert_eq!(uri_scheme(&value), Some(scheme.as_str()));
+            assert!(scan_uri(&value, 0).is_none());
+        }
+    }
+
+    #[test]
+    fn llm_frontend_handles_long_colon_free_prose_without_suffix_rescans() {
+        // Regression for quadratic suffix scanning (uri_scheme searched
+        // for ':' across the whole remaining suffix at every position,
+        // and the HTML-extension tail check lowercased the whole suffix
+        // per '<'): colon-free prose at this size took seconds before
+        // bounded scheme/prefix recognition and renders immediately now.
+        let formatter = LlmMarkdownFormatter::new();
+        for chunk in [
+            "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor \
+             incididunt ut labore et dolore magna aliqua ",
+            "a < b and <b>bold</b> words with < angles and no colons here ",
+        ] {
+            let source = chunk.repeat(400);
+            let rendered = formatter.render_at(&source, &context(), instant()).unwrap();
+            assert_eq!(rendered.fallback_text, source);
+        }
     }
 }

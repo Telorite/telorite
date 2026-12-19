@@ -1,6 +1,6 @@
 //! Possible error types.
 
-use std::{io, sync::Arc};
+use std::{fmt, io, sync::Arc};
 
 use thiserror::Error;
 
@@ -10,44 +10,41 @@ use crate::{
 };
 
 /// An error caused by sending a request to Telegram.
-#[derive(Debug, Error, Clone)]
+#[derive(Clone)]
 pub enum RequestError {
     /// A request violated a statically known constraint before dispatch.
     ///
     /// This error is local: no HTTP request was sent to Telegram.
-    #[error("request validation failed: {0}")]
-    Validation(#[from] RequestValidationError),
+    Validation(RequestValidationError),
 
     /// A Telegram API error.
-    #[error("A Telegram's error: {0}")]
-    Api(#[from] ApiError),
+    Api(ApiError),
 
     /// The group has been migrated to a supergroup with the specified
     /// identifier.
-    #[error("The group has been migrated to a supergroup with ID #{0}")]
     MigrateToChatId(ChatId),
 
     /// In case of exceeding flood control, the number of seconds left to wait
     /// before the request can be repeated.
-    #[error("Retry after {0}")]
     RetryAfter(Seconds),
 
     /// Network error while sending a request to Telegram.
-    #[error("A network error: {0}")]
     // NOTE: this variant must not be created by anything except the explicit From impl
-    Network(#[source] Arc<reqwest::Error>),
+    Network(Arc<reqwest::Error>),
 
     /// Error while parsing a response from Telegram.
     ///
     /// If you've received this error, please, [open an issue] with the
     /// description of the error.
     ///
-    /// [open an issue]: https://github.com/teloxide/teloxide/issues/new
-    #[error("An error while parsing JSON: {source} (raw: {raw:?})")]
+    /// [open an issue]: https://github.com/Telorite/telorite/issues/new/choose
     InvalidJson {
-        #[source]
+        /// The parser error is available for explicit diagnostics. It is not
+        /// exposed through the standard error source chain because serde's
+        /// message may contain response contents.
         source: Arc<serde_json::Error>,
-        /// The raw string JSON that couldn't been parsed
+        /// Raw JSON that failed to parse. This is omitted from `Debug` and
+        /// `Display` output to avoid logging response contents by default.
         raw: Box<str>,
     },
 
@@ -55,15 +52,99 @@ pub enum RequestError {
     ///
     /// Use [`Self::is_multipart_serialization_error`] to distinguish internal
     /// multipart serialization failures from file I/O errors.
-    #[error("An I/O error: {0}")]
-    Io(#[from] Arc<io::Error>),
+    Io(Arc<io::Error>),
 
     /// A request could not be serialized locally.
     ///
     /// No HTTP request was sent to Telegram: retrying the same payload will
     /// fail the same way, so fix the payload instead.
-    #[error("An error while serializing a request: {0}")]
-    Serialization(#[source] Arc<serde_json::Error>),
+    Serialization(Arc<serde_json::Error>),
+}
+
+impl fmt::Display for RequestError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Validation(error) => write!(formatter, "request validation failed: {error}"),
+            Self::Api(error) => write!(formatter, "A Telegram's error: {error}"),
+            Self::MigrateToChatId(id) => {
+                write!(formatter, "The group has been migrated to a supergroup with ID #{id}")
+            }
+            Self::RetryAfter(seconds) => write!(formatter, "Retry after {seconds}"),
+            Self::Network(error) => write!(formatter, "A network error: {error}"),
+            Self::InvalidJson { source, raw } => write!(
+                formatter,
+                "An error while parsing JSON ({:?} at line {}, column {}; {} bytes; raw response \
+                 body omitted)",
+                source.classify(),
+                source.line(),
+                source.column(),
+                raw.len(),
+            ),
+            Self::Io(error) => write!(formatter, "An I/O error: {error}"),
+            Self::Serialization(error) => {
+                write!(formatter, "An error while serializing a request: {error}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for RequestError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Validation(error) => Some(error),
+            Self::Api(error) => Some(error),
+            Self::Network(error) => Some(error.as_ref()),
+            Self::InvalidJson { .. } => None,
+            Self::Io(error) => Some(error.as_ref()),
+            Self::Serialization(error) => Some(error.as_ref()),
+            Self::MigrateToChatId(_) | Self::RetryAfter(_) => None,
+        }
+    }
+}
+
+impl fmt::Debug for RequestError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Validation(error) => formatter.debug_tuple("Validation").field(error).finish(),
+            Self::Api(error) => formatter.debug_tuple("Api").field(error).finish(),
+            Self::MigrateToChatId(id) => {
+                formatter.debug_tuple("MigrateToChatId").field(id).finish()
+            }
+            Self::RetryAfter(seconds) => {
+                formatter.debug_tuple("RetryAfter").field(seconds).finish()
+            }
+            Self::Network(error) => formatter.debug_tuple("Network").field(error).finish(),
+            Self::InvalidJson { source, raw } => formatter
+                .debug_struct("InvalidJson")
+                .field("category", &source.classify())
+                .field("line", &source.line())
+                .field("column", &source.column())
+                .field("raw_len_bytes", &raw.len())
+                .finish(),
+            Self::Io(error) => formatter.debug_tuple("Io").field(error).finish(),
+            Self::Serialization(error) => {
+                formatter.debug_tuple("Serialization").field(error).finish()
+            }
+        }
+    }
+}
+
+impl From<RequestValidationError> for RequestError {
+    fn from(error: RequestValidationError) -> Self {
+        Self::Validation(error)
+    }
+}
+
+impl From<ApiError> for RequestError {
+    fn from(error: ApiError) -> Self {
+        Self::Api(error)
+    }
+}
+
+impl From<Arc<io::Error>> for RequestError {
+    fn from(error: Arc<io::Error>) -> Self {
+        Self::Io(error)
+    }
 }
 
 /// An error caused by downloading a file.
@@ -82,6 +163,14 @@ pub enum DownloadError {
 pub trait AsResponseParameters {
     fn response_parameters(&self) -> Option<ResponseParameters>;
 
+    /// Whether Telegram explicitly rejected the request, rather than leaving
+    /// delivery ambiguous or failing before dispatch. A server-failure
+    /// response does not imply rejection (#214): unavailable delivery
+    /// information must not allow replay of a destructive request.
+    fn is_api_error(&self) -> bool {
+        false
+    }
+
     fn retry_after(&self) -> Option<Seconds> {
         self.response_parameters().and_then(|rp| match rp {
             ResponseParameters::RetryAfter(n) => Some(n),
@@ -98,6 +187,14 @@ pub trait AsResponseParameters {
 }
 
 impl AsResponseParameters for crate::RequestError {
+    fn is_api_error(&self) -> bool {
+        match self {
+            Self::Api(ApiError::ServerFailure(_)) => false,
+            Self::Api(_) | Self::RetryAfter(_) | Self::MigrateToChatId(_) => true,
+            _ => false,
+        }
+    }
+
     fn response_parameters(&self) -> Option<ResponseParameters> {
         match *self {
             Self::RetryAfter(n) => Some(ResponseParameters::RetryAfter(n)),
@@ -672,7 +769,14 @@ impl_api_error! {
         /// 1. [`GetUpdates`]
         ///
         /// [`GetUpdates`]: crate::payloads::GetUpdates
-        CantGetUpdates = "can't use getUpdates method while webhook is active",
+        CantGetUpdates = "can't use getUpdates method while webhook is active" with |text: &str| {
+            // Both the legacy short description and the full Conflict form
+            // emitted by current server code classify as CantGetUpdates;
+            // Display keeps the legacy short form (historical alias).
+            text == "can't use getUpdates method while webhook is active"
+                || text
+                    == "Conflict: can't use getUpdates method while webhook is active; use deleteWebhook to delete the webhook first"
+        },
 
         /// Occurs when bot tries to do some in group where bot was kicked.
         ///
@@ -715,7 +819,13 @@ impl_api_error! {
         /// 1. [`SendMessage`]
         ///
         /// [`SendMessage`]: crate::payloads::SendMessage
-        CantInitiateConversation = "Unauthorized: bot can't initiate conversation with a user",
+        CantInitiateConversation = "Unauthorized: bot can't initiate conversation with a user" with |text: &str| {
+            matches!(
+                text,
+                "Unauthorized: bot can't initiate conversation with a user"
+                    | "Forbidden: bot can't initiate conversation with a user"
+            )
+        },
 
         /// Occurs when you tries to send message to bot.
         ///
@@ -747,6 +857,15 @@ impl_api_error! {
         TerminatedByOtherGetUpdates = "Conflict: terminated by other getUpdates request; make sure that only one bot instance \
             is running",
 
+        /// Occurs when a long-polling [`GetUpdates`] request is terminated by
+        /// a concurrent `setWebhook` request.
+        ///
+        /// May happen in methods:
+        /// 1. [`GetUpdates`]
+        ///
+        /// [`GetUpdates`]: crate::payloads::GetUpdates
+        TerminatedBySetWebhook = "Conflict: terminated by setWebhook request",
+
         /// Occurs when bot tries to get file by invalid file id.
         ///
         /// May happen in methods:
@@ -772,8 +891,13 @@ impl_api_error! {
         /// If you've received this error, please [open an issue] with the
         /// description of the error.
         ///
-        /// [open an issue]: https://github.com/teloxide/teloxide/issues/new
-        Unknown(String) = "Unknown error: {0:?}" with |text: &str| Some(text.to_owned())
+        /// [open an issue]: https://github.com/Telorite/telorite/issues/new/choose
+        Unknown(String) = "Unknown error: {0:?}" with |text: &str| Some(text.to_owned()),
+
+        /// The HTTP or Telegram error envelope reported a server failure.
+        /// This is not proof that the action was rejected before execution.
+        /// The numeric status is kept without exposing an untrusted error body.
+        ServerFailure(u16) = "Telegram server failure ({0}); delivery not confirmed" with |_: &str| None
     }
 }
 
@@ -1063,6 +1187,32 @@ mod tests {
                 "{\"data\": \"can't use getUpdates method while webhook is active\"}",
                 ApiError::CantGetUpdates,
             ),
+            (
+                "{\"data\": \"Conflict: can't use getUpdates method while webhook is active; use \
+                 deleteWebhook to delete the webhook first\"}",
+                ApiError::CantGetUpdates,
+            ),
+            (
+                "{\"data\": \"Conflict: terminated by setWebhook request\"}",
+                ApiError::TerminatedBySetWebhook,
+            ),
+            (
+                "{\"data\": \"Conflict: terminated by setWebhook request; make sure that only one \
+                 bot instance is running\"}",
+                ApiError::Unknown(
+                    "Conflict: terminated by setWebhook request; make sure that only one bot \
+                     instance is running"
+                        .to_owned(),
+                ),
+            ),
+            (
+                "{\"data\": \"Conflict: terminated by other getUpdates request\"}",
+                ApiError::Unknown("Conflict: terminated by other getUpdates request".to_owned()),
+            ),
+            (
+                "{\"data\": \"Conflict: something else\"}",
+                ApiError::Unknown("Conflict: something else".to_owned()),
+            ),
             ("{\"data\": \"Unauthorized: bot was kicked from a chat\"}", ApiError::BotKicked),
             (
                 "{\"data\": \"Forbidden: bot was kicked from the supergroup chat\"}",
@@ -1103,9 +1253,37 @@ mod tests {
                     format!("Unknown error: \"{raw}\"")
                 }
                 ApiError::InvalidToken => "Invalid bot token".to_owned(),
+                ApiError::CantGetUpdates => {
+                    "can't use getUpdates method while webhook is active".to_owned()
+                }
                 _ => raw,
             };
             assert_eq!(parsed.to_string(), expected_error_message);
         }
+    }
+
+    #[test]
+    fn invalid_json_formatting_redacts_raw_body() {
+        let private = "private message text";
+        let error = super::RequestError::InvalidJson {
+            source: std::sync::Arc::new(
+                serde_json::from_str::<bool>(r#""private message text""#).unwrap_err(),
+            ),
+            raw: format!(r#"{{"text":{private:?}}}"#).into(),
+        };
+
+        assert!(!format!("{error}").contains(private));
+        assert!(!format!("{error:?}").contains(private));
+        let mut source = std::error::Error::source(&error);
+        while let Some(error) = source {
+            assert!(!error.to_string().contains(private));
+            source = error.source();
+        }
+        assert!(std::error::Error::source(&error).is_none());
+
+        let super::RequestError::InvalidJson { raw, .. } = error else {
+            unreachable!();
+        };
+        assert!(raw.contains(private));
     }
 }

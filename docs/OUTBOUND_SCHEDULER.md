@@ -37,7 +37,8 @@ can therefore outlive a
 slow rate-limit wait or a slow provider call without allowing a second worker
 to reclaim the record while the first worker is still active.
 
-`claim_count` measures lease claims for operational diagnostics. `attempt`
+`claim_count` measures lease claims for operational diagnostics. It saturates at
+`u32::MAX`, which means that many claims or more. `attempt`
 measures only delivery attempts that reached `begin_attempt` immediately
 before the executor invocation. Queue-full/closed/superseded scheduler
 outcomes are rescheduled without consuming `max_attempts`; an expired lease
@@ -194,15 +195,25 @@ a stream of lighter jobs cannot keep the window full forever and starve the
 blocked candidate. A held global window stops the whole downstream drain
 (conservative); a held chat window stops only that chat. When the hold
 expires, the blocked candidate is granted first and the hold is re-armed
-for the next parked candidate.
+for the next parked candidate. Ownership can remain with the current
+live ordering lane, but after that lane has fully drained and been
+retired, a new lane with the same key does not inherit the reservation's
+owner exemption. Older parked work retains its existing hold. Once the
+selected owner is no longer waiting, cancellation of the last live parked
+ticket releases the hold immediately. A partial cancellation does not.
 
 ## Windows
 
 Budget is debited at grant time (not at enqueue) and is not refunded for
 `Failed` or `CancelledAfterGrant`, because those outcomes may follow a started
 request. A caller that proves no request started may report `NoRequest`; that
-explicit local no-op completion refunds the exact grant accounting. Cancelling
-a waiting job consumes nothing.
+explicit local no-op completion refunds the exact grant accounting. For
+each refunded window, the scheduler wakes its still-waiting owner first;
+otherwise it recalculates when the next live parked ticket fits without
+reordering the parked queue. It also rechecks owners of other windows
+whose deadlines depended on the refunded budget. The first blocking
+window still owns the reservation. Cancelling a waiting job consumes
+nothing.
 
 ## Cancellation and permit lifecycle
 
@@ -222,7 +233,10 @@ a waiting job consumes nothing.
 blocked and aging-event heaps plus the active window holds (stale heads are
 dropped first). `At(Instant)` is the earliest moment at which something may
 become grantable; `ExternalEvent` means nothing time-based will change.
-After a `grant_ready` pass `Immediate` never occurs.
+After a `grant_ready` pass, `Immediate` occurs when a reservation
+rearmed for an already-fitting queued job expires at `now`, or when an
+expired reservation still awaits its cleanup tick — the next promotion
+tick is due immediately (audit B3-D01).
 
 ## Latest-wins (KeepLatest)
 
@@ -344,10 +358,11 @@ state. The actor clock derives `now` from the Tokio clock, so
 ### Wake-up
 
 After every command batch and every timer tick the actor runs one admission
-pass and resets its timer to `next_deadline`. `Immediate` (an invariant
-breach: `grant_ready` left an admissible candidate behind) maps to an
-immediate wake-up — a visible busy loop, not a silent year-long deadlock;
-`ExternalEvent` parks the timer until a command arrives.
+pass and resets its timer to `next_deadline`. `Immediate` maps to an
+immediate wake-up: it is returned when an expired reservation still holds
+queued jobs after a grant pass rearmed it (one productive promotion per
+such tick, never a busy loop); `ExternalEvent` parks the timer until a
+command arrives.
 
 ### `set_limits`
 

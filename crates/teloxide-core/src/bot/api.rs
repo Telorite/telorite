@@ -7,10 +7,11 @@ use crate::{
     types::{
         AcceptedGiftTypes, BotCommand, BusinessConnectionId, CallbackQueryId, ChatId,
         ChatJoinRequestQueryResult, ChatPermissions, CustomEmojiId, FileId, GiftId, InlineQueryId,
-        InlineQueryResult, InputChecklist, InputFile, InputMedia, InputPaidMedia, InputPollOption,
-        InputProfilePhoto, InputRichMessage, InputSticker, InputStoryContent, KeyboardButton,
-        LabeledPrice, MessageId, OwnedGiftId, PreCheckoutQueryId, Recipient, Seconds,
-        ShippingQueryId, StickerFormat, StoryId, TelegramTransactionId, ThreadId, UserId,
+        InlineQueryResult, InputChecklist, InputFile, InputMedia, InputMediaGroupItem,
+        InputPaidMedia, InputPollOption, InputProfilePhoto, InputRichMessage, InputSticker,
+        InputStoryContent, KeyboardButton, LabeledPrice, MessageId, OwnedGiftId,
+        PreCheckoutQueryId, Recipient, Seconds, ShippingQueryId, StickerFormat, StoryId,
+        TelegramTransactionId, ThreadId, UserId,
     },
     Bot,
 };
@@ -153,7 +154,7 @@ impl Requester for Bot {
     fn send_media_group<C, M>(&self, chat_id: C, media: M) -> Self::SendMediaGroup
     where
         C: Into<Recipient>,
-        M: IntoIterator<Item = InputMedia>,
+        M: IntoIterator<Item = InputMediaGroupItem>,
     {
         Self::SendMediaGroup::new(self.clone(), payloads::SendMediaGroup::new(chat_id, media))
     }
@@ -1354,7 +1355,7 @@ impl Requester for Bot {
         Self::DeleteStickerFromSet::new(self.clone(), payloads::DeleteStickerFromSet::new(sticker))
     }
 
-    type ReplaceStickerInSet = JsonRequest<payloads::ReplaceStickerInSet>;
+    type ReplaceStickerInSet = MultipartRequest<payloads::ReplaceStickerInSet>;
 
     fn replace_sticker_in_set<N, O>(
         &self,
@@ -2111,13 +2112,16 @@ impl Requester for Bot {
 
     type SetGameScore = JsonRequest<payloads::SetGameScore>;
 
-    fn set_game_score(
+    fn set_game_score<C>(
         &self,
         user_id: UserId,
-        score: u64,
-        chat_id: u32,
+        score: i32,
+        chat_id: C,
         message_id: MessageId,
-    ) -> Self::SetGameScore {
+    ) -> Self::SetGameScore
+    where
+        C: Into<ChatId>,
+    {
         Self::SetGameScore::new(
             self.clone(),
             payloads::SetGameScore::new(user_id, score, chat_id, message_id),
@@ -2129,7 +2133,7 @@ impl Requester for Bot {
     fn set_game_score_inline<I>(
         &self,
         user_id: UserId,
-        score: u64,
+        score: i32,
         inline_message_id: I,
     ) -> Self::SetGameScoreInline
     where
@@ -2206,7 +2210,7 @@ impl Requester for Bot {
         )
     }
 
-    type EditEphemeralMessageMedia = JsonRequest<payloads::EditEphemeralMessageMedia>;
+    type EditEphemeralMessageMedia = MultipartRequest<payloads::EditEphemeralMessageMedia>;
 
     fn edit_ephemeral_message_media<C>(
         &self,

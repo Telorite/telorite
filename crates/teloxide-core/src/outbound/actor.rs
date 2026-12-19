@@ -378,13 +378,13 @@ impl OutboundQueueHandle {
         correlation_id: Option<OutboundCorrelationId>,
     ) -> OutboundAcquire {
         OutboundAcquire {
-            inner: AcquireInner::Enqueuing(self.enqueue_inner(
+            inner: AcquireInner::Enqueuing(Box::new(self.enqueue_inner(
                 metadata,
                 lane,
                 lane_mode,
                 mode,
                 correlation_id,
-            )),
+            ))),
         }
     }
 
@@ -786,8 +786,8 @@ pub struct OutboundAcquire {
 }
 
 enum AcquireInner {
-    Enqueuing(OutboundEnqueue),
-    Waiting(OutboundGrant),
+    Enqueuing(Box<OutboundEnqueue>),
+    Waiting(Box<OutboundGrant>),
     Done,
 }
 
@@ -801,14 +801,20 @@ impl Future for OutboundAcquire {
         let inner = std::mem::replace(&mut this.inner, AcquireInner::Done);
         match inner {
             AcquireInner::Enqueuing(mut enqueue) => match enqueue.poll_unpin(cx) {
-                Poll::Ready(Ok(grant)) => poll_grant(cx, &mut this.inner, grant),
+                Poll::Ready(Ok(grant)) => poll_new_grant(cx, &mut this.inner, grant),
                 Poll::Ready(Err(error)) => Poll::Ready(Err(error)),
                 Poll::Pending => {
                     this.inner = AcquireInner::Enqueuing(enqueue);
                     Poll::Pending
                 }
             },
-            AcquireInner::Waiting(grant) => poll_grant(cx, &mut this.inner, grant),
+            AcquireInner::Waiting(mut grant) => {
+                let result = grant.poll_unpin(cx);
+                if result.is_pending() {
+                    this.inner = AcquireInner::Waiting(grant);
+                }
+                result
+            }
             AcquireInner::Done => panic!("polled an outbound acquire after completion"),
         }
     }
@@ -817,8 +823,9 @@ impl Future for OutboundAcquire {
 /// Polls a grant that may have been delivered in the SAME poll as the
 /// acceptance (the actor runs enqueue and admission in one loop
 /// iteration): the combined acquire resolves without an extra caller
-/// poll. A pending grant is parked back in the acquire state.
-fn poll_grant(
+/// poll. Allocate a waiting box only if this first poll is pending;
+/// later polls reuse that box.
+fn poll_new_grant(
     cx: &mut Context<'_>,
     inner: &mut AcquireInner,
     mut grant: OutboundGrant,
@@ -826,7 +833,7 @@ fn poll_grant(
     match grant.poll_unpin(cx) {
         Poll::Ready(result) => Poll::Ready(result),
         Poll::Pending => {
-            *inner = AcquireInner::Waiting(grant);
+            *inner = AcquireInner::Waiting(Box::new(grant));
             Poll::Pending
         }
     }
@@ -999,13 +1006,20 @@ impl OutboundActor {
     }
 
     fn to_tokio(&self, at: Instant) -> tokio::time::Instant {
-        self.started_at + (at - self.base)
+        super::scheduler::saturating_add(
+            self.started_at,
+            at.saturating_duration_since(self.base),
+            |at, duration| at.checked_add(duration),
+        )
     }
 
     /// Converts a caller-observed Tokio timestamp into the scheduler's
     /// `std` timeline (the inverse of [`Self::to_tokio`]).
     fn to_std(&self, at: tokio::time::Instant) -> Instant {
-        self.base + (at - self.started_at)
+        super::scheduler::saturating_add_instant(
+            self.base,
+            at.saturating_duration_since(self.started_at),
+        )
     }
 
     /// Drops the client-token mapping of a job that no longer exists
@@ -1161,7 +1175,8 @@ impl OutboundActor {
             }
             OutboundCommand::Penalize { scope, duration } => {
                 if !duration.is_zero() {
-                    self.scheduler.penalize(scope, self.now() + duration);
+                    let until = super::scheduler::saturating_add_instant(self.now(), duration);
+                    self.scheduler.penalize(scope, until);
                 }
             }
             OutboundCommand::GetLimits { response } => {
@@ -1256,12 +1271,14 @@ impl OutboundActor {
 
     fn timer_deadline(&self, wakeup: SchedulerWakeup) -> tokio::time::Instant {
         match wakeup {
-            SchedulerWakeup::At(at) => self.to_tokio(at),
-            // The scheduler contract says `Immediate` means "call
-            // `grant_ready` again right away"; it should never be returned
-            // after a grant pass, but if the invariant is ever breached an
-            // immediate wake-up is a visible busy loop, not a silent
-            // year-long deadlock.
+            SchedulerWakeup::At(at) => {
+                super::timer_recheck_at(tokio::time::Instant::now(), self.to_tokio(at))
+            }
+            // `Immediate` means "call `grant_ready` again right away".
+            // It legitimately follows a grant pass when a reservation
+            // rearmed for an already-fitting queued job expires at
+            // `now` (audit B3-D01); each such tick strictly drains one
+            // queued job, so this cannot spin.
             SchedulerWakeup::Immediate => tokio::time::Instant::now(),
             // Nothing time-based will change: park the timer far in the
             // future and rely on commands to wake the actor.
@@ -1376,8 +1393,8 @@ mod tests {
     use std::{
         num::{NonZeroU32, NonZeroUsize},
         sync::{
-            atomic::{AtomicBool, AtomicUsize, Ordering},
-            Arc, Barrier, Mutex,
+            atomic::{AtomicUsize, Ordering},
+            mpsc, Arc, Mutex,
         },
     };
 
@@ -1526,6 +1543,45 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn overflowing_penalties_do_not_kill_the_actor_or_release_early() {
+        for from_completion in [false, true] {
+            let queue = OutboundQueue::new_spawn(settings_with(Vec::new(), Vec::new())).unwrap();
+            let handle = queue.handle();
+            let scope = OutboundScope::Chat(OutboundChatKey::id(1));
+            if from_completion {
+                let permit =
+                    handle.acquire(chat_metadata(1, OutboundPriority::NORMAL)).await.unwrap();
+                permit
+                    .complete_and_await(OutboundCompletion::RetryAfter {
+                        scope,
+                        duration: Duration::MAX,
+                    })
+                    .await;
+            } else {
+                handle.penalize(scope, Duration::MAX);
+            }
+
+            let result = tokio::time::timeout(
+                Duration::from_secs(60),
+                handle.acquire(chat_metadata(1, OutboundPriority::NORMAL)),
+            )
+            .await;
+            assert!(result.is_err(), "overflow must not resolve the blocked acquire");
+
+            // The timeout drops the cancelled acquire. The actor must remain
+            // responsive and another scope must still get its permit.
+            let permit = tokio::time::timeout(
+                Duration::from_secs(1),
+                handle.acquire(chat_metadata(2, OutboundPriority::NORMAL)),
+            )
+            .await
+            .expect("unrelated scope timed out")
+            .expect("actor stopped");
+            permit.complete(OutboundCompletion::Success);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn retry_after_of_a_chat_request_can_penalize_the_global_scope() {
         let queue = OutboundQueue::new_spawn(settings_with(
             vec![window(1, Duration::from_secs(60))],
@@ -1637,6 +1693,40 @@ mod tests {
         permit.complete(OutboundCompletion::Success);
     }
 
+    #[test]
+    fn pending_acquire_reuses_its_grant_box_until_completion() {
+        let (queue, _actor) = OutboundQueue::new(settings()).unwrap();
+        let (result, granted) = oneshot::channel();
+        let mut acquire = OutboundAcquire {
+            inner: AcquireInner::Waiting(Box::new(OutboundGrant {
+                handle: queue.into_handle(),
+                token: 0,
+                token_state: Arc::new(AtomicU8::new(TOKEN_ACCEPTED)),
+                granted,
+                resolved: false,
+            })),
+        };
+        let address = match &acquire.inner {
+            AcquireInner::Waiting(grant) => std::ptr::from_ref(&**grant),
+            _ => unreachable!(),
+        };
+        let mut context = Context::from_waker(std::task::Waker::noop());
+        for _ in 0..64 {
+            assert!(Pin::new(&mut acquire).poll(&mut context).is_pending());
+            let AcquireInner::Waiting(grant) = &acquire.inner else {
+                panic!("pending acquire lost its waiting state");
+            };
+            assert_eq!(std::ptr::from_ref(&**grant), address);
+        }
+
+        assert!(result.send(AcquireResult::Closed).is_ok());
+        assert!(matches!(
+            Pin::new(&mut acquire).poll(&mut context),
+            Poll::Ready(Err(OutboundAcquireError::Closed))
+        ));
+        assert!(matches!(acquire.inner, AcquireInner::Done));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn dropping_an_acknowledged_acquire_before_polling_releases_the_job() {
         let queue = OutboundQueue::new_spawn(settings_with(
@@ -1746,13 +1836,19 @@ mod tests {
     }
 
     async fn wait_for_events(observer: &RecordingObserver, count: usize) {
-        for _ in 0..1_000 {
-            if observer.events.lock().unwrap().len() >= count {
-                return;
+        let received = tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                if observer.events.lock().unwrap().len() >= count {
+                    return;
+                }
+                // The observer runs on a separate OS thread. Yielding the
+                // current-thread Tokio runtime alone can exhaust a fixed
+                // number of polls before that thread is scheduled.
+                tokio::time::sleep(Duration::from_millis(1)).await;
             }
-            tokio::task::yield_now().await;
-        }
-        panic!("observer did not receive {count} events");
+        })
+        .await;
+        assert!(received.is_ok(), "observer did not receive {count} events");
     }
 
     struct PanickingObserver {
@@ -1769,14 +1865,17 @@ mod tests {
     }
 
     struct BlockingObserver {
-        entered: Arc<AtomicBool>,
-        release: Arc<Barrier>,
+        first: Mutex<Option<(tokio::sync::oneshot::Sender<()>, mpsc::Receiver<()>)>>,
     }
 
     impl OutboundObserver for BlockingObserver {
         fn observe(&self, _event: OutboundEvent) {
-            self.entered.store(true, Ordering::SeqCst);
-            self.release.wait();
+            let first = self.first.lock().unwrap().take();
+            if let Some((entered, release)) = first {
+                let _ = entered.send(());
+                // Dropping the test's sender (even on panic) releases this callback.
+                let _ = release.recv();
+            }
         }
     }
 
@@ -1835,37 +1934,31 @@ mod tests {
         assert!(panicking_calls.load(Ordering::SeqCst) >= 2);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn slow_observer_does_not_block_actor_commands() {
         let queue = OutboundQueue::new_spawn(settings()).unwrap();
         let handle = queue.handle().clone();
-        let entered = Arc::new(AtomicBool::new(false));
-        let release = Arc::new(Barrier::new(2));
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = mpsc::channel();
         handle.set_observer(Arc::new(BlockingObserver {
-            entered: entered.clone(),
-            release: release.clone(),
+            first: Mutex::new(Some((entered_tx, release_rx))),
         }));
-        assert!(handle.snapshot().await.is_some());
 
-        let permit = handle.acquire(metadata(OutboundPriority::NORMAL)).await.unwrap();
-        for _ in 0..1_000 {
-            if entered.load(Ordering::SeqCst) {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-        assert!(entered.load(Ordering::SeqCst));
-
-        permit.complete(OutboundCompletion::Success);
-        for _ in 0..(OBSERVER_CHANNEL_CAPACITY + 8) {
+        let result = tokio::time::timeout(Duration::from_secs(5), async {
+            assert!(handle.snapshot().await.is_some());
             let permit = handle.acquire(metadata(OutboundPriority::NORMAL)).await.unwrap();
-            permit.complete(OutboundCompletion::Success);
-        }
+            entered_rx.await.expect("observer callback did not start");
 
-        let snapshot =
-            tokio::time::timeout(Duration::from_secs(1), handle.snapshot()).await.unwrap().unwrap();
-        assert_eq!(snapshot.pending, 0);
-        release.wait();
+            permit.complete(OutboundCompletion::Success);
+            for _ in 0..(OBSERVER_CHANNEL_CAPACITY + 8) {
+                let permit = handle.acquire(metadata(OutboundPriority::NORMAL)).await.unwrap();
+                permit.complete(OutboundCompletion::Success);
+            }
+            assert_eq!(handle.snapshot().await.unwrap().pending, 0);
+        })
+        .await;
+        drop(release_tx);
+        result.expect("observer did not start or blocked actor commands");
     }
 
     #[tokio::test(start_paused = true)]
@@ -2131,6 +2224,107 @@ mod tests {
         tokio::time::advance(Duration::from_secs(2)).await;
         let permit = wait.await.unwrap().unwrap();
         permit.complete(OutboundCompletion::Success);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn public_actor_releases_rearmed_reservation_at_fresh_expiry_for_all_window_families() {
+        let span = Duration::from_secs(5);
+        let class = OutboundClass::new(7);
+        let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+
+        async fn until_pending(handle: &OutboundQueueHandle, expected: usize) {
+            // Snapshot runs on the lifecycle channel, which can be serviced
+            // ahead of acquire ingress. Poll only until the intended phase.
+            for _ in 0..32 {
+                if handle.snapshot().await.unwrap().pending == expected {
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+            panic!("actor did not reach {expected} pending requests");
+        }
+
+        for (name, scope, limits, class_limits) in [
+            (
+                "global",
+                OutboundScope::Global,
+                settings_with(vec![window(3, span)], Vec::new()),
+                OutboundClassLimits::default(),
+            ),
+            (
+                "class/global",
+                OutboundScope::Global,
+                settings(),
+                OutboundClassLimits {
+                    global: vec![OutboundClassWindowLimit::new(class, 3, span)],
+                    chat: Vec::new(),
+                },
+            ),
+            (
+                "chat",
+                chat.clone(),
+                settings_with(Vec::new(), vec![window(3, span)]),
+                OutboundClassLimits::default(),
+            ),
+            (
+                "class/chat",
+                chat.clone(),
+                settings(),
+                OutboundClassLimits {
+                    global: Vec::new(),
+                    chat: vec![OutboundClassWindowLimit::new(class, 3, span)],
+                },
+            ),
+        ] {
+            let queue = OutboundQueue::new_spawn_with_class_limits(limits, class_limits).unwrap();
+            let handle = queue.handle();
+            let request = |weight, priority| OutboundMetadata {
+                scope: scope.clone(),
+                class,
+                priority,
+                weight: NonZeroU32::new(weight).unwrap(),
+            };
+            let start = tokio::time::Instant::now();
+            let holder = handle.acquire(request(1, OutboundPriority::NORMAL)).await.unwrap();
+            assert!(start.elapsed() < Duration::from_secs(1), "{name}: holder did not start");
+            let heavy = handle.acquire(request(3, OutboundPriority::NORMAL));
+            tokio::pin!(heavy);
+            assert!(futures::poll!(heavy.as_mut()).is_pending());
+            until_pending(handle, 1).await;
+
+            let light = handle.acquire(request(1, OutboundPriority::HIGHEST));
+            tokio::pin!(light);
+            assert!(futures::poll!(light.as_mut()).is_pending());
+            until_pending(handle, 2).await;
+
+            // The refund lets the heavy owner grant before the original expiry,
+            // so its new debit must now delay the parked light request.
+            tokio::time::advance(Duration::from_secs(4)).await;
+            holder.complete_and_await(OutboundCompletion::NoRequest).await;
+            let heavy_permit = tokio::time::timeout(Duration::from_millis(100), heavy)
+                .await
+                .expect("refund must release the heavy owner before the original expiry")
+                .unwrap();
+            heavy_permit.complete_and_await(OutboundCompletion::Success).await;
+
+            tokio::time::advance(Duration::from_secs(2)).await;
+            assert!(
+                futures::poll!(light.as_mut()).is_pending(),
+                "{name}: old expiry released light"
+            );
+            // Do not send any actor command now. Its own wake-up timer must
+            // release the parked request when the new debit expires.
+            let light_permit = tokio::time::timeout(Duration::from_secs(4), light)
+                .await
+                .expect("actor timer must release the parked request")
+                .unwrap();
+            assert!(
+                (Duration::from_secs(9)..Duration::from_secs(10)).contains(&start.elapsed()),
+                "{name}: light released at {:?}, expected the fresh debit's expiry",
+                start.elapsed(),
+            );
+            light_permit.complete_and_await(OutboundCompletion::Success).await;
+        }
     }
 
     #[tokio::test(start_paused = true)]

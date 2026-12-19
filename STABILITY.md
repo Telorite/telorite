@@ -16,18 +16,11 @@ See the [release policy](docs/development/release.md), [compatibility runbook](d
 
 ## Platform support
 
-Native Rust is the primary supported environment of this fork. Existing WASM
-compatibility is preserved where practical; changes must not deliberately break
-it without a substantive, reviewed reason.
-
-Active WASM support requires both:
-
-- Actual downstream consumers with a concrete WASM use case.
-- A maintainer responsible for WASM compatibility, dedicated tests and CI,
-  regression triage, and maintenance of the supported target and feature matrix.
-
-Until both conditions are met, WASM compatibility is best-effort, not a release
-guarantee. This policy does not assert that any current crate or feature
-combination builds or works on WASM. Contributions improving compatibility
-without compromising native correctness are welcome. Native validation and
-existing formal verification requirements remain unchanged.
+Linux is the primary supported platform (Tier 1). macOS, Windows, FreeBSD
+and WASM are Tier 2 under the [testing policy](docs/development/testing.md#platform-support-and-testing).
+The documented WASM targets and feature/runtime checks are narrower than
+native support; they do not imply that every configuration runs on WASM.
+Expanding active WASM coverage requires a concrete downstream use case and
+maintainer ownership of the tests, CI, regression triage, and supported target
+and feature matrix. Contributions that preserve native correctness are welcome.
+Native validation and existing formal-verification requirements are unchanged.

@@ -17,8 +17,8 @@ use futures::{
     stream::FuturesUnordered,
     FutureExt as _, StreamExt as _,
 };
-use tokio::sync::mpsc::error::SendError;
-use tokio_stream::wrappers::ReceiverStream;
+#[cfg(feature = "update-queue-limit")]
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use std::{
     any::Any,
@@ -35,6 +35,18 @@ use std::{
     },
 };
 
+/// A per-worker queue size outside Tokio's supported capacity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum WorkerQueueSizeError {
+    /// A channel requires at least one slot.
+    #[error("worker queue size must be at least 1")]
+    Zero,
+    /// The requested size exceeds Tokio's semaphore capacity.
+    #[error("worker queue size exceeds the Tokio channel capacity limit")]
+    TooLarge,
+}
+
 /// The builder for [`Dispatcher`].
 ///
 /// See also: ["Dispatching or
@@ -49,6 +61,8 @@ pub struct DispatcherBuilder<R, Err, Key> {
     ctrlc_handler: bool,
     distribution_f: fn(&Update) -> Option<Key>,
     worker_queue_size: usize,
+    #[cfg(feature = "update-queue-limit")]
+    update_queue_limit: Option<usize>,
 }
 
 impl<R, Err, Key> DispatcherBuilder<R, Err, Key>
@@ -129,9 +143,103 @@ where
     /// Specifies size of the queue for workers.
     ///
     /// By default it's 64.
+    ///
+    /// ## Panics
+    ///
+    /// If `size` is 0 or exceeds the Tokio semaphore capacity limit
+    /// ([`tokio::sync::Semaphore::MAX_PERMITS`]); checked here, at the
+    /// configuration site, instead of inside `tokio::sync::mpsc::channel`
+    /// when the first worker spawns.
+    #[track_caller]
     #[must_use]
     pub fn worker_queue_size(self, size: usize) -> Self {
-        Self { worker_queue_size: size, ..self }
+        match self.try_worker_queue_size(size) {
+            Ok(builder) => builder,
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    /// Sets the per-worker queue size without panicking on invalid input.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `size` is zero or exceeds
+    /// [`tokio::sync::Semaphore::MAX_PERMITS`].
+    pub fn try_worker_queue_size(self, size: usize) -> Result<Self, WorkerQueueSizeError> {
+        if crate::config_limits::worker_queue_size_valid(size, tokio::sync::Semaphore::MAX_PERMITS)
+        {
+            Ok(Self { worker_queue_size: size, ..self })
+        } else if size == 0 {
+            Err(WorkerQueueSizeError::Zero)
+        } else {
+            Err(WorkerQueueSizeError::TooLarge)
+        }
+    }
+
+    /// Specifies a global limit on the number of updates that are queued in
+    /// worker channels or running inside handlers across all workers.
+    ///
+    /// **Experimental.** This builder API is opt-in: compile with the
+    /// `update-queue-limit` Cargo feature to use it. The feature is disabled
+    /// by default and is intentionally absent from the `full` feature set.
+    ///
+    /// Without a limit, the total number of such updates is unbounded: the
+    /// number of workers is not bounded (one is spawned per distribution
+    /// key on demand) and the default worker processes unkeyed updates
+    /// without a concurrency limit. The per-worker queue bound
+    /// ([`worker_queue_size`]) does not cap the total.
+    ///
+    /// When the limit is reached, the dispatching loop stops taking new
+    /// updates from the update source until already queued or running ones
+    /// finish, applying backpressure to the source. Updates for the same
+    /// distribution key keep their order.
+    ///
+    /// The limit counts updates admitted by the dispatching loop: an update
+    /// holds its permit from successful admission through delivery and
+    /// processing, including error reporting for an undeliverable update.
+    /// The limit is *not* a global memory cap and does not bound:
+    ///
+    /// - the one update the loop has already pulled from the update source but
+    ///   not yet admitted (at most one at a time),
+    /// - a whole batch of updates returned by a single `get_updates` request
+    ///   before the loop admits them one by one,
+    /// - updates buffered inside an update listener (e.g. a webhook server's
+    ///   queue) before the dispatching loop sees them,
+    /// - idle per-key workers spawned on demand and their channel allocations.
+    ///
+    /// Graceful shutdown does not discard an update already waiting for
+    /// admission. It waits for capacity and proceeds with the listener's
+    /// existing shutdown and drain behavior once that dispatch attempt
+    /// finishes.
+    ///
+    /// By default there is no global limit.
+    ///
+    /// # Cost
+    ///
+    /// With the feature enabled and no limit configured, no semaphore is
+    /// allocated, but every update travelling through a worker channel still
+    /// carries an [`Option`]al [`tokio::sync::OwnedSemaphorePermit`]. Its
+    /// size is a layout estimate — 16 bytes on 64-bit platforms, pinned by a
+    /// unit test via [`std::mem::size_of`] — not a measured throughput or
+    /// memory-footprint result, and it is accounted against the released
+    /// unbounded dispatcher, whose channel items carry no such field. With
+    /// the feature disabled, worker channel items are exactly as in the
+    /// released dispatcher.
+    ///
+    /// [`worker_queue_size`]: DispatcherBuilder::worker_queue_size
+    ///
+    /// ## Panics
+    /// Panics if `limit` is 0: no update could ever be queued. Panics if
+    /// `limit` exceeds [`tokio::sync::Semaphore::MAX_PERMITS`]: the limit is
+    /// backed by a semaphore, and a larger value could never be represented.
+    #[must_use]
+    #[cfg(feature = "update-queue-limit")]
+    pub fn update_queue_limit(self, limit: usize) -> Self {
+        assert!(
+            (1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&limit),
+            "the update queue limit must be at least 1 and at most Semaphore::MAX_PERMITS"
+        );
+        Self { update_queue_limit: Some(limit), ..self }
     }
 
     /// Specifies the stack size available to the dispatcher.
@@ -178,7 +286,7 @@ where
     /// Grouping updates by user who caused this update to happen:
     ///
     /// ```
-    /// use teloxide::{dispatching::Dispatcher, dptree, Bot};
+    /// use telorite::{dispatching::Dispatcher, dptree, Bot};
     ///
     /// let bot = Bot::new("TOKEN");
     /// let handler = dptree::entry() /* ... */;
@@ -191,7 +299,7 @@ where
     /// Not grouping updates at all, always processing updates concurrently:
     ///
     /// ```
-    /// use teloxide::{dispatching::Dispatcher, dptree, Bot};
+    /// use telorite::{dispatching::Dispatcher, dptree, Bot};
     ///
     /// let bot = Bot::new("TOKEN");
     /// let handler = dptree::entry() /* ... */;
@@ -216,6 +324,8 @@ where
             ctrlc_handler,
             distribution_f: _,
             worker_queue_size,
+            #[cfg(feature = "update-queue-limit")]
+            update_queue_limit,
         } = self;
 
         DispatcherBuilder {
@@ -228,6 +338,8 @@ where
             ctrlc_handler,
             distribution_f: f,
             worker_queue_size,
+            #[cfg(feature = "update-queue-limit")]
+            update_queue_limit,
         }
     }
 
@@ -247,6 +359,8 @@ where
             worker_error_handler,
             distribution_f,
             worker_queue_size,
+            #[cfg(feature = "update-queue-limit")]
+            update_queue_limit,
             ctrlc_handler,
         } = self;
 
@@ -273,8 +387,14 @@ where
             #[cfg(test)]
             worker_factory: None,
             state: ShutdownToken::new(),
+            #[cfg(feature = "ctrlc_handler")]
+            ctrlc_task: None,
             distribution_f,
             worker_queue_size,
+            #[cfg(feature = "update-queue-limit")]
+            update_limit: update_queue_limit.map(|limit| Arc::new(Semaphore::new(limit))),
+            #[cfg(all(test, feature = "update-queue-limit"))]
+            admission_attempts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             workers: HashMap::new(),
             default_worker: None,
             current_number_of_active_workers: Default::default(),
@@ -315,6 +435,14 @@ pub struct Dispatcher<R, Err, Key> {
 
     distribution_f: fn(&Update) -> Option<Key>,
     worker_queue_size: usize,
+    #[cfg(feature = "update-queue-limit")]
+    update_limit: Option<Arc<Semaphore>>,
+    /// Test-only deterministic admission-attempt counter: incremented in
+    /// `process_update` right before the admission attempt. Kept on the
+    /// dispatcher instance so that a test observes only its own loop even
+    /// when the test binary runs suites in parallel.
+    #[cfg(all(test, feature = "update-queue-limit"))]
+    admission_attempts: Arc<std::sync::atomic::AtomicUsize>,
     current_number_of_active_workers: Arc<AtomicU32>,
     max_number_of_active_workers: Arc<AtomicU32>,
     // Tokio TX channel parts associated with chat IDs that consume updates sequentially.
@@ -327,12 +455,35 @@ pub struct Dispatcher<R, Err, Key> {
     #[cfg(test)]
     worker_factory: Option<fn(WorkerDeps<Err>) -> Worker>,
 
+    #[cfg(feature = "ctrlc_handler")]
+    ctrlc_task: Option<AbortCtrlcOnDrop>,
     state: ShutdownToken,
 }
 
+/// An update together with the permit that counts it against the global
+/// queued/running limit (see [`DispatcherBuilder::update_queue_limit`]).
+///
+/// The permit is released when the update is no longer queued or running:
+/// it is dropped after the handler completes (including a contained handler
+/// panic), when the worker task processing the update is cancelled, or when
+/// the update is reported undeliverable.
+///
+/// With the `update-queue-limit` feature disabled the permit field does not
+/// exist and the channel item is exactly the released dispatcher's update.
+struct UpdateWithPermit {
+    update: Update,
+    #[cfg(feature = "update-queue-limit")]
+    permit: Option<OwnedSemaphorePermit>,
+}
+
+type WorkerReceiver = Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<UpdateWithPermit>>>;
+
 struct Worker {
-    tx: tokio::sync::mpsc::Sender<Update>,
-    handle: tokio::task::JoinHandle<()>,
+    // The dispatcher retains the queued items when the task itself ends.
+    // Test factories may provide an externally controlled receiver instead.
+    rx: Option<WorkerReceiver>,
+    tx: tokio::sync::mpsc::Sender<UpdateWithPermit>,
+    handle: WorkerHandle,
     is_waiting: Arc<AtomicBool>,
 }
 
@@ -362,13 +513,15 @@ where
             dependencies: DependencyMap::new(),
             handler: Arc::new(handler),
             default_handler: Arc::new(|upd| {
-                log::warn!("Unhandled update: {upd:?}");
+                log::warn!("{}", summarize_unhandled_update(&upd));
                 Box::pin(async {})
             }),
             error_handler: LoggingErrorHandler::new(),
             worker_error_handler: LoggingErrorHandler::new(),
             ctrlc_handler: false,
             worker_queue_size: DEFAULT_WORKER_QUEUE_SIZE,
+            #[cfg(feature = "update-queue-limit")]
+            update_queue_limit: None,
             distribution_f: default_distribution_function,
         }
     }
@@ -431,6 +584,18 @@ where
     /// `update_listener_error_handler`.
     ///
     /// This method adds the same dependencies as [`Dispatcher::dispatch`].
+    ///
+    /// If this future is cancelled after dispatch starts, drop the dispatcher
+    /// and build a new one. Cancellation is not a graceful shutdown:
+    /// accepted updates may not finish, and a shutdown waiter may resolve
+    /// before all workers are aborted.
+    ///
+    /// With the `workers` feature on Emscripten, run this future on a
+    /// Tokio `LocalRuntime` or inside a Tokio
+    /// [`LocalSet`](tokio::task::LocalSet). Own the Dispatcher in the request
+    /// and drop it on cancellation. Dispatcher workers normally drain before
+    /// return; dropping their owning handles on cancellation schedules an
+    /// abort for any outstanding Dispatcher tasks.
     pub async fn try_dispatch_with_listener<'a, UListener, Eh>(
         &'a mut self,
         mut update_listener: UListener,
@@ -468,6 +633,17 @@ where
         UListener::Err: Debug,
     {
         self.state.start_dispatching();
+        struct EndCancelledCycle(crate::dispatching::ShutdownToken);
+
+        impl Drop for EndCancelledCycle {
+            fn drop(&mut self) {
+                self.0.cancelled();
+            }
+        }
+
+        // A graceful cycle reaches done(); dropping a running cycle instead
+        // releases admitted shutdown waiters without implying a worker drain.
+        let _end_cancelled_cycle = EndCancelledCycle(self.state.clone());
 
         let stream = update_listener.as_stream();
         tokio::pin!(stream);
@@ -475,24 +651,39 @@ where
         loop {
             self.remove_inactive_workers_if_needed().await;
 
-            let res = future::select(stream.next(), pin!(self.state.wait_for_changes()))
+            // A recorded stop wins over the next update even when the
+            // listener is always ready: the canonical state is checked
+            // synchronously before the stream is polled at all, so an eager
+            // listener cannot starve the shutdown observation.
+            if stop_token.is_some() && self.state.is_shutting_down() {
+                log::debug!("Start shutting down dispatching...");
+                stop_token.take().expect("the stop token is present").stop();
+                // The stop has been requested; the listener winds down from
+                // here. The rest of the stream is awaited directly: the stop
+                // observation is level-triggered, so re-selecting it would
+                // resolve immediately on every remaining iteration and spin
+                // this loop hot.
+                while let Some(upd) = stream.next().await {
+                    self.process_update(upd, &update_listener_error_handler).await;
+                    self.remove_inactive_workers_if_needed().await;
+                }
+                break;
+            }
+
+            // The stop observation is the first select operand, so a stop
+            // recorded before this poll is observed before the next update
+            // is taken; an update already taken is still processed.
+            let res = future::select(pin!(self.state.wait_for_changes()), stream.next())
                 .map(either)
                 .await
                 .map_either(|l| l.0, |r| r.0);
 
             match res {
-                Either::Left(upd) => match upd {
+                Either::Left(()) => continue,
+                Either::Right(upd) => match upd {
                     Some(upd) => self.process_update(upd, &update_listener_error_handler).await,
                     None => break,
                 },
-                Either::Right(()) => {
-                    if self.state.is_shutting_down() {
-                        if let Some(token) = stop_token.take() {
-                            log::debug!("Start shutting down dispatching...");
-                            token.stop();
-                        }
-                    }
-                }
             }
         }
 
@@ -532,13 +723,29 @@ where
             }
         };
 
-        if let UpdateKind::Error(err) = upd.kind {
-            log::error!(
-                "Cannot parse an update.\nError: {err:?}\n\
-                            This is a bug in teloxide-core, please open an issue here: \
-                            https://github.com/teloxide/teloxide/issues.",
-            );
-            return;
+        match &upd.kind {
+            UpdateKind::Malformed(raw) => {
+                log::error!(
+                    "Cannot parse update {:?} ({} raw bytes quarantined; payload omitted from logs). \
+                     This may be a bug in telorite-core; please open an issue here: \
+                     https://github.com/Telorite/telorite/issues/new/choose.",
+                    upd.id,
+                    raw.raw_len_bytes(),
+                );
+                return;
+            }
+            UpdateKind::Error(raw) => {
+                let raw_fields = raw.as_object().map_or(0, serde_json::Map::len);
+                log::error!(
+                    "Cannot parse update {:?} ({} raw fields retained; payload omitted from logs). \
+                     This may be a bug in telorite-core; please open an issue here: \
+                     https://github.com/Telorite/telorite/issues/new/choose.",
+                    upd.id,
+                    raw_fields,
+                );
+                return;
+            }
+            _ => {}
         }
 
         let key = match std::panic::catch_unwind(AssertUnwindSafe(|| (self.distribution_f)(&upd))) {
@@ -557,11 +764,38 @@ where
             }
         };
 
-        match self.try_dispatch_update(key.clone(), upd).await {
+        // Test-only deterministic admission-attempt signal: the update has
+        // been pulled from the source, classified and routed, and the loop
+        // is about to attempt its admission (blocking on the global limit
+        // here if the semaphore is exhausted). Compiled only for the
+        // feature's tests; the backpressure test uses it to prove that a
+        // backpressured update was actually pulled instead of inferring it
+        // from the absence of handler runs.
+        #[cfg(all(test, feature = "update-queue-limit"))]
+        self.admission_attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+
+        // Acquire the global queued/running permit before queueing the
+        // update. When the limit is reached this blocks the dispatching
+        // loop, applying backpressure to the update source. The permit
+        // travels with the update and is released when it is no longer
+        // queued or running.
+        #[cfg(feature = "update-queue-limit")]
+        let item = {
+            let permit = match &self.update_limit {
+                Some(semaphore) => Some(self.acquire_update_permit(Arc::clone(semaphore)).await),
+                None => None,
+            };
+            UpdateWithPermit { update: upd, permit }
+        };
+        #[cfg(not(feature = "update-queue-limit"))]
+        let item = UpdateWithPermit { update: upd };
+
+        match self.try_dispatch_update(key.clone(), item).await {
             Ok(()) => {}
-            Err((update, first_termination)) => {
-                // The worker task died; the retry below spawns a fresh worker.
-                match self.try_dispatch_update(key, update).await {
+            Err(boxed) => {
+                let (item, first_termination) = *boxed;
+                // The worker task died; the retry uses the registered successor.
+                match self.try_dispatch_update(key, item).await {
                     Ok(()) => {
                         // The fresh worker accepted the update; report the
                         // death of the original worker through the dispatcher
@@ -572,10 +806,16 @@ where
                         )
                         .await;
                     }
-                    Err((update, retry_termination)) => {
+                    Err(boxed) => {
+                        let (item, retry_termination) = *boxed;
                         // The replacement worker also stopped before accepting
                         // the update. Report the undeliverable update through
                         // the dispatcher error policy instead of panicking.
+                        // Dropping the item releases its queued/running permit.
+                        #[cfg(feature = "update-queue-limit")]
+                        let UpdateWithPermit { update, permit } = item;
+                        #[cfg(not(feature = "update-queue-limit"))]
+                        let UpdateWithPermit { update } = item;
                         report_worker_error(
                             &self.worker_error_handler,
                             WorkerError::UpdateUndeliverable {
@@ -585,6 +825,8 @@ where
                             },
                         )
                         .await;
+                        #[cfg(feature = "update-queue-limit")]
+                        drop(permit);
                     }
                 }
             }
@@ -594,50 +836,118 @@ where
     /// Sends an update to the worker responsible for `key`, spawning the worker
     /// on demand.
     ///
-    /// If the worker task died (its channel is closed), the update is returned
-    /// back along with the reason the task stopped, so that the caller can
-    /// spawn a fresh worker and retry the dispatch.
+    /// If the worker task died, its buffered queue is transferred to a
+    /// successor before the current update is returned along with the reason
+    /// the task stopped, so that the caller can retry the dispatch.
     async fn try_dispatch_update(
         &mut self,
         key: Option<Key>,
-        update: Update,
-    ) -> Result<(), (Update, WorkerTermination)> {
-        let worker = match key {
-            Some(ref key) => {
+        item: UpdateWithPermit,
+    ) -> Result<(), Box<(UpdateWithPermit, WorkerTermination)>> {
+        let worker = match key.as_ref() {
+            Some(key) => {
                 if !self.workers.contains_key(key) {
                     self.workers.insert(key.clone(), self.new_worker());
                 }
-                self.workers.remove(key).expect("worker was inserted just above")
+                self.workers.get_mut(key).expect("worker was inserted just above")
             }
             None => {
                 if self.default_worker.is_none() {
                     self.default_worker = Some(self.new_default_worker());
                 }
-                self.default_worker.take().expect("worker was inserted just above")
+                self.default_worker.as_mut().expect("worker was inserted just above")
             }
         };
 
-        match worker.tx.send(update).await {
-            Ok(()) => {
-                // Put the worker back so that updates for the same key keep
-                // their order.
+        // Keep ownership in the registry while waiting. The receiver survives
+        // worker death, so channel capacity alone cannot signal termination.
+        let result = tokio::select! {
+            biased;
+            result = &mut worker.handle => result,
+            slot = worker.tx.reserve() => match slot {
+                Ok(slot) => {
+                    slot.send(item);
+                    return Ok(());
+                }
+                Err(_) => (&mut worker.handle).await,
+            },
+        };
+        let termination = worker_termination_from_result(result);
+        self.replace_terminated_worker(key, true);
+        Err(Box::new((item, termination)))
+    }
+
+    fn replace_terminated_worker(&mut self, key: Option<Key>, recover: bool) {
+        let dead = match key.as_ref() {
+            Some(key) => self.workers.remove(key).expect("worker is registered"),
+            None => self.default_worker.take().expect("worker is registered"),
+        };
+        if recover {
+            if let Some(rx) = dead.rx {
+                let (handle, is_waiting) = self.start_worker_for_queue(key.is_some(), rx.clone());
+                let worker = Worker { tx: dead.tx, rx: Some(rx), handle, is_waiting };
                 match key {
                     Some(key) => {
                         self.workers.insert(key, worker);
                     }
-                    None => {
-                        self.default_worker = Some(worker);
-                    }
+                    None => self.default_worker = Some(worker),
                 }
-                Ok(())
             }
-            Err(SendError(update)) => {
-                // The channel is closed, which means the worker task has
-                // terminated. Learn why it stopped so that the caller can
-                // spawn a fresh worker and retry the dispatch.
-                let termination = await_worker_termination(worker.handle).await;
-                Err((update, termination))
-            }
+        }
+    }
+
+    fn start_worker_for_queue(
+        &self,
+        keyed: bool,
+        rx: WorkerReceiver,
+    ) -> (WorkerHandle, Arc<AtomicBool>) {
+        if keyed {
+            spawn_keyed_task(
+                self.worker_deps(),
+                Arc::clone(&self.current_number_of_active_workers),
+                Arc::clone(&self.max_number_of_active_workers),
+                rx,
+            )
+        } else {
+            spawn_default_task(self.worker_deps(), rx)
+        }
+    }
+
+    #[cfg(feature = "update-queue-limit")]
+    async fn acquire_update_permit(&mut self, semaphore: Arc<Semaphore>) -> OwnedSemaphorePermit {
+        let acquire = semaphore.acquire_owned();
+        tokio::pin!(acquire);
+        let mut recovered = std::collections::HashSet::new();
+        loop {
+            let finished = tokio::select! {
+                biased;
+                permit = &mut acquire => return permit.expect("the update limit semaphore is never closed"),
+                finished = future::poll_fn(|cx| {
+                    use std::{pin::Pin, task::Poll};
+                    for (key, worker) in &mut self.workers {
+                        if let Poll::Ready(result) = Pin::new(&mut worker.handle).poll(cx) {
+                            return Poll::Ready((Some(key.clone()), result));
+                        }
+                    }
+                    if let Some(worker) = &mut self.default_worker {
+                        if let Poll::Ready(result) = Pin::new(&mut worker.handle).poll(cx) {
+                            return Poll::Ready((None, result));
+                        }
+                    }
+                    Poll::Pending
+                }) => finished,
+            };
+            let (key, result) = finished;
+            // Another route can own all queued permits. Recover its receiver
+            // before waiting again, but do not spin on repeated task failure.
+            let recover = recovered.insert(key.clone());
+            self.replace_terminated_worker(key, recover);
+            let termination = worker_termination_from_result(result);
+            report_worker_error(
+                &self.worker_error_handler,
+                WorkerError::WorkerTerminated { termination },
+            )
+            .await;
         }
     }
 
@@ -694,7 +1004,7 @@ where
 
     #[inline(never)] // Cold function.
     async fn remove_inactive_workers(&mut self) {
-        let handles = self
+        let mut handles: FuturesUnordered<_> = self
             .workers
             .iter()
             .filter(|(_, worker)| {
@@ -712,14 +1022,16 @@ where
                 // (it's been supposedly waiting on the channel)
                 drop(tx);
 
+                // The handle owns the abort capability even before its first poll.
                 handle
-            });
+            })
+            .collect();
 
-        for handle in handles {
+        while let Some(result) = handles.next().await {
             // We must wait for worker to stop anyway, even though it should stop
             // immediately. This helps in case if we've checked that the worker
             // is waiting in between it received the update and set the flag.
-            match worker_termination_from_result(handle.await) {
+            match worker_termination_from_result(result) {
                 WorkerTermination::Finished => {}
                 termination => {
                     // Abnormal terminations are reported through the dispatcher
@@ -738,24 +1050,38 @@ where
     /// Awaits the termination of all workers, logging abnormal terminations
     /// instead of panicking.
     async fn await_workers_shutdown(&mut self) {
-        let handles = self
+        let workers = self
             .workers
             .drain()
-            .map(|(_chat_id, worker)| worker.handle)
-            .chain(self.default_worker.take().map(|worker| worker.handle))
-            .collect::<FuturesUnordered<_>>();
-
-        handles
-            .for_each(|result| async {
-                match worker_termination_from_result(result) {
-                    WorkerTermination::Finished => {}
-                    termination => {
-                        log::error!(
-                            "A worker task ended abnormally during shutdown: {termination}"
-                        );
+            .map(|(_, worker)| (true, worker))
+            .chain(self.default_worker.take().map(|worker| (false, worker)))
+            .collect::<Vec<_>>();
+        let dispatcher = &*self;
+        workers
+            .into_iter()
+            .map(|(keyed, worker)| async move {
+                let Worker { tx, rx, handle, .. } = worker;
+                drop(tx);
+                let termination = worker_termination_from_result(handle.await);
+                if !matches!(termination, WorkerTermination::Finished) {
+                    log::error!("A worker task ended abnormally during shutdown: {termination}");
+                    if let Some(rx) = rx {
+                        let has_buffered_items = !rx.lock().await.is_empty();
+                        if has_buffered_items {
+                            let (handle, _) = dispatcher.start_worker_for_queue(keyed, rx);
+                            let termination = worker_termination_from_result(handle.await);
+                            if !matches!(termination, WorkerTermination::Finished) {
+                                log::error!(
+                                    "The worker draining the shutdown queue ended abnormally: \
+                                     {termination}"
+                                );
+                            }
+                        }
                     }
                 }
             })
+            .collect::<FuturesUnordered<_>>()
+            .for_each(|()| async {})
             .await;
     }
 
@@ -766,27 +1092,44 @@ where
     }
 }
 
-impl<R, Err, Key> Dispatcher<R, Err, Key> {
-    #[cfg(feature = "ctrlc_handler")]
-    fn setup_ctrlc_handler_inner(&mut self) {
-        let token = self.state.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::signal::ctrl_c().await.expect("Failed to listen for ^C");
+#[cfg(feature = "ctrlc_handler")]
+struct AbortCtrlcOnDrop(tokio::task::JoinHandle<()>);
 
-                match token.shutdown() {
-                    Ok(f) => {
-                        log::info!("^C received, trying to shutdown the dispatcher...");
-                        f.await;
-                        log::info!("dispatcher is shutdown...");
-                    }
-                    Err(_) => {
-                        log::info!("^C received, the dispatcher isn't running, ignoring the signal")
-                    }
+#[cfg(feature = "ctrlc_handler")]
+impl Drop for AbortCtrlcOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+#[cfg(feature = "ctrlc_handler")]
+impl<R, Err, Key> Dispatcher<R, Err, Key> {
+    fn setup_ctrlc_handler_inner(&mut self) {
+        self.ctrlc_task = Some(spawn_ctrlc_handler(self.state.clone(), tokio::signal::ctrl_c));
+    }
+}
+
+#[cfg(feature = "ctrlc_handler")]
+fn spawn_ctrlc_handler<F, Fut>(token: ShutdownToken, mut signal: F) -> AbortCtrlcOnDrop
+where
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = std::io::Result<()>> + Send + 'static,
+{
+    AbortCtrlcOnDrop(tokio::spawn(async move {
+        loop {
+            signal().await.expect("Failed to listen for ^C");
+            match token.shutdown() {
+                Ok(f) => {
+                    log::info!("^C received, trying to shutdown the dispatcher...");
+                    f.await;
+                    log::info!("dispatcher is shutdown...");
+                }
+                Err(_) => {
+                    log::info!("^C received, the dispatcher isn't running, ignoring the signal")
                 }
             }
-        });
-    }
+        }
+    }))
 }
 
 /// The handler-related dependencies shared by dispatcher workers.
@@ -798,6 +1141,64 @@ struct WorkerDeps<Err> {
     worker_error_handler: Arc<dyn ErrorHandler<WorkerError> + Send + Sync>,
 }
 
+#[path = "workers_owner.rs"]
+mod workers_owner;
+
+// A plain Tokio JoinHandle detaches on drop on both runtimes. Keep the
+// abort capability in the owning handle as it moves from a worker slot to
+// a send, an unpolled idle join, or a shutdown drain.
+struct WorkerHandle(Option<tokio::task::JoinHandle<()>>);
+
+impl WorkerHandle {
+    fn release(&mut self, end: workers_owner::WorkerEnd) {
+        if let Some(handle) = workers_owner::release_worker(&mut self.0, end) {
+            handle.abort();
+        }
+    }
+}
+
+impl Future for WorkerHandle {
+    type Output = Result<(), tokio::task::JoinError>;
+
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        let handle = self.0.as_mut().expect("completed worker handle must not be polled again");
+        let result = std::pin::Pin::new(handle).poll(cx);
+        if result.is_ready() {
+            self.release(workers_owner::WorkerEnd::Joined);
+        }
+        result
+    }
+}
+
+impl Drop for WorkerHandle {
+    fn drop(&mut self) {
+        self.release(workers_owner::WorkerEnd::Abandoned);
+    }
+}
+
+#[cfg(test)]
+impl Deref for WorkerHandle {
+    type Target = tokio::task::JoinHandle<()>;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().expect("worker handle is still owned")
+    }
+}
+
+fn spawn_task(future: impl Future<Output = ()> + Send + 'static) -> WorkerHandle {
+    #[cfg(all(target_os = "emscripten", feature = "workers"))]
+    {
+        WorkerHandle(Some(tokio::task::spawn_local(future)))
+    }
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    {
+        WorkerHandle(Some(tokio::spawn(future)))
+    }
+}
+
 fn spawn_worker<Err>(
     deps: WorkerDeps<Err>,
     current_number_of_active_workers: Arc<AtomicU32>,
@@ -807,14 +1208,35 @@ fn spawn_worker<Err>(
 where
     Err: Send + Sync + 'static,
 {
-    let (tx, mut rx) = tokio::sync::mpsc::channel(queue_size);
+    let (tx, rx) = tokio::sync::mpsc::channel(queue_size);
+    let rx = Arc::new(tokio::sync::Mutex::new(rx));
+    let (handle, is_waiting) = spawn_keyed_task(
+        deps,
+        current_number_of_active_workers,
+        max_number_of_active_workers,
+        rx.clone(),
+    );
+    Worker { tx, rx: Some(rx), handle, is_waiting }
+}
+
+fn spawn_keyed_task<Err>(
+    deps: WorkerDeps<Err>,
+    current_number_of_active_workers: Arc<AtomicU32>,
+    max_number_of_active_workers: Arc<AtomicU32>,
+    rx: WorkerReceiver,
+) -> (WorkerHandle, Arc<AtomicBool>)
+where
+    Err: Send + Sync + 'static,
+{
     let is_waiting = Arc::new(AtomicBool::new(true));
     let is_waiting_local = Arc::clone(&is_waiting);
 
     let deps = Arc::new(deps);
 
-    let handle = tokio::spawn(async move {
-        while let Some(update) = rx.recv().await {
+    let handle = spawn_task(async move {
+        loop {
+            let item = rx.lock().await.recv().await;
+            let Some(item) = item else { break };
             is_waiting_local.store(false, Ordering::Relaxed);
             let _active_worker = ActiveWorkerGuard::new(
                 &current_number_of_active_workers,
@@ -829,6 +1251,13 @@ where
 
             // Catch panics per update so that a panicking handler cannot
             // terminate the worker task together with the queued updates.
+            // The item's permit is held for the duration of processing and
+            // released afterwards; if this task is cancelled mid-processing,
+            // the permit is released when the task future is dropped.
+            #[cfg(feature = "update-queue-limit")]
+            let UpdateWithPermit { update, permit } = item;
+            #[cfg(not(feature = "update-queue-limit"))]
+            let UpdateWithPermit { update } = item;
             handle_update_catching_panics(
                 update,
                 Arc::clone(&deps.dependencies),
@@ -836,6 +1265,8 @@ where
                 default_handler,
                 error_handler,
                 worker_error_handler,
+                #[cfg(feature = "update-queue-limit")]
+                permit,
             )
             .await;
 
@@ -843,7 +1274,7 @@ where
         }
     });
 
-    Worker { tx, handle, is_waiting }
+    (handle, is_waiting)
 }
 
 fn spawn_default_worker<Err>(deps: WorkerDeps<Err>, queue_size: usize) -> Worker
@@ -851,10 +1282,24 @@ where
     Err: Send + Sync + 'static,
 {
     let (tx, rx) = tokio::sync::mpsc::channel(queue_size);
+    let rx = Arc::new(tokio::sync::Mutex::new(rx));
+    let (handle, is_waiting) = spawn_default_task(deps, rx.clone());
+    Worker { tx, rx: Some(rx), handle, is_waiting }
+}
 
+fn spawn_default_task<Err>(
+    deps: WorkerDeps<Err>,
+    rx: WorkerReceiver,
+) -> (WorkerHandle, Arc<AtomicBool>)
+where
+    Err: Send + Sync + 'static,
+{
     let deps = Arc::new(deps);
-
-    let handle = tokio::spawn(ReceiverStream::new(rx).for_each_concurrent(None, move |update| {
+    let stream = futures::stream::unfold(rx, |rx| async move {
+        let item = rx.lock().await.recv().await;
+        item.map(|item| (item, rx))
+    });
+    let handle = spawn_task(stream.for_each_concurrent(None, move |item| {
         let deps = Arc::clone(&deps);
         let handler = Arc::clone(&deps.handler);
         let default_handler = Arc::clone(&deps.default_handler);
@@ -864,7 +1309,12 @@ where
         async move {
             // Catch panics per update so that a panicking handler cannot
             // cancel the sibling updates processed concurrently by this
-            // worker.
+            // worker. The item's permit is held for the duration of
+            // processing and released afterwards.
+            #[cfg(feature = "update-queue-limit")]
+            let UpdateWithPermit { update, permit } = item;
+            #[cfg(not(feature = "update-queue-limit"))]
+            let UpdateWithPermit { update } = item;
             handle_update_catching_panics(
                 update,
                 Arc::clone(&deps.dependencies),
@@ -872,12 +1322,14 @@ where
                 default_handler,
                 error_handler,
                 worker_error_handler,
+                #[cfg(feature = "update-queue-limit")]
+                permit,
             )
             .await;
         }
     }));
 
-    Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(true)) }
+    (handle, Arc::new(AtomicBool::new(true)))
 }
 
 async fn handle_update<Err>(
@@ -911,6 +1363,10 @@ async fn handle_update_catching_panics<Err>(
     default_handler: DefaultHandler,
     error_handler: Arc<dyn ErrorHandler<Err> + Send + Sync>,
     worker_error_handler: Arc<dyn ErrorHandler<WorkerError> + Send + Sync>,
+    // Counts the update against the global queued/running limit for as long
+    // as this future is alive; dropped together with it, including on a
+    // contained handler panic.
+    #[cfg(feature = "update-queue-limit")] _permit: Option<OwnedSemaphorePermit>,
 ) where
     Err: Send + Sync + 'static,
 {
@@ -994,6 +1450,45 @@ fn panic_message(payload: Box<dyn Any + Send>) -> Option<String> {
     }
 }
 
+// Keep the default log free of user/chat data and untrusted update contents.
+fn summarize_unhandled_update(upd: &Update) -> String {
+    use teloxide_core::types::UpdateKind;
+    let kind = match &upd.kind {
+        UpdateKind::Message(_) => "message",
+        UpdateKind::EditedMessage(_) => "edited_message",
+        UpdateKind::ChannelPost(_) => "channel_post",
+        UpdateKind::EditedChannelPost(_) => "edited_channel_post",
+        UpdateKind::GuestMessage(_) => "guest_message",
+        UpdateKind::BusinessConnection(_) => "business_connection",
+        UpdateKind::BusinessMessage(_) => "business_message",
+        UpdateKind::EditedBusinessMessage(_) => "edited_business_message",
+        UpdateKind::DeletedBusinessMessages(_) => "deleted_business_messages",
+        UpdateKind::ManagedBot(_) => "managed_bot",
+        UpdateKind::Subscription(_) => "subscription",
+        UpdateKind::MessageReaction(_) => "message_reaction",
+        UpdateKind::MessageReactionCount(_) => "message_reaction_count",
+        UpdateKind::InlineQuery(_) => "inline_query",
+        UpdateKind::ChosenInlineResult(_) => "chosen_inline_result",
+        UpdateKind::CallbackQuery(_) => "callback_query",
+        UpdateKind::ShippingQuery(_) => "shipping_query",
+        UpdateKind::PreCheckoutQuery(_) => "pre_checkout_query",
+        UpdateKind::PurchasedPaidMedia(_) => "purchased_paid_media",
+        UpdateKind::Poll(_) => "poll",
+        UpdateKind::PollAnswer(_) => "poll_answer",
+        UpdateKind::MyChatMember(_) => "my_chat_member",
+        UpdateKind::ChatMember(_) => "chat_member",
+        UpdateKind::ChatJoinRequest(_) => "chat_join_request",
+        UpdateKind::ChatBoost(_) => "chat_boost",
+        UpdateKind::RemovedChatBoost(_) => "removed_chat_boost",
+        UpdateKind::StoppedMessageGeneration(_) => "stopped_message_generation",
+        UpdateKind::WidgetQuery(_) => "widget_query",
+        UpdateKind::SharedWidgetQuery(_) => "shared_widget_query",
+        UpdateKind::Error(_) => "error_update",
+        UpdateKind::Malformed(_) => "malformed_update",
+    };
+    format!("Unhandled update {} ({kind})", upd.id.0)
+}
+
 /// The reason a dispatcher worker task stopped.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum WorkerTermination {
@@ -1075,7 +1570,10 @@ impl std::fmt::Display for WorkerError {
 impl std::error::Error for WorkerError {}
 
 /// Awaits a terminated worker task and returns the reason it stopped.
-async fn await_worker_termination(handle: tokio::task::JoinHandle<()>) -> WorkerTermination {
+#[cfg(test)]
+async fn await_worker_termination(
+    handle: impl Future<Output = Result<(), tokio::task::JoinError>>,
+) -> WorkerTermination {
     worker_termination_from_result(handle.await)
 }
 
@@ -1098,7 +1596,14 @@ fn either<L, R>(x: future::Either<L, R>) -> Either<L, R> {
 }
 #[cfg(test)]
 mod tests {
-    use std::{convert::Infallible, sync::Mutex};
+    use std::{
+        convert::Infallible,
+        io::{Read as _, Write as _},
+        net::TcpListener,
+        sync::Mutex,
+        thread,
+        time::Duration,
+    };
 
     use teloxide_core::Bot;
     use tokio::sync::Notify;
@@ -1119,6 +1624,260 @@ mod tests {
             }
         }))
         .expect("the fixture update must deserialize")
+    }
+
+    /// #342 measurement harness (not a correctness gate): size of the
+    /// unpolled `dispatch()` future for a dummy Bot + noop handler.
+    /// Run explicitly:
+    /// `cargo test -p teloxide --lib dispatch_future_size_measurement
+    /// --release -- --ignored --nocapture`
+    /// The caller holds this future once for the whole dispatch loop
+    /// (see the size table in `teloxide-core`'s download harness).
+    #[tokio::test]
+    #[ignore = "measurement harness for #342; run explicitly"]
+    async fn dispatch_future_size_measurement() {
+        let handler = dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) });
+        let mut dispatcher = Dispatcher::builder(Bot::new("123:test"), handler).build();
+
+        let future = dispatcher.dispatch();
+        eprintln!("dispatch_future_size_bytes={}", std::mem::size_of_val(&future));
+        drop(future);
+
+        let pinned = Box::pin(dispatcher.dispatch());
+        eprintln!("dispatch_future_pinned_bytes={}", std::mem::size_of_val(&*pinned));
+        drop(pinned);
+        drop(dispatcher);
+    }
+
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    #[tokio::test]
+    async fn cancelled_full_send_retains_keyed_and_default_workers() {
+        #[cfg(feature = "update-queue-limit")]
+        let permits = Arc::new(Semaphore::new(2));
+        let item = |id| UpdateWithPermit {
+            update: update(id),
+            #[cfg(feature = "update-queue-limit")]
+            permit: Some(Arc::clone(&permits).try_acquire_owned().unwrap()),
+        };
+        let handler = dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) });
+        let mut dispatcher =
+            Dispatcher::builder(Bot::new("test"), handler).worker_queue_size(1).build();
+        let keyed = (dispatcher.distribution_f)(&update(1)).expect("the fixture has a chat");
+        for key in [Some(keyed), None] {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+            let worker = Worker {
+                tx,
+                rx: None,
+                handle: spawn_task(std::future::pending()),
+                is_waiting: Arc::new(AtomicBool::new(false)),
+            };
+            let abort = worker.handle.abort_handle();
+            match key.as_ref() {
+                Some(key) => {
+                    dispatcher.workers.insert(key.clone(), worker);
+                }
+                None => dispatcher.default_worker = Some(worker),
+            }
+            assert!(dispatcher.try_dispatch_update(key.clone(), item(1)).await.is_ok());
+            {
+                let pending = dispatcher.try_dispatch_update(key.clone(), item(2));
+                tokio::pin!(pending);
+                assert!(futures::poll!(pending.as_mut()).is_pending());
+                #[cfg(feature = "update-queue-limit")]
+                assert_eq!(permits.available_permits(), 0);
+            }
+            #[cfg(feature = "update-queue-limit")]
+            assert_eq!(permits.available_permits(), 1);
+            let retained = match key.as_ref() {
+                Some(key) => dispatcher.workers.get(key),
+                None => dispatcher.default_worker.as_ref(),
+            }
+            .expect("cancellation must not detach the worker");
+            assert_eq!(retained.handle.id(), abort.id());
+            assert_eq!(rx.recv().await.unwrap().update.id, UpdateId(1));
+            assert!(dispatcher.try_dispatch_update(key.clone(), item(3)).await.is_ok());
+            assert_eq!(rx.recv().await.unwrap().update.id, UpdateId(3));
+            #[cfg(feature = "update-queue-limit")]
+            assert_eq!(permits.available_permits(), 2);
+            abort.abort();
+        }
+    }
+
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    #[tokio::test]
+    async fn stopped_worker_drains_buffered_updates_on_retry_or_shutdown() {
+        for keyed in [false, true] {
+            for retry in [false, true] {
+                let seen = Arc::new(Mutex::new(Vec::new()));
+                let record = Arc::clone(&seen);
+                let handler = dptree::entry().endpoint(move |update: Update| {
+                    let record = Arc::clone(&record);
+                    async move {
+                        record.lock().unwrap().push(update.id);
+                        Ok::<(), Infallible>(())
+                    }
+                });
+                let mut dispatcher =
+                    Dispatcher::builder(Bot::new("test"), handler).worker_queue_size(1).build();
+                let key = if keyed { (dispatcher.distribution_f)(&update(1)) } else { None };
+                let (tx, rx) = tokio::sync::mpsc::channel(1);
+                let rx = Arc::new(tokio::sync::Mutex::new(rx));
+                let handle = spawn_task(std::future::pending());
+                let abort = handle.abort_handle();
+                let worker = Worker {
+                    tx,
+                    rx: Some(rx),
+                    handle,
+                    is_waiting: Arc::new(AtomicBool::new(false)),
+                };
+                match key.as_ref() {
+                    Some(key) => {
+                        dispatcher.workers.insert(key.clone(), worker);
+                    }
+                    None => dispatcher.default_worker = Some(worker),
+                }
+                let item = |id| UpdateWithPermit {
+                    update: update(id),
+                    #[cfg(feature = "update-queue-limit")]
+                    permit: None,
+                };
+                assert!(dispatcher.try_dispatch_update(key.clone(), item(1)).await.is_ok());
+
+                if retry {
+                    let (second, termination) = {
+                        let pending = dispatcher.try_dispatch_update(key.clone(), item(2));
+                        tokio::pin!(pending);
+                        assert!(futures::poll!(pending.as_mut()).is_pending());
+                        abort.abort();
+                        *tokio::time::timeout(Duration::from_secs(5), pending)
+                            .await
+                            .expect("stopped worker unblocks reserve")
+                            .expect_err("the current item is returned for retry")
+                    };
+                    assert!(matches!(termination, WorkerTermination::Cancelled));
+                    assert!(dispatcher.try_dispatch_update(key, second).await.is_ok());
+                } else {
+                    abort.abort();
+                }
+
+                tokio::time::timeout(Duration::from_secs(5), dispatcher.await_workers_shutdown())
+                    .await
+                    .expect("shutdown must drain the stopped worker's queue");
+                let expected =
+                    if retry { vec![UpdateId(1), UpdateId(2)] } else { vec![UpdateId(1)] };
+                assert_eq!(*seen.lock().unwrap(), expected);
+            }
+        }
+    }
+
+    #[cfg(all(
+        feature = "update-queue-limit",
+        not(all(target_os = "emscripten", feature = "workers"))
+    ))]
+    #[tokio::test]
+    async fn admission_recovers_a_stopped_queue_holding_the_only_permit() {
+        let handler = dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) });
+        let mut dispatcher =
+            Dispatcher::builder(Bot::new("test"), handler).worker_queue_size(1).build();
+        let semaphore = Arc::new(Semaphore::new(1));
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        assert!(tx
+            .try_send(UpdateWithPermit {
+                update: update(1),
+                permit: Some(Arc::clone(&semaphore).try_acquire_owned().unwrap()),
+            })
+            .is_ok());
+        let handle = spawn_task(std::future::pending());
+        handle.abort();
+        dispatcher.default_worker = Some(Worker {
+            tx,
+            rx: Some(Arc::new(tokio::sync::Mutex::new(rx))),
+            handle,
+            is_waiting: Arc::new(AtomicBool::new(false)),
+        });
+        let permit = tokio::time::timeout(
+            Duration::from_secs(5),
+            dispatcher.acquire_update_permit(Arc::clone(&semaphore)),
+        )
+        .await
+        .expect("admission recovers the queue before waiting for its permit");
+        drop(permit);
+        dispatcher.await_workers_shutdown().await;
+        assert_eq!(semaphore.available_permits(), 1);
+    }
+
+    #[cfg(feature = "ctrlc_handler")]
+    #[tokio::test]
+    async fn dispatcher_owns_and_aborts_ctrlc_task() {
+        let handler = dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) });
+        let mut dispatcher = Dispatcher::builder(Bot::new("test"), handler).build();
+        let token = dispatcher.shutdown_token();
+        token.start_dispatching();
+        let ready = Arc::new(Notify::new());
+        let wake = Arc::clone(&ready);
+        let mut first = true;
+        let owned = spawn_ctrlc_handler(token.clone(), move || {
+            let first = std::mem::take(&mut first);
+            let wake = Arc::clone(&wake);
+            async move {
+                if first {
+                    wake.notify_one();
+                    Ok(())
+                } else {
+                    std::future::pending().await
+                }
+            }
+        });
+        let abort = owned.0.abort_handle();
+        dispatcher.ctrlc_task = Some(owned);
+        ready.notified().await;
+        wait_until(|| token.is_shutting_down()).await;
+        assert!(!abort.is_finished());
+        drop(dispatcher);
+        wait_until(|| abort.is_finished()).await;
+    }
+
+    #[cfg(feature = "ctrlc_handler")]
+    #[tokio::test]
+    async fn repeated_dispatcher_drop_stops_signal_waiters_before_and_after_shutdown() {
+        for deliver_signal in [false, true, false, true, false, true] {
+            let handler = dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) });
+            let mut dispatcher = Dispatcher::builder(Bot::new("test"), handler).build();
+            let token = dispatcher.shutdown_token();
+            token.start_dispatching();
+            let listening = Arc::new(Notify::new());
+            let task_listening = Arc::clone(&listening);
+            let mut next_is_signal = deliver_signal;
+            let owned = spawn_ctrlc_handler(token.clone(), move || {
+                let signal = std::mem::take(&mut next_is_signal);
+                let listening = Arc::clone(&task_listening);
+                async move {
+                    listening.notify_one();
+                    if signal {
+                        Ok(())
+                    } else {
+                        std::future::pending().await
+                    }
+                }
+            });
+            let abort = owned.0.abort_handle();
+            dispatcher.ctrlc_task = Some(owned);
+
+            tokio::time::timeout(Duration::from_secs(2), listening.notified())
+                .await
+                .expect("owned task polls the signal source");
+            if deliver_signal {
+                wait_until(|| token.is_shutting_down()).await;
+                token.done();
+                tokio::time::timeout(Duration::from_secs(2), listening.notified())
+                    .await
+                    .expect("graceful shutdown rearms the signal listener");
+            }
+            assert!(!token.is_shutting_down());
+            assert!(!abort.is_finished());
+            drop(dispatcher);
+            wait_until(|| abort.is_finished()).await;
+        }
     }
 
     /// A handler that records every incoming update and then panics.
@@ -1211,6 +1970,23 @@ mod tests {
             tokio::task::yield_now().await;
         }
         panic!("the condition was not satisfied in time");
+    }
+
+    /// A time-based variant of [`wait_until`] for conditions that depend on
+    /// real I/O (socket round trips, spawned tasks) rather than
+    /// scheduler-visible state.
+    async fn wait_until_io(mut condition: impl FnMut() -> bool) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if condition() {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the condition was not satisfied in time"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// A policy that records the reported errors.
@@ -1325,6 +2101,20 @@ mod tests {
             .all(|error| matches!(error, WorkerError::HandlerPanicked { .. })));
     }
 
+    #[test]
+    fn unhandled_update_summary_excludes_payload() {
+        // Audit B5-D05: the default log line must not leak message text
+        // or user/chat data — id + kind tag only.
+        let summary = summarize_unhandled_update(&update(9));
+        assert_eq!(summary, "Unhandled update 9 (message)");
+        assert!(!summary.contains("hello"), "{summary}");
+        assert!(!summary.contains("User"), "{summary}");
+
+        let error_upd =
+            Update { id: UpdateId(8), kind: UpdateKind::Error(serde_json::json!({"code": 1})) };
+        assert_eq!(summarize_unhandled_update(&error_upd), "Unhandled update 8 (error_update)");
+    }
+
     #[tokio::test]
     async fn dead_worker_is_respawned_and_dispatch_is_retried() {
         let seen_updates = Arc::new(Mutex::new(Vec::new()));
@@ -1367,6 +2157,64 @@ mod tests {
             *policy_errors.lock().expect("test mutex is not poisoned"),
             vec![WorkerError::WorkerTerminated { termination: WorkerTermination::Cancelled }]
         );
+    }
+
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    #[tokio::test]
+    async fn idle_cleanup_closes_every_channel_before_awaiting_any_worker() {
+        let handler = dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) });
+        let mut dispatcher = Dispatcher::builder(Bot::new("test"), handler)
+            .distribution_function(|update| Some(update.id.0))
+            .worker_queue_size(1)
+            .build();
+        let all_closed = Arc::new(tokio::sync::Barrier::new(2));
+        for key in [1, 2] {
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(1);
+            let all_closed = Arc::clone(&all_closed);
+            let handle = spawn_task(async move {
+                assert!(rx.recv().await.is_none());
+                // No worker exits until both senders have been closed.
+                all_closed.wait().await;
+            });
+            dispatcher.workers.insert(
+                key,
+                Worker { tx, rx: None, handle, is_waiting: Arc::new(AtomicBool::new(true)) },
+            );
+        }
+        tokio::time::timeout(Duration::from_secs(2), dispatcher.remove_inactive_workers())
+            .await
+            .expect("idle workers must be drained concurrently");
+        assert!(dispatcher.workers.is_empty());
+    }
+
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    #[tokio::test]
+    async fn cancelling_idle_cleanup_aborts_all_removed_workers() {
+        let handler = dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) });
+        let mut dispatcher = Dispatcher::builder(Bot::new("test"), handler)
+            .distribution_function(|update| Some(update.id.0))
+            .worker_queue_size(1)
+            .build();
+        let mut aborted = Vec::new();
+        let mut receivers = Vec::new();
+        for key in [1, 2] {
+            let (tx, rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(1);
+            receivers.push(rx);
+            let handle = spawn_task(std::future::pending());
+            aborted.push(handle.abort_handle());
+            dispatcher.workers.insert(
+                key,
+                Worker { tx, rx: None, handle, is_waiting: Arc::new(AtomicBool::new(true)) },
+            );
+        }
+        {
+            let cleanup = dispatcher.remove_inactive_workers();
+            tokio::pin!(cleanup);
+            assert!(futures::poll!(cleanup.as_mut()).is_pending());
+        }
+        assert!(dispatcher.workers.is_empty());
+        assert!(receivers.iter().all(tokio::sync::mpsc::Receiver::is_closed));
+        wait_until(|| aborted.iter().all(tokio::task::AbortHandle::is_finished)).await;
     }
 
     #[tokio::test]
@@ -1636,10 +2484,313 @@ mod tests {
     /// A worker factory that produces workers with an already-closed channel,
     /// simulating a worker task that died right after being spawned.
     fn dead_worker_factory(_deps: WorkerDeps<Infallible>) -> Worker {
-        let (tx, rx) = tokio::sync::mpsc::channel::<Update>(1);
+        let (tx, rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(1);
         drop(rx);
-        let handle = tokio::spawn(async {});
-        Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(false)) }
+        let handle = spawn_task(async {});
+        Worker { tx, rx: None, handle, is_waiting: Arc::new(AtomicBool::new(false)) }
+    }
+
+    /// Shared state of the gated handler used by the concurrency tests:
+    /// counts started and currently running handlers, records the order of
+    /// the updates that entered the handler.
+    #[derive(Default)]
+    struct GatedState {
+        started: usize,
+        running: usize,
+        max_running: usize,
+        entered: Vec<UpdateId>,
+    }
+
+    /// A handler that accepts every update and returns immediately.
+    #[cfg(feature = "update-queue-limit")]
+    fn echo_handler() -> UpdateHandler<Infallible> {
+        dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) })
+    }
+
+    /// A handler that registers itself in `state` and then blocks until the
+    /// shared `gate` semaphore lets it through.
+    fn gated_handler(
+        state: Arc<Mutex<GatedState>>,
+        gate: Arc<tokio::sync::Semaphore>,
+    ) -> UpdateHandler<Infallible> {
+        dptree::entry().endpoint(move |update: Update| {
+            let state = Arc::clone(&state);
+            let gate = Arc::clone(&gate);
+            async move {
+                {
+                    let mut state = state.lock().expect("test mutex is not poisoned");
+                    state.started += 1;
+                    state.running += 1;
+                    state.max_running = state.max_running.max(state.running);
+                    state.entered.push(update.id);
+                }
+                let _permit = gate.acquire().await.expect("gate is never closed");
+                state.lock().expect("test mutex is not poisoned").running -= 1;
+                Ok(())
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn update_concurrency_is_unbounded_without_a_global_limit() {
+        use tokio::sync::Semaphore;
+
+        let state = Arc::new(Mutex::new(GatedState::default()));
+        let gate = Arc::new(Semaphore::new(0));
+
+        // All updates are unkeyed: they are all processed concurrently by the
+        // default worker, which is the unbounded path.
+        let mut dispatcher = Dispatcher::<_, Infallible, _>::builder(
+            Bot::new("test"),
+            gated_handler(Arc::clone(&state), Arc::clone(&gate)),
+        )
+        .distribution_function(|_| None::<()>)
+        .build();
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        for id in 1..=5 {
+            dispatcher
+                .process_update::<Infallible, _>(Ok(update(id)), &listener_error_handler)
+                .await;
+        }
+
+        wait_until(|| state.lock().expect("test mutex is not poisoned").started == 5).await;
+
+        let state = state.lock().expect("test mutex is not poisoned");
+        // Documents the current behaviour: without a global limit, all five
+        // updates run inside handlers at the same time, regardless of the
+        // per-worker queue bound.
+        assert_eq!(state.max_running, 5);
+        assert_eq!(state.running, 5);
+        drop(state);
+
+        gate.add_permits(5);
+    }
+
+    #[cfg(feature = "update-queue-limit")]
+    #[tokio::test]
+    async fn update_queue_limit_bounds_concurrent_updates() {
+        use tokio::sync::Semaphore;
+
+        let state = Arc::new(Mutex::new(GatedState::default()));
+        let gate = Arc::new(Semaphore::new(0));
+
+        let mut dispatcher = Dispatcher::<_, Infallible, _>::builder(
+            Bot::new("test"),
+            gated_handler(Arc::clone(&state), Arc::clone(&gate)),
+        )
+        .distribution_function(|_| None::<()>)
+        .update_queue_limit(2)
+        .build();
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        let dispatching = tokio::spawn(async move {
+            for id in 1..=5 {
+                dispatcher
+                    .process_update::<Infallible, _>(Ok(update(id)), &listener_error_handler)
+                    .await;
+            }
+            // Finish this delivery control with a graceful drain. Dropping
+            // the dispatcher now aborts its workers, not an implicit drain.
+            dispatcher.await_workers_shutdown().await;
+        });
+
+        // The first two updates enter handlers; the third blocks the
+        // dispatching loop on the global limit (backpressure).
+        wait_until(|| state.lock().expect("test mutex is not poisoned").started == 2).await;
+        tokio::task::yield_now().await;
+        {
+            let state = state.lock().expect("test mutex is not poisoned");
+            assert_eq!(state.started, 2);
+            assert_eq!(state.max_running, 2);
+            assert_eq!(state.running, 2);
+        }
+
+        // Release everything; the remaining updates must keep the global
+        // bound while flowing through.
+        gate.add_permits(5);
+        dispatching.await.expect("the dispatching task panicked");
+
+        let state = state.lock().expect("test mutex is not poisoned");
+        // The unkeyed path gives no completion-order guarantee; assert the
+        // set of processed updates, not an accidental scheduler order.
+        assert_eq!(
+            state.entered.iter().copied().collect::<std::collections::BTreeSet<_>>(),
+            [UpdateId(1), UpdateId(2), UpdateId(3), UpdateId(4), UpdateId(5)].into_iter().collect()
+        );
+        assert_eq!(state.max_running, 2);
+        assert_eq!(state.running, 0);
+    }
+
+    #[cfg(feature = "update-queue-limit")]
+    #[tokio::test]
+    async fn update_queue_limit_is_released_on_handler_panic() {
+        let seen_updates = Arc::new(Mutex::new(Vec::new()));
+
+        let mut dispatcher = Dispatcher::<_, Infallible, _>::builder(
+            Bot::new("test"),
+            dptree::entry().endpoint(dptree::di::Asyncify({
+                let seen_updates = Arc::clone(&seen_updates);
+                move |update: Update| -> Result<(), Infallible> {
+                    seen_updates.lock().expect("test mutex is not poisoned").push(update.id);
+                    if update.id == UpdateId(1) {
+                        panic!("test: handler panic under the global limit");
+                    }
+                    Ok(())
+                }
+            })),
+        )
+        .distribution_function(|_| None::<()>)
+        .update_queue_limit(1)
+        .build();
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        dispatcher.process_update::<Infallible, _>(Ok(update(1)), &listener_error_handler).await;
+
+        // The limit is 1 and the first handler panicked: processing the
+        // second update must still acquire the released permit. With a leak,
+        // this would hang; the timeout turns the leak into a failure.
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            dispatcher.process_update::<Infallible, _>(Ok(update(2)), &listener_error_handler),
+        )
+        .await
+        .expect("the global limit permit must be released after a handler panic");
+
+        wait_until(|| seen_updates.lock().expect("test mutex is not poisoned").len() == 2).await;
+        assert_eq!(
+            *seen_updates.lock().expect("test mutex is not poisoned"),
+            vec![UpdateId(1), UpdateId(2)]
+        );
+    }
+
+    #[cfg(feature = "update-queue-limit")]
+    #[tokio::test]
+    async fn update_queue_limit_is_released_on_undeliverable_update() {
+        let policy_errors = Arc::new(Mutex::new(Vec::new()));
+
+        let mut dispatcher =
+            Dispatcher::<_, Infallible, _>::builder(Bot::new("test"), dptree::entry())
+                .worker_error_handler(test_policy(&policy_errors))
+                .update_queue_limit(1)
+                .build();
+        dispatcher.set_worker_factory(dead_worker_factory);
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        // Both the original and the replacement worker are dead on arrival,
+        // so the update is reported undeliverable, releasing its permit.
+        dispatcher.process_update::<Infallible, _>(Ok(update(1)), &listener_error_handler).await;
+
+        // With a permit leak, this second dispatch would hang on the global
+        // limit; the timeout turns the leak into a failure.
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            dispatcher.process_update::<Infallible, _>(Ok(update(2)), &listener_error_handler),
+        )
+        .await
+        .expect("the global limit permit must be released after an undeliverable update");
+
+        let policy_errors = policy_errors.lock().expect("test mutex is not poisoned");
+        assert_eq!(policy_errors.len(), 2);
+        assert!(matches!(policy_errors[0], WorkerError::UpdateUndeliverable { .. }));
+        assert!(matches!(policy_errors[1], WorkerError::UpdateUndeliverable { .. }));
+    }
+
+    #[cfg(feature = "update-queue-limit")]
+    #[tokio::test]
+    async fn update_queue_limit_is_released_on_worker_cancellation() {
+        use tokio::sync::Semaphore;
+
+        let state = Arc::new(Mutex::new(GatedState::default()));
+        let gate = Arc::new(Semaphore::new(0));
+
+        let deps = WorkerDeps::<Infallible> {
+            dependencies: Arc::new(DependencyMap::new()),
+            handler: Arc::new(gated_handler(Arc::clone(&state), Arc::clone(&gate))),
+            default_handler: Arc::new(|_| Box::pin(async {})),
+            error_handler: LoggingErrorHandler::new(),
+            worker_error_handler: LoggingErrorHandler::new(),
+        };
+
+        let semaphore = Arc::new(Semaphore::new(2));
+        let worker =
+            spawn_worker(deps, Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)), 1);
+
+        // Update 1 is picked up by the worker and blocks in its handler;
+        // update 2 stays queued in the worker channel behind it. Both hold
+        // a permit of the global limit.
+        let permit = semaphore.clone().acquire_owned().await.expect("semaphore is open");
+        worker
+            .tx
+            .send(UpdateWithPermit { update: update(1), permit: Some(permit) })
+            .await
+            .expect("the worker channel is open");
+        let permit = semaphore.clone().acquire_owned().await.expect("semaphore is open");
+        worker
+            .tx
+            .send(UpdateWithPermit { update: update(2), permit: Some(permit) })
+            .await
+            .expect("the worker channel is open");
+
+        wait_until(|| state.lock().expect("test mutex is not poisoned").started == 1).await;
+        assert_eq!(semaphore.available_permits(), 0, "queued + running hold all permits");
+
+        // The task releases its running permit; the dispatcher still owns
+        // the queued update and its permit until it drains or drops the queue.
+        worker.handle.abort();
+
+        let error = tokio::time::timeout(Duration::from_secs(5), worker.handle)
+            .await
+            .expect("the aborted worker must terminate")
+            .expect_err("the blocked worker cannot finish before cancellation");
+        assert!(error.is_cancelled());
+        assert_eq!(semaphore.available_permits(), 1, "the receiver retains its queued permit");
+        drop(worker.rx);
+        assert_eq!(semaphore.available_permits(), 2, "dropping the queue releases its permit");
+    }
+
+    #[cfg(feature = "update-queue-limit")]
+    #[tokio::test]
+    async fn update_queue_limit_cancellation_while_waiting_for_admission() {
+        let policy_errors = Arc::new(Mutex::new(Vec::new()));
+        let mut dispatcher =
+            Dispatcher::<_, Infallible, _>::builder(Bot::new("test"), dptree::entry())
+                .worker_error_handler(test_policy(&policy_errors))
+                .update_queue_limit(1)
+                .build();
+        dispatcher.set_worker_factory(dead_worker_factory);
+
+        let semaphore = Arc::clone(dispatcher.update_limit.as_ref().expect("limit configured"));
+        let held = semaphore.clone().acquire_owned().await.expect("semaphore is open");
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        {
+            let admission = dispatcher.process_update(Ok(update(1)), &listener_error_handler);
+            tokio::pin!(admission);
+            assert!(futures::poll!(admission.as_mut()).is_pending());
+        }
+        assert_eq!(semaphore.available_permits(), 0);
+        assert!(policy_errors.lock().expect("test mutex is not poisoned").is_empty());
+
+        drop(held);
+        assert_eq!(semaphore.available_permits(), 1);
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            dispatcher.process_update(Ok(update(2)), &listener_error_handler),
+        )
+        .await
+        .expect("a cancelled admission must not prevent a later update from entering");
+
+        assert_eq!(semaphore.available_permits(), 1);
+        let errors = policy_errors.lock().expect("test mutex is not poisoned");
+        assert!(matches!(
+            errors.as_slice(),
+            [WorkerError::UpdateUndeliverable { update, .. }] if update.id == UpdateId(2)
+        ));
     }
 
     #[tokio::test]
@@ -1775,5 +2926,836 @@ mod tests {
         let handle = tokio::spawn(async {});
         let termination = await_worker_termination(handle).await;
         assert!(matches!(termination, WorkerTermination::Finished));
+    }
+
+    /// State of the mock Bot API server used by the restart test.
+    struct MockApiState {
+        /// How many updates the first `get_updates` call returns as one
+        /// batch (1 by default; more to exercise batched delivery).
+        first_cycle_batch_size: u32,
+        /// How many `getUpdates` requests the server has answered; used to
+        /// prove that a backpressured loop does not poll the source again.
+        get_updates_requests: u32,
+        first_cycle_update_sent: bool,
+        second_cycle_enabled: bool,
+        second_cycle_update_sent: bool,
+    }
+
+    /// Spawns a minimal local Bot API server: `getMe` returns the bot
+    /// information, `getUpdates` returns the first update during the first
+    /// dispatch cycle and the second update once the test enables the second
+    /// cycle, otherwise an empty list. One request per connection.
+    /// A bounded mock server: the accept loop checks `stop` between
+    /// connections and the thread can be joined by the test.
+    struct MockApiServer {
+        url: url::Url,
+        stop: Arc<AtomicBool>,
+        accept_handle: Option<thread::JoinHandle<()>>,
+        /// Connection threads spawned so far, joined on teardown so that no
+        /// mock thread outlives the test.
+        connections: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
+    }
+
+    impl MockApiServer {
+        fn stop(mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            self.accept_handle
+                .take()
+                .expect("the mock api accept thread handle is present")
+                .join()
+                .expect("the mock api accept thread panicked");
+            let mut connections = self.connections.lock().expect("test mutex is not poisoned");
+            for handle in connections.drain(..) {
+                handle.join().expect("a mock api connection thread panicked");
+            }
+        }
+    }
+
+    impl Drop for MockApiServer {
+        // A panicking test must not leave the accept thread running; the
+        // connection threads are bounded by the idle deadline in
+        // `serve_one_connection` and finish on their own.
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(handle) = self.accept_handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    fn spawn_mock_api(state: Arc<Mutex<MockApiState>>) -> MockApiServer {
+        let listener = Arc::new(TcpListener::bind("127.0.0.1:0").expect("bind mock api server"));
+        let addr = listener.local_addr().expect("mock api server address");
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_for_thread = Arc::clone(&stop);
+        let listener_for_thread = Arc::clone(&listener);
+        let connections: Arc<Mutex<Vec<thread::JoinHandle<()>>>> = Arc::default();
+        let connections_for_thread = Arc::clone(&connections);
+        let accept_handle = thread::spawn(move || {
+            listener_for_thread
+                .set_nonblocking(true)
+                .expect("set the mock api listener nonblocking");
+            loop {
+                if stop_for_thread.load(Ordering::Relaxed) {
+                    return;
+                }
+                let stream = match listener_for_thread.accept() {
+                    Ok((stream, _)) => stream,
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    Err(_) => continue,
+                };
+                // Serve connections concurrently: the client may keep an
+                // idle pooled connection open, and a sequential accept loop
+                // would stall the next request on it. Each connection thread
+                // is bounded by the idle deadline in `serve_one_connection`.
+                let state = Arc::clone(&state);
+                let handle = thread::spawn(move || serve_one_connection(stream, state));
+                let mut connections =
+                    connections_for_thread.lock().expect("test mutex is not poisoned");
+                connections.retain(|handle| !handle.is_finished());
+                connections.push(handle);
+            }
+        });
+        MockApiServer {
+            url: url::Url::parse(&format!("http://{addr}/")).expect("mock api url"),
+            stop,
+            accept_handle: Some(accept_handle),
+            connections,
+        }
+    }
+
+    fn serve_one_connection(mut stream: std::net::TcpStream, state: Arc<Mutex<MockApiState>>) {
+        // Short timeouts let the loop notice silence; the idle deadline
+        // below decides when a silent connection is actually dropped.
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+
+        let mut buf = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        let mut last_progress = std::time::Instant::now();
+        let head_end = loop {
+            match stream.read(&mut chunk) {
+                Ok(0) => return,
+                Ok(n) => {
+                    buf.extend_from_slice(&chunk[..n]);
+                    last_progress = std::time::Instant::now();
+                }
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::WouldBlock
+                        || err.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    // Give up on a connection that stopped making progress:
+                    // an HTTP client may keep one pooled and idle, and a
+                    // partial header must not wait forever either.
+                    if last_progress.elapsed() > Duration::from_secs(2) {
+                        return;
+                    }
+                    continue;
+                }
+                Err(_) => return,
+            }
+            if let Some(pos) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+        let headers = String::from_utf8_lossy(&buf[..head_end]).to_lowercase();
+        let content_length = headers
+            .lines()
+            .skip(1)
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.trim()
+                    .eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().ok())?
+            })
+            .unwrap_or(0);
+        while buf.len() - head_end < content_length {
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
+
+        let request = String::from_utf8_lossy(&buf).into_owned();
+        let request_line = request.lines().next().unwrap_or("");
+        let path = request_line
+            .split_whitespace()
+            .nth(1)
+            .unwrap_or_default()
+            .split('?')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+
+        let body = if path.ends_with("/getme") {
+            serde_json::json!({
+                "ok": true,
+                "result": {
+                    "id": 42,
+                    "is_bot": true,
+                    "first_name": "Mock",
+                    "username": "mock_bot",
+                    "can_join_groups": false,
+                    "can_read_all_group_messages": false,
+                    "supports_inline_queries": false,
+                    "needs_inline_query_location": false,
+                    "can_connect_to_business": false,
+                    "supports_guest_queries": false,
+                    "supports_join_request_queries": false,
+                    "has_topics_enabled": false,
+                    "allows_users_to_create_topics": false,
+                    "has_topic_sidebar": false,
+                    "can_manage_bots": false,
+                    "has_main_web_app": false
+                }
+            })
+        } else if path.ends_with("/getupdates") {
+            let mut state = state.lock().expect("mock api state is not poisoned");
+            state.get_updates_requests += 1;
+            let updates: Vec<serde_json::Value> = if !state.first_cycle_update_sent {
+                state.first_cycle_update_sent = true;
+                (1..=state.first_cycle_batch_size)
+                    .map(|id| {
+                        serde_json::to_value(update(id)).expect("the fixture update serializes")
+                    })
+                    .collect()
+            } else if state.second_cycle_enabled && !state.second_cycle_update_sent {
+                state.second_cycle_update_sent = true;
+                vec![serde_json::to_value(update(2)).expect("the fixture update serializes")]
+            } else {
+                Vec::new()
+            };
+            serde_json::json!({ "ok": true, "result": updates })
+        } else {
+            serde_json::json!({ "ok": true, "result": true })
+        };
+        let body = body.to_string();
+
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+             {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let _ = stream.write_all(response.as_bytes());
+        let _ = stream.flush();
+    }
+
+    /// The dispatcher can be fully shut down and started again: both cycles
+    /// process their updates, and each shutdown completes for its waiter —
+    /// including a waiter first polled after its shutdown has completed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dispatcher_restarts_after_full_shutdown() {
+        use crate::update_listeners::Polling;
+
+        let state = Arc::new(Mutex::new(MockApiState {
+            first_cycle_batch_size: 1,
+            get_updates_requests: 0,
+            first_cycle_update_sent: false,
+            second_cycle_enabled: false,
+            second_cycle_update_sent: false,
+        }));
+        let server = spawn_mock_api(Arc::clone(&state));
+        let url = server.url.clone();
+
+        let seen_updates = Arc::new(Mutex::new(Vec::new()));
+        let bot = Bot::new("123:test").set_api_url(url);
+
+        let dispatcher =
+            Dispatcher::builder(bot.clone(), recording_handler(Arc::clone(&seen_updates))).build();
+        let token = dispatcher.shutdown_token();
+
+        let listener_error_handler = Arc::new(|error: teloxide_core::RequestError| async move {
+            log::error!("update listener failed: {error}");
+        });
+
+        // Cycle 1: process the first update, then shut down.
+        let cycle1 = {
+            let bot = bot.clone();
+            let listener_error_handler = Arc::clone(&listener_error_handler);
+            tokio::spawn(async move {
+                let mut dispatcher = dispatcher;
+                dispatcher
+                    .dispatch_with_listener(
+                        Polling::builder(bot).timeout(Duration::from_secs(1)).build(),
+                        listener_error_handler,
+                    )
+                    .await;
+                dispatcher
+            })
+        };
+
+        wait_until_io(|| seen_updates.lock().expect("test mutex is not poisoned").len() == 1).await;
+
+        // The shutdown future is not polled until after the shutdown has
+        // fully completed: it must still resolve. The dispatch task only
+        // finishes once `dispatch_with_listener` has returned, so its
+        // completion is a deterministic barrier for the full shutdown.
+        let shutdown1 = token.shutdown().expect("the dispatcher is running");
+        wait_until_io(|| cycle1.is_finished()).await;
+        tokio::time::timeout(Duration::from_secs(5), shutdown1)
+            .await
+            .expect("the first shutdown future must resolve in time");
+
+        let mut dispatcher = tokio::time::timeout(Duration::from_secs(5), cycle1)
+            .await
+            .expect("the first dispatch task must finish in time")
+            .expect("the first dispatch task panicked");
+
+        // Cycle 2: the dispatcher restarts and processes the second update.
+        state.lock().expect("mock api state is not poisoned").second_cycle_enabled = true;
+        let cycle2 = {
+            let bot = bot.clone();
+            let listener_error_handler = Arc::clone(&listener_error_handler);
+            tokio::spawn(async move {
+                dispatcher
+                    .dispatch_with_listener(
+                        Polling::builder(bot).timeout(Duration::from_secs(1)).build(),
+                        listener_error_handler,
+                    )
+                    .await;
+            })
+        };
+
+        wait_until_io(|| seen_updates.lock().expect("test mutex is not poisoned").len() == 2).await;
+
+        let shutdown2 = token.shutdown().expect("the dispatcher runs again after restart");
+        wait_until_io(|| cycle2.is_finished()).await;
+        tokio::time::timeout(Duration::from_secs(5), shutdown2)
+            .await
+            .expect("the second shutdown future must resolve in time");
+        tokio::time::timeout(Duration::from_secs(5), cycle2)
+            .await
+            .expect("the second dispatch task must finish in time")
+            .expect("the second dispatch task panicked");
+
+        assert_eq!(
+            *seen_updates.lock().expect("test mutex is not poisoned"),
+            vec![UpdateId(1), UpdateId(2)]
+        );
+
+        server.stop();
+    }
+
+    /// An update listener whose stream is continuously ready: every poll
+    /// immediately yields the next update, until the stop token handed out by
+    /// [`crate::update_listeners::UpdateListener::stop_token`] is fired. It
+    /// models an eager update source that starves a shutdown check which
+    /// polls the update stream before the stop observation.
+    ///
+    /// The stream yields clones of a single pre-deserialized prototype: the
+    /// JSON deserializer must not run on the dispatcher's poll stack, where
+    /// the large debug-build frames of the dispatch cycle leave little room
+    /// for its recursion.
+    struct AlwaysReadyListener {
+        stop_token: crate::stop::StopToken,
+        stopped: std::sync::Arc<crate::stop::StopFlag>,
+        prototype: Update,
+    }
+
+    impl AlwaysReadyListener {
+        fn new() -> Self {
+            let (stop_token, flag) = crate::stop::mk_stop_token();
+            Self { stop_token, stopped: std::sync::Arc::new(flag), prototype: update(0) }
+        }
+    }
+
+    impl crate::update_listeners::UpdateListener for AlwaysReadyListener {
+        type Err = Infallible;
+
+        fn stop_token(&mut self) -> crate::stop::StopToken {
+            self.stop_token.clone()
+        }
+    }
+
+    impl<'a> crate::update_listeners::AsUpdateStream<'a> for AlwaysReadyListener {
+        type StreamErr = Infallible;
+        type Stream =
+            std::pin::Pin<Box<dyn futures::Stream<Item = Result<Update, Infallible>> + Send + 'a>>;
+
+        fn as_stream(&'a mut self) -> Self::Stream {
+            let stopped = std::sync::Arc::clone(&self.stopped);
+            let prototype = self.prototype.clone();
+            Box::pin(futures::stream::unfold(
+                (stopped, prototype, 1_u32),
+                |(stopped, prototype, id)| async move {
+                    if stopped.is_stopped() {
+                        None
+                    } else {
+                        let mut upd = prototype.clone();
+                        upd.id = UpdateId(id);
+                        Some((Ok(upd), (stopped, prototype, id + 1)))
+                    }
+                },
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_dispatch_cycle_releases_admitted_shutdown() {
+        use crate::{stop::StopToken, update_listeners::StatefulListener};
+
+        let bot = Bot::new("123:test");
+        let mut dispatcher =
+            Dispatcher::builder(bot, dptree::endpoint(|| async { Ok::<(), Infallible>(()) }))
+                .build();
+        let token = dispatcher.shutdown_token();
+        let listener = StatefulListener::new(
+            crate::stop::mk_stop_token().0,
+            |_: &mut StopToken| futures::stream::pending::<Result<Update, Infallible>>(),
+            |stop: &mut StopToken| stop.clone(),
+        );
+        let handler = Arc::new(|err: Infallible| async move { match err {} });
+        let mut cycle = Box::pin(dispatcher.start_listening(listener, handler, None));
+        assert!(futures::poll!(cycle.as_mut()).is_pending());
+        let waiter = token.shutdown().expect("dispatcher is running");
+        tokio::pin!(waiter);
+        assert!(futures::poll!(waiter.as_mut()).is_pending());
+        drop(cycle);
+        assert!(futures::poll!(waiter.as_mut()).is_ready());
+        assert!(token.shutdown().is_err());
+    }
+
+    #[tokio::test]
+    async fn public_dispatch_drop_while_running_aborts_owned_workers_on_dispatcher_drop() {
+        public_dispatch_cancellation(false).await;
+    }
+
+    #[tokio::test]
+    async fn public_dispatch_drop_during_shutdown_resolves_waiter_and_aborts_drained_worker() {
+        public_dispatch_cancellation(true).await;
+    }
+
+    async fn public_dispatch_cancellation(during_shutdown: bool) {
+        use crate::update_listeners::StatefulListener;
+        use futures::StreamExt as _;
+        use tokio::sync::oneshot;
+
+        struct OnDrop(Option<oneshot::Sender<()>>);
+        impl Drop for OnDrop {
+            fn drop(&mut self) {
+                if let Some(tx) = self.0.take() {
+                    let _ = tx.send(());
+                }
+            }
+        }
+
+        let server = spawn_mock_api(Arc::new(Mutex::new(MockApiState {
+            first_cycle_batch_size: 1,
+            get_updates_requests: 0,
+            first_cycle_update_sent: false,
+            second_cycle_enabled: false,
+            second_cycle_update_sent: false,
+        })));
+        let bot = Bot::new("123:test").set_api_url(server.url.clone());
+        let (entered_tx, entered) = oneshot::channel();
+        let (dropped_tx, dropped) = oneshot::channel();
+        let notifications = Arc::new(Mutex::new(Some((entered_tx, dropped_tx))));
+        let handler = dptree::endpoint(move || {
+            let notifications = Arc::clone(&notifications);
+            async move {
+                let (entered, dropped) = notifications.lock().unwrap().take().unwrap();
+                let _guard = OnDrop(Some(dropped));
+                entered.send(()).unwrap();
+                std::future::pending::<Result<(), Infallible>>().await
+            }
+        });
+
+        let mut dispatcher = Dispatcher::builder(bot, handler).build();
+        let token = dispatcher.shutdown_token();
+        let (close_tx, close_rx) = oneshot::channel();
+        let (read_eof_tx, mut read_eof_rx) = oneshot::channel();
+        type ListenerState =
+            (crate::stop::StopToken, Option<(oneshot::Receiver<()>, oneshot::Sender<()>, Update)>);
+        let listener = StatefulListener::new(
+            (
+                crate::stop::mk_stop_token().0,
+                Some((close_rx, read_eof_tx, AlwaysReadyListener::new().prototype)),
+            ),
+            |state: &mut ListenerState| {
+                let (close_rx, read_eof_tx, update) = state.1.take().unwrap();
+                futures::stream::iter([Ok::<_, Infallible>(update)]).chain(
+                    futures::stream::once(async move {
+                        close_rx.await.unwrap();
+                        read_eof_tx.send(()).unwrap();
+                    })
+                    .filter_map(|()| async { None }),
+                )
+            },
+            |state: &mut ListenerState| state.0.clone(),
+        );
+        let listener_error = Arc::new(|err: Infallible| async move { match err {} });
+        let mut cycle = Box::pin(dispatcher.try_dispatch_with_listener(listener, listener_error));
+        tokio::select! {
+            result = tokio::time::timeout(Duration::from_secs(5), entered) => {
+                result.expect("worker never started").expect("worker didn't signal start");
+            }
+            result = &mut cycle => panic!("dispatch returned before cancellation: {result:?}"),
+        }
+
+        if during_shutdown {
+            let mut waiter = Box::pin(token.shutdown().expect("dispatcher is running"));
+            assert!(futures::poll!(waiter.as_mut()).is_pending());
+            close_tx.send(()).unwrap();
+            assert!(futures::poll!(cycle.as_mut()).is_pending());
+            read_eof_rx.try_recv().expect("listener EOF observed before the pending worker drain");
+            drop(cycle);
+            assert!(futures::poll!(waiter.as_mut()).is_ready());
+            // The drained handle belongs to the cancelled future, not the
+            // still-owned Dispatcher. Its worker must be aborted already.
+            tokio::time::timeout(Duration::from_secs(5), dropped)
+                .await
+                .expect("worker detached during shutdown")
+                .expect("worker drop not observed");
+            assert!(token.shutdown().is_err());
+            drop(dispatcher);
+        } else {
+            drop(cycle);
+            assert!(token.shutdown().is_err());
+            drop(dispatcher);
+            tokio::time::timeout(Duration::from_secs(5), dropped)
+                .await
+                .expect("worker detached on dispatcher drop")
+                .expect("worker drop not observed");
+        }
+        server.stop();
+    }
+
+    /// An always-ready update listener must not starve the shutdown
+    /// observation: a recorded stop wins over the next ready update, the stop
+    /// token is fired, the listener winds down, and the dispatch cycle —
+    /// including its admitted updates — finishes within bounded time.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_is_observed_despite_an_always_ready_listener() {
+        let state = Arc::new(Mutex::new(MockApiState {
+            first_cycle_batch_size: 1,
+            get_updates_requests: 0,
+            first_cycle_update_sent: false,
+            second_cycle_enabled: false,
+            second_cycle_update_sent: false,
+        }));
+        let server = spawn_mock_api(Arc::clone(&state));
+        let bot = Bot::new("123:test").set_api_url(server.url.clone());
+
+        let seen_updates = Arc::new(Mutex::new(Vec::new()));
+        let dispatcher =
+            Dispatcher::builder(bot.clone(), recording_handler(Arc::clone(&seen_updates))).build();
+        let token = dispatcher.shutdown_token();
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        let cycle = {
+            let mut dispatcher = dispatcher;
+            tokio::spawn(async move {
+                dispatcher
+                    .dispatch_with_listener(AlwaysReadyListener::new(), listener_error_handler)
+                    .await;
+            })
+        };
+
+        // The eager listener floods updates; wait until at least one has been
+        // processed, then request the shutdown while the flood continues.
+        wait_until_io(|| !seen_updates.lock().expect("test mutex is not poisoned").is_empty())
+            .await;
+        let shutdown = token.shutdown().expect("the dispatcher is running");
+
+        tokio::time::timeout(Duration::from_secs(5), shutdown)
+            .await
+            .expect("the shutdown future must resolve despite an always-ready listener");
+        tokio::time::timeout(Duration::from_secs(5), cycle)
+            .await
+            .expect("the dispatch cycle must finish in time")
+            .expect("the dispatch task panicked");
+
+        // Every admitted update was processed: the recorded ids are the
+        // contiguous range `1..=n`, with no gaps and no duplicates.
+        let seen = seen_updates.lock().expect("test mutex is not poisoned").clone();
+        let mut sorted = seen.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), seen.len(), "no update may be processed twice");
+        let expected: Vec<UpdateId> = (1..=seen.len() as u32).map(UpdateId).collect();
+        assert_eq!(sorted, expected, "no admitted update may be lost");
+
+        server.stop();
+    }
+    /// The global limit counts queued and running updates together: with one
+    /// update running in a handler and the next one queued in the same
+    /// worker's channel, the semaphore is fully consumed and a third update
+    /// is backpressured until both finish.
+    #[cfg(feature = "update-queue-limit")]
+    #[tokio::test]
+    async fn update_queue_limit_counts_queued_and_running_together() {
+        use tokio::sync::Semaphore;
+
+        let state = Arc::new(Mutex::new(GatedState::default()));
+        let gate = Arc::new(Semaphore::new(0));
+
+        // All updates share one distribution key, so they are served by one
+        // worker: a second admitted update is queued in that worker's
+        // channel while the first one is still running.
+        let mut dispatcher = Dispatcher::<_, Infallible, _>::builder(
+            Bot::new("test"),
+            gated_handler(Arc::clone(&state), Arc::clone(&gate)),
+        )
+        .distribution_function(|_| Some(()))
+        .update_queue_limit(2)
+        .build();
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        let semaphore =
+            Arc::clone(dispatcher.update_limit.as_ref().expect("the update queue limit is set"));
+
+        let dispatching = tokio::spawn(async move {
+            for id in 1..=3 {
+                dispatcher
+                    .process_update::<Infallible, _>(Ok(update(id)), &listener_error_handler)
+                    .await;
+            }
+            // Finish this delivery control with a graceful drain. Dropping
+            // the dispatcher now aborts its workers, not an implicit drain.
+            dispatcher.await_workers_shutdown().await;
+        });
+
+        // Update 1 runs; update 2 is admitted and queued in the worker
+        // channel; update 3 blocks the loop on the global limit.
+        wait_until(|| state.lock().expect("test mutex is not poisoned").started == 1).await;
+        wait_until(|| semaphore.available_permits() == 0).await;
+        tokio::task::yield_now().await;
+        {
+            let state = state.lock().expect("test mutex is not poisoned");
+            assert_eq!(state.started, 1, "only one update may be running");
+            assert_eq!(state.running, 1);
+        }
+        assert_eq!(semaphore.available_permits(), 0, "queued + running hold all permits");
+
+        // Let everything through: the queued update runs after the running
+        // one, then the backpressured update is admitted.
+        gate.add_permits(5);
+        tokio::time::timeout(Duration::from_secs(5), dispatching)
+            .await
+            .expect("the dispatching task must finish in time")
+            .expect("the dispatching task panicked");
+
+        let state = state.lock().expect("test mutex is not poisoned");
+        assert_eq!(state.entered, [UpdateId(1), UpdateId(2), UpdateId(3)]);
+        assert_eq!(state.running, 0);
+        // Every permit is back in the semaphore: none leaked.
+        assert_eq!(semaphore.available_permits(), 2);
+    }
+
+    /// The builder validates the limit eagerly: 0 can never make progress.
+    #[cfg(feature = "update-queue-limit")]
+    #[test]
+    #[should_panic(expected = "the update queue limit must be at least 1")]
+    fn update_queue_limit_builder_panics_on_zero() {
+        let _ = Dispatcher::<_, Infallible, _>::builder(Bot::new("test"), echo_handler())
+            .update_queue_limit(0);
+    }
+
+    /// Values above `Semaphore::MAX_PERMITS` cannot be represented by the
+    /// backing semaphore and must not panic only later, inside `build`.
+    #[cfg(feature = "update-queue-limit")]
+    #[test]
+    #[should_panic(expected = "the update queue limit must be at least 1")]
+    fn update_queue_limit_builder_panics_above_max_permits() {
+        let _ = Dispatcher::<_, Infallible, _>::builder(Bot::new("test"), echo_handler())
+            .update_queue_limit(tokio::sync::Semaphore::MAX_PERMITS + 1);
+    }
+
+    /// The upper boundary itself is accepted.
+    #[cfg(feature = "update-queue-limit")]
+    #[test]
+    fn update_queue_limit_builder_accepts_max_permits() {
+        let _ = Dispatcher::<_, Infallible, _>::builder(Bot::new("test"), echo_handler())
+            .update_queue_limit(tokio::sync::Semaphore::MAX_PERMITS)
+            .build();
+    }
+
+    /// The permit option rides along with every worker channel item even
+    /// when no limit is configured; keep its cost exactly as documented.
+    #[cfg(feature = "update-queue-limit")]
+    #[test]
+    fn update_queue_limit_idle_overhead_is_the_documented_option_size() {
+        assert_eq!(std::mem::size_of::<Option<OwnedSemaphorePermit>>(), 16);
+        assert_eq!(
+            std::mem::size_of::<UpdateWithPermit>(),
+            std::mem::size_of::<Update>() + 16,
+            "the permit option must stay the only additional channel item field"
+        );
+    }
+
+    /// Backpressure over the public API: with a real polling listener and a
+    /// batched `get_updates` response, a shutdown requested while the loop
+    /// is blocked on the global limit is not lost — the dispatcher finishes
+    /// once the blocked admission completes and the remaining update is
+    /// processed.
+    ///
+    /// The test-only admission-attempt signal proves that the backpressured
+    /// update was actually pulled and is suspended on the semaphore
+    /// acquisition (the earlier version only waited for the first handler
+    /// to start, which could not distinguish this from the update never
+    /// having been pulled), and the mock server's `getUpdates` counter
+    /// proves that the suspended loop does not poll the source again.
+    #[cfg(feature = "update-queue-limit")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn update_queue_limit_backpressure_with_public_listener_shutdown() {
+        use crate::update_listeners::Polling;
+        use tokio::sync::Semaphore;
+
+        let state = Arc::new(Mutex::new(MockApiState {
+            // One batch delivering both updates: the first runs, the second
+            // is backpressured behind the global limit.
+            first_cycle_batch_size: 2,
+            get_updates_requests: 0,
+            first_cycle_update_sent: false,
+            second_cycle_enabled: false,
+            second_cycle_update_sent: false,
+        }));
+        let server = spawn_mock_api(Arc::clone(&state));
+        let url = server.url.clone();
+
+        let handler_state = Arc::new(Mutex::new(GatedState::default()));
+        let gate = Arc::new(Semaphore::new(0));
+        let bot = Bot::new("123:test").set_api_url(url);
+
+        let dispatcher = Dispatcher::builder(
+            bot.clone(),
+            gated_handler(Arc::clone(&handler_state), Arc::clone(&gate)),
+        )
+        .distribution_function(|_| None::<()>)
+        .update_queue_limit(1)
+        .build();
+        let token = dispatcher.shutdown_token();
+        // The dispatcher is moved into the cycle task; keep a handle to its
+        // test-only admission counter for the deterministic observations.
+        let admission_attempts = Arc::clone(&dispatcher.admission_attempts);
+
+        let listener_error_handler = Arc::new(|error: teloxide_core::RequestError| async move {
+            log::error!("update listener failed: {error}");
+        });
+
+        let cycle = {
+            let bot = bot.clone();
+            let listener_error_handler = Arc::clone(&listener_error_handler);
+            tokio::spawn(async move {
+                let mut dispatcher = dispatcher;
+                dispatcher
+                    .dispatch_with_listener(
+                        Polling::builder(bot).timeout(Duration::from_secs(1)).build(),
+                        listener_error_handler,
+                    )
+                    .await;
+                dispatcher
+            })
+        };
+
+        // Update 1 runs and blocks in its handler; update 2 waits behind the
+        // limit of one. The condition depends on real socket round trips.
+        wait_until_io(|| handler_state.lock().expect("test mutex is not poisoned").started == 1)
+            .await;
+
+        // Deterministic admission-attempt proof: the loop has pulled update 2
+        // from the source and is suspended on the global-limit acquisition —
+        // the only permit is held by the blocked handler, so this attempt
+        // cannot complete. Without this signal the assertions below would
+        // also hold if update 2 had never been pulled.
+        wait_until_io(|| admission_attempts.load(std::sync::atomic::Ordering::SeqCst) >= 2).await;
+        assert_eq!(
+            handler_state.lock().expect("test mutex is not poisoned").started,
+            1,
+            "update 2 must stay unadmitted while update 1 holds the only permit",
+        );
+
+        // Source polling backpressure: the batched response was delivered by
+        // a single `getUpdates` request, and the loop suspended on the limit
+        // must not poll the source again.
+        assert_eq!(
+            state.lock().expect("mock api state is not poisoned").get_updates_requests,
+            1,
+            "the loop suspended on the limit must not poll the update source",
+        );
+
+        let shutdown = token.shutdown().expect("the dispatcher is running");
+        tokio::pin!(shutdown);
+
+        // Stop observation before the permit is released: the dispatcher
+        // cannot have completed while the handler holds the only permit, so
+        // the shutdown future is still pending. This is a deterministic
+        // negative check, not a sleep.
+        assert!(
+            futures::poll!(shutdown.as_mut()).is_pending(),
+            "the dispatcher must not complete while a backpressured admission is pending"
+        );
+
+        // Releasing the handler lets the loop admit update 2, and the
+        // level-triggered stop observation then finishes the dispatcher.
+        gate.add_permits(10);
+        wait_until_io(|| {
+            let state = handler_state.lock().expect("test mutex is not poisoned");
+            state.entered.len() == 2
+        })
+        .await;
+        gate.add_permits(10);
+
+        tokio::time::timeout(Duration::from_secs(5), shutdown.as_mut())
+            .await
+            .expect("the shutdown must resolve after the backpressured update is processed");
+
+        // Stop observation after the permit is released: the stop was
+        // observed at the top of the loop, not by pulling a further update —
+        // exactly two `getUpdates` requests were made: the batched delivery
+        // and the listener's graceful-shutdown offset commit (an empty
+        // `timeout = 0, limit = 1` request by design); no update was pulled
+        // by it, as the admission counter below proves.
+        assert_eq!(
+            state.lock().expect("mock api state is not poisoned").get_updates_requests,
+            2,
+            "the stop must be observed without pulling a further update",
+        );
+        assert_eq!(
+            admission_attempts.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "no update beyond the backpressured one may be attempted",
+        );
+        tokio::time::timeout(Duration::from_secs(5), cycle)
+            .await
+            .expect("the dispatch task must finish in time")
+            .expect("the dispatch task panicked");
+
+        let handler_state = handler_state.lock().expect("test mutex is not poisoned");
+        assert_eq!(
+            handler_state.entered.iter().copied().collect::<std::collections::BTreeSet<_>>(),
+            [UpdateId(1), UpdateId(2)].into_iter().collect()
+        );
+        assert_eq!(handler_state.running, 0);
+
+        server.stop();
+    }
+    #[test]
+    fn worker_queue_size_accepts_boundaries_without_allocating() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let builder = Dispatcher::builder(Bot::new("test"), panicking_handler(Arc::clone(&seen)));
+        let _ = builder.worker_queue_size(1);
+        let builder = Dispatcher::builder(Bot::new("test"), panicking_handler(Arc::clone(&seen)));
+        let _ = builder.worker_queue_size(tokio::sync::Semaphore::MAX_PERMITS);
+    }
+
+    #[test]
+    #[should_panic(expected = "worker queue size must be at least 1")]
+    fn worker_queue_size_rejects_zero() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let _ = Dispatcher::builder(Bot::new("test"), panicking_handler(seen)).worker_queue_size(0);
+    }
+
+    #[test]
+    #[should_panic(expected = "exceeds the Tokio channel capacity limit")]
+    fn worker_queue_size_rejects_above_tokio_limit() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let _ = Dispatcher::builder(Bot::new("test"), panicking_handler(seen))
+            .worker_queue_size(tokio::sync::Semaphore::MAX_PERMITS + 1);
     }
 }

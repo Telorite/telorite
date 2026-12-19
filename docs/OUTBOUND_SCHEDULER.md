@@ -37,7 +37,8 @@ can therefore outlive a
 slow rate-limit wait or a slow provider call without allowing a second worker
 to reclaim the record while the first worker is still active.
 
-`claim_count` measures lease claims for operational diagnostics. `attempt`
+`claim_count` measures lease claims for operational diagnostics. It saturates at
+`u32::MAX`, which means that many claims or more. `attempt`
 measures only delivery attempts that reached `begin_attempt` immediately
 before the executor invocation. Queue-full/closed/superseded scheduler
 outcomes are rescheduled without consuming `max_attempts`; an expired lease

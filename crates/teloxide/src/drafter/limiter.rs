@@ -605,6 +605,67 @@ mod tests {
         }
     }
 
+    // Instant horizons depend on the platform. This exercises the Linux
+    // monotonic-clock horizon using checked additions, not a fixed epoch.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(start_paused = true)]
+    async fn deadline_overflow_after_queueing_preserves_budgets_and_removes_waiter() {
+        let key = DrafterRateLimitKey { chat_id: ChatId(1) };
+        let now = Instant::now();
+        let mut valid = 0;
+        let mut invalid = u64::MAX;
+        assert!(now.checked_add(Duration::from_secs(invalid)).is_none());
+        while invalid - valid > 1 {
+            let probe = valid + (invalid - valid) / 2;
+            if now.checked_add(Duration::from_secs(probe)).is_some() {
+                valid = probe;
+            } else {
+                invalid = probe;
+            }
+        }
+        let edge = Duration::from_secs(valid - 1);
+        assert!(now.checked_add(edge).is_some());
+
+        let mut cases = Vec::new();
+        for (chat, global) in [(edge, Duration::ZERO), (Duration::ZERO, edge)] {
+            let limiter = InProcessRateLimiter::new(chat, global);
+            {
+                let mut state = limiter.state.lock().unwrap();
+                // Non-empty but expired budgets distinguish no write from
+                // either a partial reservation or a mistaken budget clear.
+                state.chat_next.insert(key.chat_id, now);
+                state.global_next = Some(now);
+            }
+            limiter.penalize(DrafterRateLimitScope::Chat(key.chat_id), Duration::from_secs(3));
+            cases.push(limiter);
+        }
+        let mut waiters = Vec::new();
+        for limiter in &cases {
+            let mut waiter = Box::pin(limiter.acquire(
+                key,
+                DrafterPriority::ChangedPreview,
+                DrafterRequestClass::Send,
+            ));
+            assert!(futures::poll!(waiter.as_mut()).is_pending());
+            assert_eq!(limiter.state.lock().unwrap().waiters.len(), 1);
+            waiters.push(waiter);
+        }
+
+        tokio::time::advance(Duration::from_secs(4)).await;
+        assert!(Instant::now().checked_add(edge).is_none());
+        for (limiter, waiter) in cases.iter().zip(waiters) {
+            assert!(matches!(
+                tokio::time::timeout(Duration::from_secs(1), waiter).await,
+                Ok(Err(DrafterAcquireError::InvalidConfiguration))
+            ));
+            let state = limiter.state.lock().unwrap();
+            assert!(state.waiters.is_empty());
+            assert_eq!(state.chat_next.get(&key.chat_id), Some(&now));
+            assert_eq!(state.global_next, Some(now));
+            assert!(state.availability_delay(key, Instant::now()).is_zero());
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn huge_penalties_do_not_expire_after_a_day_or_leak_waiters() {
         let limiter = InProcessRateLimiter::new(Duration::ZERO, Duration::ZERO);

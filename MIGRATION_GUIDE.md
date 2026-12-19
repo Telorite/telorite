@@ -432,8 +432,11 @@ number and the existing Bincode serializer are not changed by this migration.
    width change, subject to the rest of the application state contract;
    switching serializers is not a way to read old Bincode directly.
 4. Reopen the destination and compare the record count, key set and full
-   converted state against the source before switching configuration. Start
-   only the new writer after verification. Retain the old store and settings
+   converted state against the source before switching configuration. If
+   export or verification fails, keep the old configuration and do not reuse
+   the incomplete destination; retain it separately for diagnosis or retry
+   with a fresh destination. Start only the new writer after verification.
+   Retain the old store and settings
    for rollback; reconcile any writes made after cutover before rolling back.
    Never point the old writer at the new store.
 

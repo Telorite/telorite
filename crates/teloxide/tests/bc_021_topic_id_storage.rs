@@ -59,6 +59,30 @@ async fn rows_read_only(path: &Path) -> Vec<(i64, Vec<u8>)> {
     rows
 }
 
+// This is an application-specific example, not a generic store migrator.
+async fn migrate_known_legacy_rows(
+    source: &[(i64, Vec<u8>)],
+    new_path: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    assert!(!new_path.exists());
+    let converted = source
+        .iter()
+        .map(|(chat, bytes)| {
+            let (id, values): Legacy = Bincode.deserialize(bytes)?;
+            Ok::<_, <Bincode as Serializer<Legacy>>::Error>((
+                ChatId(*chat),
+                (TopicId(i64::from(id)), values),
+            ))
+        })
+        .collect::<Result<Vec<(ChatId, Current)>, _>>()?;
+
+    let destination = SqliteStorage::open(new_path.to_str().unwrap(), Json).await?;
+    for (chat, current) in converted {
+        destination.clone().update_dialogue(chat, current).await?;
+    }
+    Ok(())
+}
+
 #[test]
 fn same_bincode_bytes_have_two_valid_topic_state_meanings() {
     // The audited v0.20.0 SQLite BLOB for (TopicId(7), vec![0_u32]).
@@ -98,15 +122,7 @@ async fn known_legacy_topic_dialogues_migrate_to_a_distinct_sqlite_file() {
     assert_eq!(source.len(), legacy_rows.len());
     assert_eq!(source[1], (1, COLLISION.to_vec()));
 
-    let destination = SqliteStorage::open(new_path.to_str().unwrap(), Json).await.unwrap();
-    for ((chat, bytes), (expected_chat, expected_state)) in source.iter().zip(&legacy_rows) {
-        assert_eq!(chat, expected_chat);
-        let old: Legacy = Bincode.deserialize(bytes).unwrap();
-        assert_eq!(&old, expected_state);
-        let current = (TopicId(i64::from(old.0)), old.1);
-        destination.clone().update_dialogue(ChatId(*chat), current).await.unwrap();
-    }
-    drop(destination);
+    migrate_known_legacy_rows(&source, &new_path).await.unwrap();
 
     let reopened = SqliteStorage::open(new_path.to_str().unwrap(), Json).await.unwrap();
     let stored_rows = rows_read_only(&new_path).await;
@@ -117,5 +133,23 @@ async fn known_legacy_topic_dialogues_migrate_to_a_distinct_sqlite_file() {
             reopened.clone().get_dialogue(ChatId(*actual_chat)).await.unwrap();
         assert_eq!(current, Some((TopicId(i64::from(*id)), values.clone())));
     }
+    assert_eq!(rows_read_only(&old_path).await, source);
+}
+
+#[tokio::test]
+async fn malformed_legacy_row_keeps_source_and_never_opens_destination() {
+    let dir = TempDir::new();
+    let old_path = dir.0.join("schema-v0.20.sqlite");
+    let new_path = dir.0.join("schema-v0.21.sqlite");
+
+    let legacy = SqliteStorage::open(old_path.to_str().unwrap(), Bincode).await.unwrap();
+    legacy.clone().update_dialogue(ChatId(1), (7_i32, vec![0_u32])).await.unwrap();
+    // Insert another row with a BLOB too short to hold the old TopicId alone.
+    legacy.update_dialogue(ChatId(2), 7_u8).await.unwrap();
+
+    let source = rows_read_only(&old_path).await;
+    assert_eq!(source, [(1, COLLISION.to_vec()), (2, vec![7])]);
+    assert!(migrate_known_legacy_rows(&source, &new_path).await.is_err());
+    assert!(!new_path.exists());
     assert_eq!(rows_read_only(&old_path).await, source);
 }

@@ -120,13 +120,14 @@ fn media_metadata_keeps_the_same_numeric_values_across_request_forms() {
         }
     }
 
-    // Video notes reach a narrower TDLib leaf than the generic Bot API clamp:
-    // duration 0..=60 seconds and a positive side length of at most 640px.
+    // TDLib accepts lengths from 0 (unspecified) through 640px. The
+    // duration cases below cover the documented one-minute video note,
+    // not the generic Bot API converter's integer duration clamp.
     let note = SendVideoNote::new(file()).chat_id(chat);
     let absent = serde_json::to_value(note.clone()).unwrap();
     assert!(absent.get("duration").is_none());
     assert!(absent.get("length").is_none());
-    for (duration, length) in [(0, 1), (59, 639), (60, 640)] {
+    for (duration, length) in [(0, 0), (0, 1), (59, 639), (60, 640)] {
         let wire = serde_json::to_value(note.clone().duration(duration).length(length)).unwrap();
         assert_eq!(wire["duration"], duration);
         assert_eq!(wire["length"], length);

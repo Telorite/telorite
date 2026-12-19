@@ -230,6 +230,7 @@ impl<'a> Renderer<'a> {
     /// length of `text`, whose endpoints are Unicode scalar boundaries
     /// (never inside a surrogate pair), and every `TextMention` user id
     /// is nonzero. Valid inputs behave exactly as [`Renderer::new`].
+    /// Entity nesting and Telegram formatting rules are not checked.
     pub fn try_new(
         text: &'a str,
         entities: &'a [MessageEntity],

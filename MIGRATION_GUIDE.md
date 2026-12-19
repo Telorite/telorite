@@ -389,6 +389,39 @@ keep their meaning. For a variable typed as `i32`, use
 reading `topic_id.0`. `ThreadId` is unchanged. See
 [#691](https://github.com/Telorite/telorite/pull/691).
 
+#### Persisted Bincode dialogue state containing `TopicId`
+
+**Before opening a v0.20 Bincode dialogue store with v0.21**, migrate any
+application state containing `TopicId`, including nested fields. Untagged
+Bincode has no schema marker. Old `(TopicId(7), vec![0_u32])` and new
+`(TopicId(4_294_967_303), Vec::<u32>::new())` have identical bytes. Reading
+the old record as the new type can succeed with the wrong state; a successful
+decode, full input consumption, or an identifier range check cannot select
+the schema. Do not try one decoder and fall back to the other. The Bot API
+number and the existing Bincode serializer are not changed by this migration.
+
+1. Stop all writers, including both bot versions. Identify the actual old
+   database or key namespace and verify its **old-only** schema provenance
+   from deployment records, an out-of-band version, or a known-good backup.
+   Make a consistent backup (for SQLite, include committed WAL changes).
+2. Keep dialogue entry and automatic default recovery disabled throughout
+   migration. Export from the copy with the exact legacy Bincode settings and
+   the complete old application state type, using `i32` for `TopicId`.
+   Widen explicitly with `TopicId(i64::from(old_id))` and keep all other fields.
+   Stop on a decode error or unknown schema. If old and new records were
+   mixed with no trustworthy per-record provenance, recover from backups or
+   reconcile externally; the bytes alone can be insufficient.
+3. Write only to a separate file, database or key namespace. Choose a new
+   application schema version there, recorded out of band or in an explicitly
+   versioned format. JSON or CBOR can preserve numeric values across this
+   width change, subject to the rest of the application state contract;
+   switching serializers is not a way to read old Bincode directly.
+4. Reopen the destination and compare the record count, key set and full
+   converted state against the source before switching configuration. Start
+   only the new writer after verification. Retain the old store and settings
+   for rollback; reconcile any writes made after cutover before rolling back.
+   Never point the old writer at the new store.
+
 ### teloxide-core — Telegram Passport element dispatch and unspecified-error type
 
 `EncryptedPassportElement` is now dispatched by its wire `type`

@@ -1453,13 +1453,13 @@
       ],
       "compile_detection": "yes",
       "compile_detection_note": "Changed field type or shape is rejected at affected explicit call sites.",
-      "migration": "TopicId(i64::from(old_id)); ThreadId is unchanged.",
-      "constraints": "Reconcile existing tests and release comparison before publication. Persistence (separate follow-up, NOT verified): no persisted TopicId fixture was found in teloxide storage/dialogue tests and none was added here; storage round-trip of a persisted TopicId remains an explicit audit exclusion and follow-up, not a verified pass. This entry stays verification_status=pending until that follow-up or a maintainer disposition closes it. Decode does not validate the 52-bit bound (representability only; see topic_id_decode_does_not_validate_52_bit_bound).",
+      "migration": "TopicId(i64::from(old_id)); ThreadId is unchanged. For Bincode dialogue state containing TopicId, migrate before opening old data with v0.21; use verified old-only provenance and a separate versioned destination (see MIGRATION_GUIDE.md).",
+      "constraints": "A v0.20 i32-width and v0.21 i64-width Bincode dialogue state can have identical bytes and both decode successfully. No heuristic or fallback recovery is safe; keep writers/recovery stopped during explicit migration and verify full state before activation. Decode does not validate the 52-bit bound. Fixture verification is scoped to the SQLite path; no general persisted-format compatibility or hosted pass is claimed by this row.",
       "format_compatibility": {
         "json": "exact integer preserved across the 52-bit domain; old i32-range values unchanged",
         "ron": "wide 52-bit value round-trips (wide_topic_id_round_trips_through_ron)",
         "cbor": "wide 52-bit value round-trips via serde_cbor in the facade crate (bc_021_topic_id_cbor.rs)",
-        "persistence": "not verified - no persisted TopicId fixture audited in storage/dialogue tests; separate follow-up required (transparent i64), audit exclusion, verification_status remains pending"
+        "persistence": "Bincode is not directly compatible for dialogue state containing TopicId. The separate-file SQLite regression fixture covers explicit known-legacy decoding and migration into a JSON destination; pending candidate verification. No mixed-schema auto-detection."
       },
       "integration_status": "landed",
       "verification_status": "pending",
@@ -1474,7 +1474,9 @@
         "behavioral": [
           "crates/teloxide-core/src/types/direct_messages_topic.rs: topic_id_covers_52_bit_domain",
           "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_round_trips_through_ron",
-          "crates/teloxide/tests/bc_021_topic_id_cbor.rs: wide_topic_id_round_trips_through_cbor"
+          "crates/teloxide/tests/bc_021_topic_id_cbor.rs: wide_topic_id_round_trips_through_cbor",
+      "crates/teloxide/tests/bc_021_topic_id_storage.rs: same_bincode_bytes_have_two_valid_topic_state_meanings",
+      "crates/teloxide/tests/bc_021_topic_id_storage.rs: known_legacy_topic_dialogues_migrate_to_a_distinct_sqlite_file (fixture added; verification pending)"
         ],
         "wire": [
           "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_decodes_in_containing_message",

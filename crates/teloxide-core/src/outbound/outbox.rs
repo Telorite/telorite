@@ -173,6 +173,8 @@ pub struct ClaimedOutboxRequest {
     pub available_at: SystemTime,
     /// Number of delivery attempts that have actually started.
     pub attempt: u32,
+    /// Observed lease claims, capped at `u32::MAX` (which means that many or
+    /// more).
     pub claim_count: u32,
     pub max_attempts: NonZeroU32,
     pub lease: OutboxLease,
@@ -186,6 +188,8 @@ pub struct OutboxSnapshot {
     pub status: OutboxStatus,
     /// Number of delivery attempts that have actually started.
     pub attempt: u32,
+    /// Observed lease claims, capped at `u32::MAX` (which means that many or
+    /// more).
     pub claim_count: u32,
     pub max_attempts: NonZeroU32,
     pub available_at: SystemTime,
@@ -1096,7 +1100,7 @@ impl OutboxStore for InMemoryOutboxStore {
                     record.status = InMemoryStatus::Failed(OutboxFailureKind::Exhausted);
                     continue;
                 }
-                record.claim_count += 1;
+                record.claim_count = record.claim_count.saturating_add(1);
                 let lease = OutboxLease { worker, token: lease_token, until: lease_until };
                 record.status = InMemoryStatus::Claimed(lease);
                 let request = ClaimedOutboxRequest {
@@ -2246,6 +2250,49 @@ mod tests {
         d.complete("w1 completes", renewed).await;
         d.claim("completed job never claimable", 1, 16, lease_for).await;
         d.reschedule("reschedule after completion rejected", renewed, 20).await;
+    }
+
+    #[tokio::test]
+    async fn in_memory_claim_count_saturates_independently_of_attempts_and_fencing() {
+        let store = InMemoryOutboxStore::new();
+        let id = match store.enqueue(request("claim-count")).await.unwrap() {
+            OutboxEnqueueResult::Inserted(id) => id,
+            OutboxEnqueueResult::Existing(_) => unreachable!(),
+        };
+        store.lock().unwrap().records.get_mut(&id).unwrap().claim_count = u32::MAX - 2;
+        let worker = OutboxWorkerId::new(1);
+        let now = SystemTime::now();
+        let lease_for = Duration::from_secs(60);
+        let limit = NonZeroUsize::new(1).unwrap();
+        let mut previous: Option<OutboxLease> = None;
+
+        for (index, expected) in [(0, u32::MAX - 1), (1, u32::MAX), (2, u32::MAX)] {
+            let at = now + lease_for * index;
+            let claimed = store.claim_due(worker, at, lease_for, limit).await.unwrap();
+            assert_eq!(claimed.len(), 1);
+            let current = &claimed[0];
+            assert_eq!(current.id, id);
+            assert_eq!((current.claim_count, current.attempt), (expected, 0));
+            let snapshot = store.get(id).unwrap().unwrap();
+            assert_eq!((snapshot.claim_count, snapshot.attempt), (expected, 0));
+            assert_eq!(snapshot.lease, Some(current.lease));
+            if let Some(stale) = previous {
+                // Same worker; only a new token can fence the earlier claim.
+                assert_ne!(stale.token, current.lease.token);
+                assert!(matches!(
+                    store.begin_attempt(id, stale).await,
+                    Err(InMemoryOutboxError::LeaseMismatch { .. })
+                ));
+                assert_eq!(store.get(id).unwrap().unwrap(), snapshot);
+            }
+            previous = Some(current.lease);
+            assert_indexes(&store);
+        }
+        assert!(matches!(
+            store.begin_attempt(id, previous.unwrap()).await,
+            Ok(OutboxAttemptStart::Started { attempt: 1 })
+        ));
+        assert_eq!(store.get(id).unwrap().unwrap().claim_count, u32::MAX);
     }
 
     #[tokio::test]

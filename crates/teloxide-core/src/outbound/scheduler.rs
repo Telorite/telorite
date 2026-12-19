@@ -348,14 +348,13 @@ impl ReservationOwner {
 /// parked in `queue`. On expiry exactly the head is promoted per tick, so a
 /// rate-limited drain stays linear instead of re-pushing the whole queue.
 ///
-/// `owner` is the candidate whose block created (or last extended) the
-/// hold; when it dies the hold is released and the parked queue is woken
-/// immediately, because the new state of the window may admit the parked
-/// jobs right away. `stale` counts parked entries whose job is gone; the
-/// queue is rebuilt when they dominate, so a hot latest-wins slot cannot
-/// grow a reservation queue without bound.
+/// `owner` is the admission identity (which may outlive its original job on
+/// a live lane). `owner_job` names the waiting job that created or last
+/// extended the hold. After its grant the hold only serves the parked FIFO.
+/// `stale` counts cancelled parked tickets until compaction or promotion.
 struct Reservation {
     owner: Option<ReservationOwner>,
+    owner_job: Option<JobId>,
     until: Instant,
     queue: VecDeque<JobId>,
     stale: usize,
@@ -1027,6 +1026,15 @@ impl SchedulerState {
         if let Some(window) = job_struct.parked_in.clone() {
             if let Some(reservation) = self.reservations.get_mut(&window) {
                 reservation.stale += 1;
+                // The selected owner might have been granted already. Its
+                // admission identity must not hold an empty FIFO until expiry.
+                if reservation.stale == reservation.queue.len()
+                    && reservation
+                        .owner_job
+                        .is_none_or(|id| id == job || !self.jobs.contains_key(&id))
+                {
+                    self.reservations.remove(&window);
+                }
             }
         }
         if let Some(window) = job_struct.reservation_owner.clone() {
@@ -1573,8 +1581,8 @@ impl SchedulerState {
     }
 
     /// After a grant consumed a window, extends the window's hold (if any)
-    /// to the moment the next parked candidate fits, so the parked queue
-    /// paces itself through the window instead of being re-pushed.
+    /// (or recomputes it after a refund) to when the next parked candidate
+    /// fits, so the parked queue paces itself instead of being re-pushed.
     fn rearm_reservations(&mut self, windows: &[WindowRef], now: Instant) {
         for window in windows {
             let window = window.clone();
@@ -1592,15 +1600,15 @@ impl SchedulerState {
                     WindowRef::ClassGlobal(class) => self
                         .class_global_windows
                         .get(class)
-                        .and_then(|set| set.earliest_for(now, weight)),
+                        .map_or(Some(now), |set| set.earliest_for(now, weight)),
                     WindowRef::Chat(chat) => self
                         .chat_window_sets
                         .get(chat)
-                        .and_then(|set| set.earliest_for(now, weight)),
+                        .map_or(Some(now), |set| set.earliest_for(now, weight)),
                     WindowRef::ClassChat(chat, class) => self
                         .class_chat_window_sets
                         .get(&(chat.clone(), *class))
-                        .and_then(|set| set.earliest_for(now, weight)),
+                        .map_or(Some(now), |set| set.earliest_for(now, weight)),
                 }
             };
             let Some(until) = until else { continue };
@@ -1778,11 +1786,18 @@ impl SchedulerState {
                         let owner = self.reservation_identity(reference);
                         let reservation =
                             self.reservations.entry(window.clone()).or_insert_with(|| {
-                                Reservation { owner: None, until, queue: VecDeque::new(), stale: 0 }
+                                Reservation {
+                                    owner: None,
+                                    owner_job: None,
+                                    until,
+                                    queue: VecDeque::new(),
+                                    stale: 0,
+                                }
                             });
                         if until > reservation.until || reservation.owner.is_none() {
                             reservation.until = until;
                             reservation.owner = owner;
+                            reservation.owner_job = Some(candidate.job);
                             if let Some(job) = self.jobs.get_mut(&candidate.job) {
                                 job.reservation_owner = Some(window.clone());
                             }
@@ -2253,8 +2268,15 @@ impl SchedulerState {
             for window in refunded_windows {
                 // A refund invalidates only the deadline derived from this
                 // window. Keep its reservation and parked FIFO intact, and
-                // wake its owner ahead of newer consumers.
+                // wake its owner ahead of newer consumers. Once that job
+                // is no longer waiting, recalculate the first live ticket's
+                // deadline without releasing or reshuffling its FIFO.
                 self.rearm_reservation_owner(&window, now);
+                if self.reservations.get(&window).is_some_and(|reservation| {
+                    reservation.owner_job.is_none_or(|id| !self.jobs.contains_key(&id))
+                }) {
+                    self.rearm_reservations(std::slice::from_ref(&window), now);
+                }
             }
         }
         if let OutboundCompletion::RetryAfter { scope, duration } = completion {

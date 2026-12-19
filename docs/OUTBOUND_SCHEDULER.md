@@ -197,15 +197,19 @@ expires, the blocked candidate is granted first and the hold is re-armed
 for the next parked candidate. Ownership can remain with the current
 live ordering lane, but after that lane has fully drained and been
 retired, a new lane with the same key does not inherit the reservation's
-owner exemption. Older parked work retains its existing hold.
+owner exemption. Older parked work retains its existing hold. Once the
+selected owner is no longer waiting, cancellation of the last live parked
+ticket releases the hold immediately. A partial cancellation does not.
 
 ## Windows
 
 Budget is debited at grant time (not at enqueue) and is not refunded for
 `Failed` or `CancelledAfterGrant`, because those outcomes may follow a started
 request. A caller that proves no request started may report `NoRequest`; that
-explicit local no-op completion refunds the exact grant accounting. Cancelling
-a waiting job consumes nothing.
+explicit local no-op completion refunds the exact grant accounting. For
+each refunded window, the scheduler wakes its still-waiting owner first;
+otherwise it recalculates when the next live parked ticket fits without
+reordering the parked queue. Cancelling a waiting job consumes nothing.
 
 ## Cancellation and permit lifecycle
 

@@ -1,0 +1,18 @@
+[package]
+name = "telorite-plain-wasm-control"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+resolver = "2"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+auth = ["dep:teloxide-auth"]
+
+[dependencies]
+teloxide-auth = { package = "telorite-auth", path = "../../../crates/teloxide-auth", default-features = false, features = ["storage", "wasm-js"], optional = true }
+teloxide-storage = { package = "telorite-storage", path = "../../../crates/teloxide-storage", default-features = false }

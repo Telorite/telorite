@@ -1,7 +1,10 @@
 //!
 use std::net::SocketAddr;
 
-use crate::{requests::Requester, types::InputFile};
+use crate::{
+    requests::Requester,
+    types::{AllowedUpdate, InputFile},
+};
 
 /// Options related to setting up webhooks.
 #[must_use]
@@ -38,12 +41,15 @@ pub struct Options {
     /// Default - None.
     pub certificate: Option<InputFile>,
 
-    /// Maximum allowed number of simultaneous HTTPS connections to the webhook
-    /// for update delivery, 1-100. Defaults to 40. Use lower values to limit
-    /// the load on your bot's server, and higher values to increase your bot's
-    /// throughput.
+    /// Maximum simultaneous connections for Telegram webhook delivery.
     ///
-    /// Default - None.
+    /// Telegram's hosted Bot API accepts 1–100 and defaults to 40; leaving
+    /// this field unset uses the server's default. The Local Bot API Server
+    /// supports up to 100,000, but the typed option remains `u8` (up to 255).
+    /// To use a higher value on a Local Bot API Server, register the webhook
+    /// separately via its `setWebhook` endpoint and construct an axum router
+    /// with `axum_no_setup`, providing the same secret token. The setup helpers
+    /// call `setWebhook` again, so do not use them in that configuration.
     pub max_connections: Option<u8>,
 
     /// Pass `true` to drop all pending updates.
@@ -91,10 +97,8 @@ impl Options {
         Self { certificate: Some(v), ..self }
     }
 
-    /// Maximum allowed number of simultaneous HTTPS connections to the webhook
-    /// for update delivery, 1-100. Defaults to 40. Use lower values to limit
-    /// the load on your bot's server, and higher values to increase your bot's
-    /// throughput.
+    /// Configure the connection limit; see [`Options::max_connections`] for
+    /// the hosted and Local Bot API limits and the manual registration option.
     pub fn max_connections(self, v: u8) -> Self {
         Self { max_connections: Some(v), ..self }
     }
@@ -132,21 +136,28 @@ impl Options {
 }
 
 #[cfg(feature = "webhooks-axum")]
-pub use self::axum::{axum, axum_no_setup, axum_to_router};
+pub use self::axum::{
+    axum, axum_no_setup, axum_no_setup_with_queue_capacity, axum_to_router,
+    axum_to_router_with_allowed_updates, axum_to_router_with_queue_capacity,
+    axum_with_allowed_updates, axum_with_queue_capacity, DEFAULT_QUEUE_CAPACITY,
+};
 
 #[cfg(feature = "webhooks-axum")]
 mod axum;
 
 // TODO: add different implementation (for example: warp)
 
-/// Calls `set_webhook` with arguments from `options`.
+/// Prepares a `set_webhook` request without sending it.
 ///
 /// Note: this takes out `certificate`.
-async fn setup_webhook<R>(bot: R, options: &mut Options) -> Result<(), R::Err>
+fn prepare_webhook_registration<R>(
+    bot: &R,
+    options: &mut Options,
+    allowed_updates: Option<Vec<AllowedUpdate>>,
+) -> R::SetWebhook
 where
     R: Requester,
 {
-    use crate::requests::Request;
     use teloxide_core::requests::HasPayload;
 
     let secret = options.get_or_gen_secret_token().to_owned();
@@ -160,20 +171,21 @@ where
     req.payload_mut().drop_pending_updates = Some(drop_pending_updates);
     req.payload_mut().secret_token = Some(secret);
 
-    req.send().await?;
+    req.payload_mut().allowed_updates = allowed_updates;
 
-    Ok(())
+    req
 }
 
 /// Generates a random string consisting of 32 characters (`a-z`, `A-Z`, `0-9`,
 /// `_` and `-`).
 fn gen_secret_token() -> String {
-    use rand::{distr::Uniform, Rng};
+    use rand::distr::{Distribution, Uniform};
     const CHARSET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
     const SECRET_LENGTH: usize = 32;
 
-    let random = rand::rng()
-        .sample_iter(Uniform::new(0, CHARSET.len()).unwrap())
+    let random = Uniform::new(0, CHARSET.len())
+        .unwrap()
+        .sample_iter(rand::rng())
         .map(|idx| CHARSET[idx] as char)
         .take(SECRET_LENGTH);
 
@@ -211,4 +223,16 @@ fn check_secret(bytes: &[u8]) -> Result<&[u8], &'static str> {
 /// [rfc#3216]: https://github.com/rust-lang/rfcs/pull/3216
 fn tuple_first_mut<A, B>(tuple: &mut (A, B)) -> &mut A {
     &mut tuple.0
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn generated_secret_keeps_bot_api_alphabet_and_length() {
+        for _ in 0..32 {
+            let token = super::gen_secret_token();
+            assert_eq!(token.len(), 32);
+            assert!(token.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')));
+        }
+    }
 }

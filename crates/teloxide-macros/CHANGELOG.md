@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- Borrow command arguments for built-in parsers; custom parsers still receive an owned `String`.
+
+### Fixed
+- Reject ambiguous command names, unreachable aliases and inert attributes during derive.
+- Honor configured parsers on unit commands; retain the historical lenient default.
+- Count whitespace-only input as zero arguments if a whitespace split fails, without rewriting valid explicit empty fields.
+- Diagnose the missing direct dependency when the derive is imported only transitively.
+
+- Non-literal `#[doc = ...]` expressions (`include_str!`, `concat!`, …) on
+  `BotCommands` enums/variants are now ignored instead of failing the
+  derive; literal doc comments and explicit `#[command(description = ...)]`
+  keep their existing behavior.
+- `BotCommands` derive now preserves generic parameters (type, lifetime
+  and const) and `where` clauses on the generated impl instead of emitting
+  a bare type name and silently dropping the caller's bounds. No bounds
+  are added by the macro.
+- Omit parser prefixes from `BotCommands::bot_commands()` names for Telegram registration, without changing parsing or help output.
+
 ## 0.11.2-rc.1 - 2026-11-09
 
 ### Fixed

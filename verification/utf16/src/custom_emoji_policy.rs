@@ -1,0 +1,1 @@
+../../../crates/teloxide-renderer/src/render/markdown/custom_emoji_policy.rs

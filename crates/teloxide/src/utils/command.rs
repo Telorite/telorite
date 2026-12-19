@@ -8,7 +8,7 @@
 //!
 //! ```
 //! # #[cfg(feature = "macros")] {
-//! use teloxide::utils::command::BotCommands;
+//! use telorite::utils::command::BotCommands;
 //!
 //! type UnitOfTime = u8;
 //!
@@ -27,7 +27,7 @@
 //! # Using parse_command
 //!
 //! ```
-//! use teloxide::utils::command::parse_command;
+//! use telorite::utils::command::parse_command;
 //!
 //! let (command, args) = parse_command("/ban@MyBotName 3 hours", "MyBotName").unwrap();
 //! assert_eq!(command, "ban");
@@ -37,7 +37,7 @@
 //! # Using parse_command_with_prefix
 //!
 //! ```
-//! use teloxide::utils::command::parse_command_with_prefix;
+//! use telorite::utils::command::parse_command_with_prefix;
 //!
 //! let text = "!ban 3 hours";
 //! let (command, args) = parse_command_with_prefix("!", text, "").unwrap();
@@ -45,9 +45,71 @@
 //! assert_eq!(args, vec!["3", "hours"]);
 //! ```
 //!
+//! Conflicting or unreachable command routes are rejected by the derive:
+//!
+//! ```compile_fail
+//! use telorite::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! enum Ambiguous { #[command(rename = "same")] First, #[command(rename = "same")] Second }
+//! ```
+//! ```compile_fail
+//! use telorite::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! enum Ambiguous { #[command(alias = "second")] First, #[command(rename = "second")] Second }
+//! ```
+//! ```compile_fail
+//! use telorite::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! enum Ambiguous { #[command(rename = "first")] First, #[command(alias = "first", hide)] Second }
+//! ```
+//! ```compile_fail
+//! use telorite::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! enum Ambiguous { #[command(alias = "same")] First, #[command(alias = "same")] Second }
+//! ```
+//! ```compile_fail
+//! use telorite::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(command_separator = "|")]
+//! enum Unreachable { #[command(alias = "a|b")] Variant }
+//! ```
+//! ```compile_fail
+//! use telorite::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! enum Unreachable { #[command(alias = "a@b")] Variant }
+//! ```
+//! ```compile_fail
+//! use telorite::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(command_separator = "")]
+//! enum Unreachable { Variant }
+//! ```
+//! ```compile_fail
+//! use telorite::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! enum Unreachable { #[command(rename = "")] Variant }
+//! ```
+//!
+//! `#[command(...)]` on a field, and empty `#[command()]`, are
+//! rejected instead of being silently ignored (#536):
+//!
+//! ```compile_fail
+//! use telorite::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(rename_rule = "lowercase")]
+//! enum Bad { Variant(#[command(rename = "zzz")] String) }
+//! ```
+//!
+//! ```compile_fail
+//! use telorite::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(rename_rule = "lowercase")]
+//! enum Bad { #[command()] Empty }
+//! ```
+//!
 //! See [examples/admin] as a more complicated examples.
 //!
-//! [examples/admin]: https://github.com/teloxide/teloxide/blob/master/crates/teloxide/examples/admin.rs
+//! [examples/admin]: https://github.com/Telorite/telorite/blob/next/crates/teloxide/examples/admin.rs
 
 use core::fmt;
 use std::{
@@ -59,12 +121,15 @@ use teloxide_core::types::{BotCommand, Me};
 #[cfg(feature = "macros")]
 pub use teloxide_macros::BotCommands;
 
+mod help_username;
+use help_username::replace_help_username;
+
 /// An enumeration of bot's commands.
 ///
 /// # Example
 /// ```
 /// # #[cfg(feature = "macros")] {
-/// use teloxide::utils::command::BotCommands;
+/// use telorite::utils::command::BotCommands;
 ///
 /// type UnitOfTime = u8;
 ///
@@ -101,7 +166,7 @@ pub use teloxide_macros::BotCommands;
 /// ## Example
 /// ```
 /// # #[cfg(feature = "macros")] {
-/// use teloxide::utils::command::BotCommands;
+/// use telorite::utils::command::BotCommands;
 ///
 /// #[derive(BotCommands, PartialEq, Debug)]
 /// #[command(rename_rule = "lowercase")]
@@ -121,7 +186,7 @@ pub use teloxide_macros::BotCommands;
 /// ## Example
 /// ```
 /// # #[cfg(feature = "macros")] {
-/// use teloxide::utils::command::BotCommands;
+/// use telorite::utils::command::BotCommands;
 ///
 /// #[derive(BotCommands, PartialEq, Debug)]
 /// #[command(rename_rule = "lowercase", parse_with = "split")]
@@ -140,7 +205,7 @@ pub use teloxide_macros::BotCommands;
 /// ## Example
 /// ```
 /// # #[cfg(feature = "macros")] {
-/// use teloxide::utils::command::BotCommands;
+/// use telorite::utils::command::BotCommands;
 ///
 /// #[derive(BotCommands, PartialEq, Debug)]
 /// #[command(rename_rule = "lowercase", parse_with = "split", separator = "|")]
@@ -159,7 +224,7 @@ pub use teloxide_macros::BotCommands;
 /// ## Example
 /// ```
 /// # #[cfg(feature = "macros")] {
-/// use teloxide::utils::command::BotCommands;
+/// use telorite::utils::command::BotCommands;
 ///
 /// #[derive(BotCommands, PartialEq, Debug)]
 /// #[command(
@@ -174,6 +239,34 @@ pub use teloxide_macros::BotCommands;
 ///
 /// let command = Command::parse("/nums_1_32_5", "").unwrap();
 /// assert_eq!(command, Command::Nums(1, 32, 5));
+/// # }
+/// ```
+///
+/// # Generics
+/// The derive preserves the enum's type parameters, lifetime and const
+/// generic parameters, and its `where` clause on the generated
+/// `BotCommands` impl. It adds no bounds of its own, so the caller is
+/// responsible for bounds the parsers need — for example `FromStr` for
+/// field types parsed with the default or `"split"` parsers.
+///
+/// ```
+/// # #[cfg(feature = "macros")] {
+/// # use std::num::ParseIntError;
+/// use telorite::utils::command::BotCommands;
+///
+/// #[derive(BotCommands, PartialEq, Debug)]
+/// #[command(rename_rule = "lowercase")]
+/// enum Command<T>
+/// where
+///     T: std::str::FromStr,
+///     <T as std::str::FromStr>::Err: Into<Box<dyn std::error::Error + Send + Sync>>,
+/// {
+///     Echo(T),
+///     Help,
+/// }
+///
+/// let command = Command::<i32>::parse("/echo -50", "").unwrap();
+/// assert_eq!(command, Command::Echo(-50));
 /// # }
 /// ```
 ///
@@ -211,7 +304,7 @@ pub use teloxide_macros::BotCommands;
 /// ## Example
 /// ```
 /// # #[cfg(feature = "macros")] {
-/// use teloxide::utils::command::{BotCommands, ParseError};
+/// use telorite::utils::command::{BotCommands, ParseError};
 ///
 /// fn accept_two_digits(input: String) -> Result<(u8,), ParseError> {
 ///     match input.len() {
@@ -258,6 +351,14 @@ pub trait BotCommands: Sized {
 
     /// Returns a vector of [`BotCommand`] that can be used with
     /// [`set_my_commands`].
+    ///
+    /// The derive uses the renamed command names without parser prefixes and
+    /// does not include aliases or hidden commands. Telegram's menu sends
+    /// slash commands, even when your parser uses a custom prefix.
+    ///
+    /// The derive does not validate names or descriptions. For registration,
+    /// supply names of 1–32 lowercase English letters, digits, or underscores
+    /// and descriptions of 1–256 characters.
     ///
     /// [`BotCommand`]: crate::types::BotCommand
     /// [`set_my_commands`]: crate::requests::Requester::set_my_commands
@@ -342,7 +443,7 @@ impl<'a> CommandDescriptions<'a> {
     /// ## Examples
     ///
     /// ```
-    /// use teloxide::utils::command::{CommandDescription, CommandDescriptions};
+    /// use telorite::utils::command::{CommandDescription, CommandDescriptions};
     ///
     /// let descriptions = CommandDescriptions::new(&[
     ///     CommandDescription {
@@ -371,15 +472,18 @@ impl<'a> CommandDescriptions<'a> {
         Self { bot_username: Some(bot_username), ..self }
     }
 
-    /// Sets the username of the bot.
+    /// Uses the username from the `get_me` response.
     ///
-    /// This is the same as [`username`], but uses value returned from `get_me`
-    /// method to get the username.
-    ///
-    /// [`username`]: self::CommandDescriptions::username
+    /// Replaces any previously set username. If Telegram omitted it, commands
+    /// and aliases are rendered without an `@username` suffix.
     #[must_use]
     pub fn username_from_me(self, me: &'a Me) -> CommandDescriptions<'a> {
-        self.username(me.user.username.as_deref().expect("Bots must have usernames"))
+        let Self { global_description, descriptions, bot_username } = self;
+        Self {
+            global_description,
+            descriptions,
+            bot_username: replace_help_username(bot_username, me.username_opt()),
+        }
     }
 }
 
@@ -390,7 +494,7 @@ impl<'a> CommandDescriptions<'a> {
 ///
 /// ## Example
 /// ```
-/// use teloxide::utils::command::parse_command;
+/// use telorite::utils::command::parse_command;
 ///
 /// let text = "/mute@my_admin_bot 5 hours";
 /// let (command, args) = parse_command(text, "my_admin_bot").unwrap();
@@ -400,7 +504,7 @@ impl<'a> CommandDescriptions<'a> {
 ///
 /// If the name of a bot does not match, it will return `None`:
 /// ```
-/// use teloxide::utils::command::parse_command;
+/// use telorite::utils::command::parse_command;
 ///
 /// let result = parse_command("/ban@MyNameBot1 3 hours", "MyNameBot2");
 /// assert!(result.is_none());
@@ -417,11 +521,13 @@ where
 
 /// Parses a string into a command with args (custom prefix).
 ///
-/// `prefix`: symbols, which denote start of a command.
+/// The prefix is matched literally, including any spaces it contains. With a
+/// nonempty prefix the command must follow it immediately. A command name must
+/// be nonempty; an optional `@bot_name` must be a single nonempty suffix.
 ///
 /// ## Example
 /// ```
-/// use teloxide::utils::command::parse_command_with_prefix;
+/// use telorite::utils::command::parse_command_with_prefix;
 ///
 /// let text = "!mute 5 hours";
 /// let (command, args) = parse_command_with_prefix("!", text, "").unwrap();
@@ -431,7 +537,7 @@ where
 ///
 /// If the name of a bot does not match, it will return `None`:
 /// ```
-/// use teloxide::utils::command::parse_command_with_prefix;
+/// use telorite::utils::command::parse_command_with_prefix;
 ///
 /// let result = parse_command_with_prefix("!", "!ban@MyNameBot1 3 hours", "MyNameBot2");
 /// assert!(result.is_none());
@@ -444,19 +550,25 @@ pub fn parse_command_with_prefix<'a, N>(
 where
     N: AsRef<str>,
 {
-    if !text.starts_with(prefix) {
+    let after_prefix = text.strip_prefix(prefix)?;
+    if !prefix.is_empty() && after_prefix.starts_with(char::is_whitespace) {
         return None;
     }
-    let mut words = text.split_whitespace();
-    let mut split = words.next()?[prefix.len()..].split('@');
-    let command = split.next()?;
-    let bot = split.next();
-    match bot {
-        Some(name) if name.eq_ignore_ascii_case(bot_name.as_ref()) => {}
-        None => {}
-        _ => return None,
-    }
-    Some((command, words.collect()))
+
+    let mut words = after_prefix.split_whitespace();
+    let header = words.next()?;
+    let command = match header.split_once('@') {
+        Some((command, name))
+            if !name.is_empty()
+                && !name.contains('@')
+                && name.eq_ignore_ascii_case(bot_name.as_ref()) =>
+        {
+            command
+        }
+        Some(_) => return None,
+        None => header,
+    };
+    (!command.is_empty()).then(|| (command, words.collect()))
 }
 
 impl Display for ParseError {
@@ -532,6 +644,59 @@ impl Display for CommandDescriptions<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_help_uses_only_the_optional_username_from_get_me() {
+        let response = serde_json::json!({
+            "id": 42,
+            "is_bot": true,
+            "first_name": "Fixture",
+            "can_join_groups": false,
+            "can_read_all_group_messages": false,
+            "supports_inline_queries": false,
+            "active_usernames": ["other_name"],
+            "needs_inline_query_location": false,
+            "can_connect_to_business": false,
+            "supports_guest_queries": false,
+            "supports_join_request_queries": false,
+            "has_topics_enabled": false,
+            "allows_users_to_create_topics": false,
+            "has_topic_sidebar": false,
+            "can_manage_bots": false,
+            "has_main_web_app": false
+        });
+        let without_name: Me = serde_json::from_value(response.clone()).unwrap();
+        let mut with_name = response;
+        with_name["username"] = serde_json::json!("fixture_bot");
+        let with_name: Me = serde_json::from_value(with_name).unwrap();
+
+        let descriptions = CommandDescriptions::new(&[CommandDescription {
+            prefix: "!",
+            command: "start",
+            aliases: &["s"],
+            description: "Start the bot",
+        }])
+        .global_description("Commands");
+        assert_eq!(
+            descriptions
+                .clone()
+                .username("previous_bot")
+                .username_from_me(&without_name)
+                .to_string(),
+            "Commands\n\n!start, !s — Start the bot"
+        );
+        let explicit = String::from("previous_bot");
+        let initialized = descriptions.username(&explicit);
+        assert!(std::ptr::eq(initialized.bot_username.unwrap(), explicit.as_str()));
+        let resolved = initialized.username_from_me(&with_name);
+        let from_me = with_name.username_opt().unwrap();
+        assert!(std::ptr::eq(resolved.bot_username.unwrap(), from_me));
+        assert!(std::ptr::eq(resolved.clone().bot_username.unwrap(), from_me));
+        assert_eq!(
+            resolved.to_string(),
+            "Commands\n\n!start@fixture_bot, !s@fixture_bot — Start the bot"
+        );
+    }
 
     #[test]
     fn parse_command_with_args_() {

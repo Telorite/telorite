@@ -1,4 +1,4 @@
-use teloxide::types::{EntityRangeError, MessageEntity, MessageEntityRef, Utf16OffsetMap};
+use telorite::types::{EntityRangeError, MessageEntity, MessageEntityRef, Utf16OffsetMap};
 
 #[test]
 fn facade_reexports_checked_utf16_entity_api() {

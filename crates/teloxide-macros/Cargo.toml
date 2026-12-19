@@ -1,25 +1,25 @@
 [package]
-name = "teloxide-macros"
+name = "telorite-macros"
 version = "0.11.2-rc.1"
-description = "The teloxide's procedural macros"
+description = "Procedural macros for Telorite"
 
 rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
-homepage.workspace = true
 repository.workspace = true
 
-documentation = "https://docs.rs/teloxide-core/"
 # FIXME: add a simple readme for teloxide-macros
 #readme = "README.md"
 
 [lib]
+name = "teloxide_macros"
 proc-macro = true
 
 [dependencies]
 quote = "1.0.7"
 proc-macro2 = "1.0.67"
 syn = { version = "2.0.96", features = ["full", "extra-traits"] }
+proc-macro-crate = "3"
 heck = "0.5.0"
 
 [package.metadata.release]

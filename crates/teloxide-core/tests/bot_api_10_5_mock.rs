@@ -1,7 +1,9 @@
 //! Offline wire-level checks: no Telegram credentials or external network
 //! needed.
 
-use std::{io::Write, net::TcpListener, thread, time::Duration};
+#[cfg(feature = "cache_me")]
+use std::time::Duration;
+use std::{io::Write, net::TcpListener, thread};
 
 mod support;
 
@@ -12,7 +14,8 @@ use teloxide_core::{
     self_check::{
         check_bot, check_delivery, BotDeliveryMode, ExpectedBotCapabilities, ExpectedBotDelivery,
     },
-    types::{CallbackQueryMode, UpdateKind, UserId},
+    types::{CallbackQueryMode, ChatId, UpdateKind, UserId},
+    RequestError,
 };
 
 fn mock_response(
@@ -72,6 +75,41 @@ async fn self_check_uses_a_read_only_get_me_request() {
 }
 
 #[tokio::test]
+async fn get_chat_decodes_inherited_and_explicit_permissions() {
+    let chat_id = ChatId(-1001234567890);
+    let (url, handler) = mock_response(
+        "200 OK",
+        json!({
+            "ok": true,
+            "result": {
+                "id": chat_id.0, "type": "supergroup", "title": "Local Test",
+                "max_reaction_count": 0,
+                "accepted_gift_types": {
+                    "unlimited_gifts": false, "limited_gifts": false,
+                    "unique_gifts": false, "premium_subscription": false
+                },
+                "permissions": {
+                    "can_send_messages": true, "can_pin_messages": true, "can_edit_tag": false
+                }
+            }
+        }),
+    );
+    let chat = Bot::new("123:offline").set_api_url(url).get_chat(chat_id).await.unwrap();
+    let permissions = chat.permissions().unwrap();
+    assert!(permissions.can_manage_topics());
+    assert!(permissions.can_react_to_messages());
+    assert!(!permissions.can_edit_tag());
+
+    let request = handler.join().unwrap();
+    let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+    assert!(headers.to_ascii_lowercase().starts_with("post /bot123:offline/getchat http/1.1"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(body).unwrap(),
+        json!({"chat_id": chat_id.0})
+    );
+}
+
+#[tokio::test]
 async fn long_polling_decodes_internal_channel_bot_update() {
     let (url, handler) = mock_response(
         "200 OK",
@@ -102,6 +140,23 @@ async fn long_polling_decodes_internal_channel_bot_update() {
     };
     assert!(message.from.as_ref().unwrap().is_channel());
     assert_ne!(message.sender_chat.as_ref().unwrap().id.0, 136817688);
+    assert!(handler.join().unwrap().to_ascii_lowercase().contains("/getupdates"));
+}
+
+#[tokio::test]
+async fn long_polling_rejects_marker_shaped_update_id() {
+    let (url, handler) = mock_response(
+        "200 OK",
+        json!({
+            "ok": true,
+            "result": [{
+                "update_id": {"$serde_json::private::Number": "42"},
+                "future_update": {}
+            }]
+        }),
+    );
+    let bot = Bot::new("123:offline").set_api_url(url);
+    assert!(matches!(bot.get_updates().await, Err(RequestError::InvalidJson { .. })));
     assert!(handler.join().unwrap().to_ascii_lowercase().contains("/getupdates"));
 }
 
@@ -175,7 +230,7 @@ async fn cache_me_invalidates_all_clones_after_successful_settings_update() {
         let mut me_fetches = 0;
         let mut settings_calls = 0;
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while calls.len() < 7 && std::time::Instant::now() < deadline {
+        while calls.len() < 8 && std::time::Instant::now() < deadline {
             let (mut client, _) = match listener.accept() {
                 Ok(connection) => connection,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -256,26 +311,56 @@ async fn cache_me_invalidates_all_clones_after_successful_settings_update() {
     drop(bot.set_my_settings());
     assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-1");
 
-    // An API error must also preserve the previously known bot info.
+    // The adaptor cannot classify an arbitrary `Requester::Err`, so an API
+    // error is treated as potentially applied and invalidates the cache.
     assert!(cloned.set_my_settings().await.is_err());
-    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-1");
+    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-2");
 
     // A successful settings update invalidates the entire clone family.
     cloned.set_my_settings().await.unwrap();
-    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-2");
-    assert_eq!(cloned.get_me().await.unwrap().user.first_name, "generation-2");
+    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-3");
+    assert_eq!(cloned.get_me().await.unwrap().user.first_name, "generation-3");
 
     // setMyName also changes getMe data, so it needs the same invalidation.
     cloned.set_my_name().await.unwrap();
-    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-3");
+    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-4");
 
     // clear() is shared, not a clone-local Arc::make_mut operation.
     assert!(cloned.clear().is_some());
-    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-4");
+    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-5");
 
     let calls = server.join().unwrap();
-    assert_eq!(calls.len(), 7);
-    assert_eq!(calls.iter().filter(|request| request.contains("/getme ")).count(), 4);
+    assert_eq!(calls.len(), 8);
+    assert_eq!(calls.iter().filter(|request| request.contains("/getme ")).count(), 5);
     assert_eq!(calls.iter().filter(|request| request.contains("/setmysettings ")).count(), 2);
     assert_eq!(calls.iter().filter(|request| request.contains("/setmyname ")).count(), 1);
+}
+
+#[tokio::test]
+async fn get_file_and_upload_sticker_file_decode_optional_paths() {
+    use teloxide_core::types::{FileId, InputFile, StickerFormat};
+
+    for (method, path) in
+        [("getfile", None), ("getfile", Some("documents/report.txt")), ("uploadstickerfile", None)]
+    {
+        let mut result = json!({"file_id": "file", "file_unique_id": "unique", "file_size": 42});
+        if let Some(path) = path {
+            result["file_path"] = json!(path);
+        }
+        let (url, handler) = mock_response("200 OK", json!({"ok": true, "result": result}));
+        let bot = Bot::new("123:offline").set_api_url(url);
+        let file = if method == "getfile" {
+            bot.get_file(FileId("file".to_owned())).await.unwrap()
+        } else {
+            bot.upload_sticker_file(UserId(1), InputFile::memory("offline"), StickerFormat::Static)
+                .await
+                .unwrap()
+        };
+        assert_eq!(file.path.as_deref(), path);
+        assert!(handler
+            .join()
+            .unwrap()
+            .to_ascii_lowercase()
+            .starts_with(&format!("post /bot123:offline/{method} http/1.1")));
+    }
 }

@@ -27,7 +27,7 @@ use crate::{
     outbound::{
         OutboundAcquire, OutboundAcquireError, OutboundClass, OutboundCompletion, OutboundHint,
         OutboundLane, OutboundMetadata, OutboundOrderedStartLane, OutboundOverrides,
-        OutboundPayload, OutboundPriority, OutboundQueue, OutboundScope,
+        OutboundPayload, OutboundPermit, OutboundPriority, OutboundQueue, OutboundScope,
     },
     requests::{HasPayload, Output, Payload, Request, Requester},
     types::*,
@@ -92,6 +92,15 @@ impl<E: Error> Error for OutboundRequestError<E> {
 }
 
 impl<E: AsResponseParameters> AsResponseParameters for OutboundRequestError<E> {
+    fn is_api_error(&self) -> bool {
+        // Queue admission errors never reach Telegram. Once admitted, keep
+        // the inner requester's certainty about a server-side rejection.
+        match self {
+            Self::Inner(error) => error.is_api_error(),
+            Self::Acquire(_) => false,
+        }
+    }
+
     fn response_parameters(&self) -> Option<ResponseParameters> {
         match self {
             Self::Inner(error) => error.response_parameters(),
@@ -400,24 +409,7 @@ req_future! {
             // the grant: nothing about it (e.g. a timeout captured at
             // construction) can start before the permit is held.
             let outcome = request.send().await;
-            match &outcome {
-                Ok(_) => {
-                    // The completion barrier: the future resolves only
-                    // after the actor applied the outcome, so a subsequent
-                    // acquire from the same caller sees the penalty.
-                    permit.complete_and_await(OutboundCompletion::Success).await
-                }
-                Err(error) => match error.retry_after() {
-                    Some(seconds) => {
-                        permit.complete_and_await(OutboundCompletion::RetryAfter {
-                            scope: retry_after_scope(&policy_metadata, error),
-                            duration: seconds.duration(),
-                        }).await
-                    }
-                    None => permit.complete_and_await(OutboundCompletion::Failed).await,
-                },
-            }
-            outcome.map_err(OutboundRequestError::Inner)
+            finish_scheduled_request(permit, outcome, &policy_metadata).await
         }
     }
     pub Send<U> (inner0) -> Result<Output<U>, OutboundRequestError<<U as Request>::Err>>
@@ -464,21 +456,7 @@ req_future! {
             // any side effect of the call (deadline capture, resource
             // opening, ...) is deferred past admission.
             let outcome = it.request.send_ref().await;
-            match &outcome {
-                Ok(_) => {
-                    permit.complete_and_await(OutboundCompletion::Success).await
-                }
-                Err(error) => match error.retry_after() {
-                    Some(seconds) => {
-                        permit.complete_and_await(OutboundCompletion::RetryAfter {
-                            scope: retry_after_scope(&policy_metadata, error),
-                            duration: seconds.duration(),
-                        }).await
-                    }
-                    None => permit.complete_and_await(OutboundCompletion::Failed).await,
-                },
-            }
-            outcome.map_err(OutboundRequestError::Inner)
+            finish_scheduled_request(permit, outcome, &policy_metadata).await
         }
     }
     pub SendRef<U> (inner2) -> Result<Output<U>, OutboundRequestError<<U as Request>::Err>>
@@ -487,6 +465,27 @@ req_future! {
         U: std::marker::Send + Request + Clone,
         U::Err: AsResponseParameters,
         U::Payload: Payload<Output: std::marker::Send> + OutboundPayload,
+}
+
+// Both send modes resolve only after the actor has applied completion, so
+// a subsequent acquire from the same caller sees any RetryAfter penalty.
+async fn finish_scheduled_request<T, E: AsResponseParameters>(
+    permit: OutboundPermit,
+    outcome: Result<T, E>,
+    policy_metadata: &OutboundMetadata,
+) -> Result<T, OutboundRequestError<E>> {
+    let completion = match &outcome {
+        Ok(_) => OutboundCompletion::Success,
+        Err(error) => match error.retry_after() {
+            Some(seconds) => OutboundCompletion::RetryAfter {
+                scope: retry_after_scope(policy_metadata, error),
+                duration: seconds.duration(),
+            },
+            None => OutboundCompletion::Failed,
+        },
+    };
+    permit.complete_and_await(completion).await;
+    outcome.map_err(OutboundRequestError::Inner)
 }
 
 fn widget_bound_hint(payload: &impl OutboundPayload, widget_id: Option<&str>) -> OutboundHint {
@@ -2214,7 +2213,8 @@ mod tests {
     #[test]
     fn batch_payload_weights_scale_with_the_batch_length() {
         // send_media_group: одна единица на каждый media.
-        let media = InputMedia::Photo(InputMediaPhoto::new(InputFile::file_id("f1".into())));
+        let media =
+            InputMediaGroupItem::Photo(InputMediaPhoto::new(InputFile::file_id("f1".into())));
         let payload = SendMediaGroup::new(ChatId(1), std::iter::repeat_n(media, 3));
         assert_eq!(payload.outbound_hint().weight, NonZeroU32::new(3).unwrap());
 
@@ -2431,6 +2431,32 @@ mod tests {
         assert_error::<OutboundRequestError<BorrowedError<'_>>>();
     }
 
+    #[test]
+    fn outbound_preserves_confirmed_api_rejection_but_not_local_or_uncertain_outcomes() {
+        for confirmed in [
+            RequestError::Api(crate::errors::ApiError::Unknown("offline fixture".into())),
+            RequestError::RetryAfter(Seconds::from_seconds(2)),
+            RequestError::MigrateToChatId(ChatId(42)),
+        ] {
+            let expected = confirmed.response_parameters();
+            let wrapped = OutboundRequestError::Inner(confirmed);
+            assert!(wrapped.is_api_error(), "{wrapped:?}");
+            assert_eq!(wrapped.response_parameters(), expected);
+        }
+
+        // A malformed response does not prove that the operation was rejected.
+        let malformed = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+        let ambiguous = OutboundRequestError::Inner(RequestError::InvalidJson {
+            source: Arc::new(malformed),
+            raw: "{".into(),
+        });
+        let local = OutboundRequestError::<RequestError>::Acquire(OutboundAcquireError::QueueFull);
+        for wrapped in [ambiguous, local] {
+            assert!(!wrapped.is_api_error(), "{wrapped:?}");
+            assert!(wrapped.response_parameters().is_none());
+        }
+    }
+
     /// Кастомная ошибка requester-а: `RetryAfter` классифицируется через
     /// `AsResponseParameters`, а не через match по `RequestError`.
     #[derive(Debug, Clone, PartialEq)]
@@ -2519,8 +2545,10 @@ mod tests {
         assert_eq!(hint.scope, OutboundScope::Global);
 
         // Обычный set_game_score адресует чат, в котором лежит сообщение.
-        let hint = SetGameScore::new(UserId(7), 10, 42, MessageId(1)).outbound_hint();
-        assert_eq!(hint.scope, OutboundScope::Chat(OutboundChatKey::id(42)));
+        for id in [42, -1_001_234_567_890, 5_000_000_000] {
+            let hint = SetGameScore::new(UserId(7), 10, ChatId(id), MessageId(1)).outbound_hint();
+            assert_eq!(hint.scope, OutboundScope::Chat(OutboundChatKey::id(id)));
+        }
 
         // get_game_high_scores: Common target → чат, Inline → global.
         let hint = GetGameHighScores::new(

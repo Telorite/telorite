@@ -508,7 +508,7 @@ trait ErasableRequester<'a> {
     fn send_media_group(
         &self,
         chat_id: Recipient,
-        media: Vec<InputMedia>,
+        media: Vec<InputMediaGroupItem>,
     ) -> ErasedRequest<'a, SendMediaGroup, Self::Err>;
 
     fn send_location(
@@ -1437,15 +1437,15 @@ trait ErasableRequester<'a> {
     fn set_game_score(
         &self,
         user_id: UserId,
-        score: u64,
-        chat_id: u32,
+        score: i32,
+        chat_id: ChatId,
         message_id: MessageId,
     ) -> ErasedRequest<'a, SetGameScore, Self::Err>;
 
     fn set_game_score_inline(
         &self,
         user_id: UserId,
-        score: u64,
+        score: i32,
         inline_message_id: String,
     ) -> ErasedRequest<'a, SetGameScoreInline, Self::Err>;
 
@@ -1628,7 +1628,7 @@ where
     fn send_media_group(
         &self,
         chat_id: Recipient,
-        media: Vec<InputMedia>,
+        media: Vec<InputMediaGroupItem>,
     ) -> ErasedRequest<'a, SendMediaGroup, Self::Err> {
         Requester::send_media_group(self, chat_id, media).erase()
     }
@@ -2969,8 +2969,8 @@ where
     fn set_game_score(
         &self,
         user_id: UserId,
-        score: u64,
-        chat_id: u32,
+        score: i32,
+        chat_id: ChatId,
         message_id: MessageId,
     ) -> ErasedRequest<'a, SetGameScore, Self::Err> {
         Requester::set_game_score(self, user_id, score, chat_id, message_id).erase()
@@ -2979,7 +2979,7 @@ where
     fn set_game_score_inline(
         &self,
         user_id: UserId,
-        score: u64,
+        score: i32,
         inline_message_id: String,
     ) -> ErasedRequest<'a, SetGameScoreInline, Self::Err> {
         Requester::set_game_score_inline(self, user_id, score, inline_message_id).erase()

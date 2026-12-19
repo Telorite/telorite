@@ -11,15 +11,57 @@ generated_external_axioms = [
   "core.slice.Slice.binary_search_by_key",
 ]
 
-# These private Proofs/Utf16 lemmas are consumed by the audited public
+# These private proof lemmas are consumed by the audited public
 # refinement theorems below; their axiom dependencies therefore flow into
 # those theorem results.
 transitively_audited_private_theorems = [
+  "Teloxide.RendererLiteral.backslashReserved",
+  "Teloxide.RendererLiteral.markdownStep",
+  "Teloxide.RendererLiteral.htmlStep",
+  "teloxide_utf16_verification.odd_non_slash_cons",
+  "teloxide_utf16_verification.odd_slash_cons",
+  "teloxide_utf16_verification.result_eq_ok_of_separator_spec",
+  "teloxide_utf16_verification.reverse_take_succ",
+  "Teloxide.MessagePolicy.classifyStep_animation",
+  "Teloxide.MessagePolicy.classifyStep_document",
+  "Teloxide.MessagePolicy.classifyStep_livePhoto",
+  "Teloxide.MessagePolicy.classifyStep_location",
+  "Teloxide.MessagePolicy.classifyStep_photo",
+  "Teloxide.MessagePolicy.classifyStep_pair",
+  "Teloxide.MessagePolicy.classifyStep_swap_of_photo_livePhoto",
+  "Teloxide.MessagePolicy.classifyStep_swap_of_compatible",
+  "Teloxide.MessagePolicy.classifyStep_venue",
+  "Teloxide.MessagePolicy.filter_map_succ",
+  "Teloxide.MessagePolicy.inputContentShapeCode_ne_zero",
+  "Teloxide.MessagePolicy.range_succ_as_map",
   "teloxide_utf16_verification.byteOffset_eq_none_of_no_index",
   "teloxide_utf16_verification.byteOffset_eq_some_of_index",
   "teloxide_utf16_verification.coordinate_strict",
+  "teloxide_utf16_verification.input_content_shape_code_match",
+  "teloxide_utf16_verification.numeric_server_error_class",
+  "teloxide_utf16_verification.result_eq_ok_of_message_policy_spec",
   "teloxide_utf16_verification.result_eq_ok_of_spec_eq",
 ]
+
+[[theorem]]
+name = "Handoff.NedoBotUnblock.actorShapeCode_missing"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Handoff.NedoBotUnblock.actorShapeCode_user"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Handoff.NedoBotUnblock.actorShapeCode_chat_precedence"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Handoff.NedoBotUnblock.actorWireKeyCode_user_context_independent"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Handoff.NedoBotUnblock.actorWireKeyCode_chat_contextual"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "Teloxide.Utf16.utf8Len_pos"
@@ -146,6 +188,14 @@ name = "teloxide_utf16_verification.model_byte_range_in.proof.refines_text"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
+name = "teloxide_utf16_verification.model_select_actor_shape.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_actor_wire_key.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
 name = "teloxide_utf16_verification.utf16_offset.byte_offset_in_loop.spec.mvcgen_spec"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
@@ -156,3 +206,551 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.utf16_offset.byte_range_in.spec.mvcgen_spec"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.message_policy.classify_candidate.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.message_policy.field_is_owned.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.message_policy.classify_discriminators_loop.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.message_policy.select_input_content_shape_loop.spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.message_policy.select_input_content_shape_loop.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.animation_document_alias_order"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.venue_location_alias_order"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.photo_live_photo_alias_order"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.service_media_conflict_order"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.input_content_shape_none"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.input_content_shape_codes"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.input_content_shape_conflicts"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.inputContentShapeIndices_cons"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.selectInputContentShapeLoopSpec_cons_false"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.selectInputContentShapeLoopSpec_cons_true"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.selectInputContentShapeLoopSpec_cons_true_from_zero"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.text_does_not_own_caption_entities"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.animation_owns_caption_entities"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.animation_does_not_own_media_group_id"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.paid_media_and_widget_ownership"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.classifyDiscriminators_perm_of_valid"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.message_policy.classify_candidate.spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.message_policy.field_is_owned.spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.message_policy.classify_discriminators_loop.spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_classify_message_discriminators.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_message_field_is_owned.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_select_input_content_shape.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_json_number_reconstruction.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_discriminator_slot.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_update_id_may_be_set.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_observe_update_id.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_update_id_value.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_stored_update_action.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_quarantine_ids_match.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_should_apply_default.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_link_url_escape.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_empty_json_object.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_ephemeral_address.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_sqlite_path.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_message_link.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_pre_close.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.RendererTagOrder.outer_opens_first"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.RendererTagOrder.inner_closes_first"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.RendererTagOrder.equal_span_reverses_close"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_renderer_shared_edge_precedes.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_renderer_outer_opens_first"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_renderer_inner_closes_first"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_markdown_italic_needs_separator.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_markdown_underline_needs_separator.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.markdown_separator_policy.underline_needs_separator_loop.spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.markdown_separator_policy.underline_needs_separator_loop.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_registration_name.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.GetOrDefault.freshPolicy_stored_equals_returned"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_fresh_policy_u64.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.get_or_default_spec.fresh_policy.bridge"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_star_offset.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_chat_permissions.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_custom_emoji_open.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_replace_help_username.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.failed_preserves"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.shutdown_preserves"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.acknowledged_clears"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.cleared_stays_clear"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_polling_subscription.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.drop_dispatch_consumes"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.drop_no_rejection_cannot_rearm"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.drop_rejection_rearms"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.ordinary_request_preserves_drop_permission"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_polling_drop_attempt.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DispatcherWorker.release_clears_slot"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DispatcherWorker.observed_join_does_not_abort"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DispatcherWorker.abandonment_preserves_capability"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DispatcherWorker.repeated_release_does_not_abort"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DispatcherWorker.release_after_handoff"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_renderer_markdown_reserved.proof.refines"
+axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_renderer_html_escape_kind.proof.refines"
+axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[theorem]]
+name = "Teloxide.RendererLiteral.markdown_roundtrip"
+axioms = ["propext", "Quot.sound"]
+
+[[theorem]]
+name = "Teloxide.RendererLiteral.html_roundtrip"
+axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[theorem]]
+name = "Teloxide.RendererLiteral.markdown_non_ascii"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.RendererLiteral.html_non_ascii"
+axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_percentage_checked_value.proof.refines"
+axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_inaccessible_message.proof.refines"
+axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_invalidates_cache.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drop_disposition.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_inmem_lease_admission.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DurableObjectCas.admit_preserves_exact_revision"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DurableObjectCas.admit_rejects_foreign_or_nonpositive"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DurableObjectCas.conditional_write_applied_iff"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DurableObjectCas.conditional_write_rejects_missing_tombstone_and_stale"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DurableObjectCas.conditional_write_exhausted_does_not_wrap"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DurableObjectCas.delete_recreate_does_not_revalidate"
+axioms = ["propext", "Quot.sound"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_dispatcher_worker_release.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_durable_object_admitted_revision.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.offset_characterization"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.shift_preserves_fifo"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.shift_fresh_after_live"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.dense_rank_preserves_fifo"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.dense_fresh_after_live"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.active_lane_never_retires"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.drained_lane_retires"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.retired_window_has_no_live_debt"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.live_entry_keeps_window"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.deadline_search_midpoint_progress"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.deadline_search_exits_at_max"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.deadline_recheck_does_not_expire"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.terminal_retry_at_deadline"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_shift_preserves_fifo"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_active_lane_retained"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_live_window_retained"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_shifted_sequence.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_retire_lane.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_retire_window.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterPreviewAddress.ordinary_iff_unaddressed"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterPreviewAddress.business_diagnostic_wins"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterPreviewAddress.legacy_and_modern_rejected_without_business"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_preview_address.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.CommandRoute.legacy_preserves_route_and_arguments"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.CommandRoute.legacy_error_never_falls_back"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.CommandRoute.unique_iff_one_viable"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.CommandRoute.ambiguous_iff_at_least_two"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.CommandRoute.ambiguity_ignores_declaration_order"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.CommandRoute.advance_select"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.CommandRoute.fold_refines_selection"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_command_route_step.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_game_score_admission.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbox_heartbeat.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MultipartOccurrence.keeps_iff_capacity_and_new"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.MultipartOccurrence.collision_rebinds"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.MultipartOccurrence.overflow_rebinds"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.MultipartOccurrence.keep_only_distinct"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.MultipartOccurrence.rebound_names_injective"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_keep_attachment_name.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_timer_deadline.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_url_leading_scheme_colon.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_server_failure_code.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.StorageVersionAdmission.admits_iff"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_storage_version_admission.proof.refines"
+axioms = ["Quot.sound", "propext"]

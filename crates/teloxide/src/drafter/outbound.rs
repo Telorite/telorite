@@ -77,7 +77,8 @@ pub enum DrafterRequestError {
     Inner(RequestError),
     /// The request could not be admitted and was never executed.
     Acquire(OutboundAcquireError),
-    /// An admitted Telegram request exceeded the configured request timeout.
+    /// The request exceeded its configured timeout, or could not start
+    /// because its timeout deadline was not representable.
     Timeout,
 }
 
@@ -110,6 +111,7 @@ pub struct DrafterRequestContext {
     key: DrafterRateLimitKey,
     priority: DrafterPriority,
     request_timeout: Option<Duration>,
+    enclosing_deadline: Option<tokio::time::Instant>,
 }
 
 impl DrafterRequestContext {
@@ -119,13 +121,31 @@ impl DrafterRequestContext {
         key: DrafterRateLimitKey,
         priority: DrafterPriority,
     ) -> Self {
-        Self { limiter, initial_permit: Some(initial_permit), key, priority, request_timeout: None }
+        Self {
+            limiter,
+            initial_permit: Some(initial_permit),
+            key,
+            priority,
+            request_timeout: None,
+            enclosing_deadline: None,
+        }
     }
 
     /// Configures the timeout applied only after a request receives a permit.
+    ///
+    /// If neither this timeout nor an enclosing deadline is representable,
+    /// [`Self::execute`] returns [`DrafterRequestError::Timeout`] without
+    /// invoking the request.
     #[must_use]
     pub fn with_request_timeout(mut self, timeout: Duration) -> Self {
         self.request_timeout = Some(timeout);
+        self
+    }
+
+    /// The Drafter machine polls this context inside a checked absolute
+    /// timeout.
+    pub(super) fn with_enclosing_deadline(mut self, deadline: tokio::time::Instant) -> Self {
+        self.enclosing_deadline = Some(deadline);
         self
     }
 
@@ -159,16 +179,34 @@ impl DrafterRequestContext {
                 .await
                 .map_err(DrafterRequestError::Acquire)?,
         };
-        let result = if let Some(timeout) = self.request_timeout {
-            match tokio::time::timeout(timeout, request()).await {
-                Ok(result) => result,
-                Err(_) => {
-                    permit.complete(DrafterPermitCompletion::Failed).await;
-                    return Err(DrafterRequestError::Timeout);
-                }
+        let result = match (self.request_timeout, self.enclosing_deadline) {
+            (Some(timeout), Some(enclosing_deadline)) => {
+                // A missing later deadline cannot outrun this checked bound.
+                // Keep representable per-request deadlines unchanged, including ties.
+                let deadline = super::machine::checked_enclosed_timer_deadline(
+                    tokio::time::Instant::now(),
+                    timeout,
+                    enclosing_deadline,
+                );
+                tokio::time::timeout_at(deadline, request()).await
             }
-        } else {
-            request().await
+            (Some(timeout), None) => {
+                let Some(deadline) =
+                    super::machine::checked_timer_deadline(tokio::time::Instant::now(), timeout)
+                else {
+                    permit.complete(DrafterPermitCompletion::NoRequest).await;
+                    return Err(DrafterRequestError::Timeout);
+                };
+                tokio::time::timeout_at(deadline, request()).await
+            }
+            (None, _) => Ok(request().await),
+        };
+        let result = match result {
+            Ok(result) => result,
+            Err(_) => {
+                permit.complete(DrafterPermitCompletion::Failed).await;
+                return Err(DrafterRequestError::Timeout);
+            }
         };
         let completion = match &result {
             Ok(_) => DrafterPermitCompletion::Success,
@@ -411,6 +449,72 @@ mod tests {
         tokio::time::advance(Duration::from_secs(55)).await;
         second.await.unwrap();
         assert!(request_started.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unrepresentable_request_timeout_does_not_invoke_or_charge_either_permit() {
+        let queue = OutboundQueue::new_spawn(OutboundSettings {
+            limits: OutboundLimits {
+                global: vec![WindowLimit::new(1, Duration::from_secs(60))],
+                chat: Vec::new(),
+            },
+            queue_capacity: 16,
+            aging: AgingPolicy { quantum: Duration::from_secs(1), max_boost: u8::MAX },
+        })
+        .unwrap();
+        let limiter = DrafterOutboundLimiter::new(queue);
+        let key = DrafterRateLimitKey { chat_id: ChatId(1) };
+        let initial =
+            limiter.acquire(key, DrafterPriority::Final, DrafterRequestClass::Send).await.unwrap();
+        let mut context = limiter
+            .request_context(initial, key, DrafterPriority::Final)
+            .unwrap()
+            .with_request_timeout(Duration::MAX);
+
+        let now = tokio::time::Instant::now();
+        let mut calls = Vec::new();
+        // Exercise both the transferred initial permit and a newly acquired one.
+        for class in [DrafterRequestClass::Send, DrafterRequestClass::Mutation] {
+            let result = context
+                .execute(class, || {
+                    calls.push(class);
+                    std::future::ready(Ok(()))
+                })
+                .await;
+            assert!(matches!(result, Err(DrafterRequestError::Timeout)));
+        }
+        assert!(calls.is_empty());
+
+        let mut context = context.with_request_timeout(Duration::from_millis(20));
+        context.execute(DrafterRequestClass::Send, || async { Ok(()) }).await.unwrap();
+        assert_eq!(tokio::time::Instant::now(), now, "unused permits must not spend quota");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn enclosed_request_keeps_its_earlier_request_timeout() {
+        let limiter = DrafterOutboundLimiter::new(queue());
+        let key = DrafterRateLimitKey { chat_id: ChatId(1) };
+        let initial =
+            limiter.acquire(key, DrafterPriority::Final, DrafterRequestClass::Send).await.unwrap();
+        let now = tokio::time::Instant::now();
+        let operation_deadline =
+            super::super::machine::checked_timer_deadline(now, Duration::from_secs(1)).unwrap();
+        let mut context = limiter
+            .request_context(initial, key, DrafterPriority::Final)
+            .unwrap()
+            .with_request_timeout(Duration::from_millis(20))
+            .with_enclosing_deadline(operation_deadline);
+        let mut calls = 0;
+        let result = context
+            .execute(DrafterRequestClass::Send, || {
+                calls += 1;
+                std::future::pending::<Result<(), RequestError>>()
+            })
+            .await;
+        assert!(matches!(result, Err(DrafterRequestError::Timeout)));
+        assert_eq!(calls, 1);
+        assert!(now.elapsed() >= Duration::from_millis(20));
+        assert!(tokio::time::Instant::now() < operation_deadline);
     }
 
     #[tokio::test(start_paused = true)]

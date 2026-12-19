@@ -5,10 +5,128 @@
 use std::num::ParseIntError;
 
 #[cfg(feature = "macros")]
-use teloxide::utils::command::{BotCommands, ParseError};
+use telorite::utils::command::{BotCommands, ParseError};
 
 // We put tests here because macro expand in unit tests in module
-// teloxide::utils::command was a failure
+// telorite::utils::command was a failure
+
+#[test]
+#[cfg(feature = "macros")]
+fn registration_serializes_names_without_the_default_prefix() {
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "snake_case")]
+    enum Commands {
+        /// Show help.
+        ShowHelp,
+        /// Get started.
+        Start,
+    }
+
+    let payload = telorite::payloads::SetMyCommands::new(Commands::bot_commands());
+    assert_eq!(
+        serde_json::to_value(payload).unwrap(),
+        serde_json::json!({
+            "commands": [
+                {"command": "show_help", "description": "Show help."},
+                {"command": "start", "description": "Get started."},
+            ],
+        })
+    );
+
+    assert_eq!(Commands::parse("/show_help", "").unwrap(), Commands::ShowHelp);
+    assert_eq!(
+        Commands::descriptions().to_string(),
+        "/show_help — Show help.\n/start — Get started."
+    );
+}
+
+#[test]
+#[cfg(feature = "macros")]
+fn raw_identifiers_use_semantic_command_names() {
+    #[derive(BotCommands, Debug, PartialEq)]
+    enum Commands {
+        /// Set the type.
+        #[expect(non_camel_case_types, reason = "exercise a raw Rust keyword")]
+        r#type,
+        /// Show help.
+        #[command(rename_rule = "lowercase")]
+        r#ShowHelp(String),
+        /// Use the explicit name.
+        #[command(rename = "explicit")]
+        r#Ignored,
+    }
+
+    assert_eq!(Commands::parse("/type", "").unwrap(), Commands::r#type);
+    assert_eq!(
+        Commands::parse("/showhelp@MY_BOT details", "my_bot").unwrap(),
+        Commands::r#ShowHelp("details".to_owned())
+    );
+    assert_eq!(Commands::parse("/explicit", "").unwrap(), Commands::r#Ignored);
+    for invalid in ["/r#type", "/r#showhelp", "/Ignored"] {
+        assert!(matches!(Commands::parse(invalid, ""), Err(ParseError::UnknownCommand(_))));
+    }
+    assert_eq!(
+        Commands::descriptions().to_string(),
+        "/type — Set the type.\n/showhelp — Show help.\n/explicit — Use the explicit name."
+    );
+
+    let payload = telorite::payloads::SetMyCommands::new(Commands::bot_commands());
+    assert_eq!(
+        serde_json::to_value(payload).unwrap(),
+        serde_json::json!({
+            "commands": [
+                {"command": "type", "description": "Set the type."},
+                {"command": "showhelp", "description": "Show help."},
+                {"command": "explicit", "description": "Use the explicit name."},
+            ],
+        })
+    );
+}
+
+#[test]
+#[cfg(feature = "macros")]
+fn registration_ignores_custom_prefix_and_aliases_without_changing_parsing_or_help() {
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(prefix = "!!", rename_rule = "snake_case")]
+    enum Commands {
+        /// First.
+        #[command(rename = "renamed", alias = "alt")]
+        Run,
+        /// Secret.
+        #[command(alias = "private", hide)]
+        Secret,
+        /// Last.
+        #[command(prefix = "", alias = "shortcut", hide_aliases)]
+        OtherWay,
+    }
+
+    let payload = telorite::payloads::SetMyCommands::new(Commands::bot_commands());
+    assert_eq!(
+        serde_json::to_value(&payload).unwrap(),
+        serde_json::json!({
+            "commands": [
+                {"command": "renamed", "description": "First."},
+                {"command": "other_way", "description": "Last."},
+            ],
+        })
+    );
+    // This is the exact JSON body sent by the JSON requester.
+    assert_eq!(
+        serde_json::to_string(&payload).unwrap(),
+        r#"{"commands":[{"command":"renamed","description":"First."},{"command":"other_way","description":"Last."}]}"#
+    );
+
+    assert_eq!(Commands::parse("!!renamed", "").unwrap(), Commands::Run);
+    assert_eq!(Commands::parse("!!alt", "").unwrap(), Commands::Run);
+    assert_eq!(Commands::parse("!!private", "").unwrap(), Commands::Secret);
+    assert_eq!(Commands::parse("other_way", "").unwrap(), Commands::OtherWay);
+    assert_eq!(Commands::parse("shortcut", "").unwrap(), Commands::OtherWay);
+    assert!(matches!(Commands::parse("/renamed", ""), Err(ParseError::UnknownCommand(_))));
+    assert_eq!(
+        Commands::descriptions().to_string(),
+        "!!renamed, !!alt — First.\nother_way — Last."
+    );
+}
 
 #[test]
 #[cfg(feature = "macros")]
@@ -244,7 +362,7 @@ fn parse_with_command_separator4() {
 #[cfg(feature = "macros")]
 fn parse_custom_parser() {
     mod parser {
-        use teloxide::utils::command::ParseError;
+        use telorite::utils::command::ParseError;
 
         pub fn custom_parse_function(s: String) -> Result<(u8, String), ParseError> {
             let vec = s.split_whitespace().collect::<Vec<_>>();
@@ -598,4 +716,100 @@ fn custom_result() {
     #[derive(BotCommands, Debug, PartialEq)]
     #[allow(dead_code)]
     enum DefaultCommands {}
+}
+
+#[test]
+#[cfg(feature = "macros")]
+fn expression_doc_attributes_are_ignored_not_rejected() {
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "snake_case")]
+    enum Commands {
+        /// Show help.
+        #[doc = include_str!("command_help.md")]
+        #[command(description = "Explicit help")]
+        ShowHelp,
+        #[doc(hidden)]
+        /// Start the bot.
+        #[doc = concat!("expr", "ignored")]
+        Start,
+    }
+
+    assert_eq!(Commands::parse("/show_help", "").unwrap(), Commands::ShowHelp);
+    assert_eq!(Commands::parse("/start", "").unwrap(), Commands::Start);
+
+    let descriptions = Commands::descriptions().to_string();
+    assert!(descriptions.contains("Show help."), "{descriptions}");
+    assert!(descriptions.contains("Explicit help"), "{descriptions}");
+    assert!(descriptions.contains("Start the bot."), "{descriptions}");
+    assert!(!descriptions.contains("exprignored"), "{descriptions}");
+    assert!(!descriptions.contains("Help text from a file."), "{descriptions}");
+}
+
+#[test]
+#[cfg(feature = "macros")]
+fn prefix_and_bot_name_boundaries_match_generated_parse() {
+    use telorite::utils::command::parse_command_with_prefix;
+
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "snake_case")]
+    enum Commands {
+        /// Show help.
+        ShowHelp,
+        /// Start.
+        Start,
+    }
+
+    // (text, bot_name, expected command name from parse_command_with_prefix)
+    for (text, expected) in [
+        ("/show_help", Some("show_help")),
+        ("/show_help arg", Some("show_help")),
+        ("/show_help@MyBot", Some("show_help")),
+        ("/show_help@mybot", Some("show_help")),
+        ("/show_help@OtherBot", None),
+        ("/show_help@", None),
+        ("/show_help@my@bot", None),
+        ("/@MyBot", None),
+        ("/", None),
+        ("/ show_help", None),
+        ("show_help", None),
+    ] {
+        let parsed = parse_command_with_prefix("/", text, "MyBot");
+        assert_eq!(parsed.map(|(command, _)| command), expected, "{text:?}");
+        // The generated parser agrees on acceptance for `/`-prefixed input.
+        let generated = Commands::parse(text, "MyBot");
+        assert_eq!(generated.is_ok(), expected.is_some(), "{text:?}");
+        if let Some(expected_command) = expected {
+            let generated_name = match generated.unwrap() {
+                Commands::ShowHelp => "show_help",
+                Commands::Start => "start",
+            };
+            assert_eq!(generated_name, expected_command, "{text:?}");
+        }
+    }
+
+    // Empty and multiword prefixes are defined by the literal strip plus the
+    // whitespace-after-prefix guard.
+    assert_eq!(parse_command_with_prefix("", "cmd x", ""), Some(("cmd", vec!["x"])));
+    assert_eq!(parse_command_with_prefix("", " cmd", ""), Some(("cmd", vec![])));
+    assert_eq!(parse_command_with_prefix("a b", "a bcmd x", ""), Some(("cmd", vec!["x"])));
+    assert_eq!(parse_command_with_prefix("a b", "a b cmd x", ""), None);
+    assert_eq!(parse_command_with_prefix("a b", "a cmd x", ""), None);
+
+    // Unicode prefixes slice on char boundaries only.
+    assert_eq!(parse_command_with_prefix("🦀", "🦀cmd x", ""), Some(("cmd", vec!["x"])));
+    assert_eq!(parse_command_with_prefix("🦀", "🦀 cmd", ""), None);
+
+    // Malformed bot suffixes and empty commands never parse.
+    for text in ["/cmd@", "/cmd@a@b", "/@bot", "/@"] {
+        assert_eq!(parse_command_with_prefix("/", text, "bot"), None, "{text:?}");
+    }
+
+    // Intentional separator difference: the free function splits arguments on
+    // any whitespace, the generated parser on its configured separator
+    // (a single space by default).
+    assert_eq!(
+        parse_command_with_prefix("/", "/show_help\targ", "MyBot"),
+        Some(("show_help", vec!["arg"]))
+    );
+    assert!(Commands::parse("/show_help\targ", "MyBot").is_err());
 }

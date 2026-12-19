@@ -7,3 +7,156 @@ def teloxide_utf16_verification.model_byte_offset_in.rs : type_of% @teloxide_utf
 
 @[extern "rs:crate::model_byte_range_in(&,_,_)"]
 def teloxide_utf16_verification.model_byte_range_in.rs : type_of% @teloxide_utf16_verification.model_byte_range_in := @teloxide_utf16_verification.model_byte_range_in
+
+@[extern "rs:crate::model_fresh_policy_u64(_)"]
+def teloxide_utf16_verification.model_fresh_policy_u64.rs : type_of% @teloxide_utf16_verification.model_fresh_policy_u64 := @teloxide_utf16_verification.model_fresh_policy_u64
+
+@[extern "rs:crate::model_select_actor_shape(_,_)"]
+def teloxide_utf16_verification.model_select_actor_shape.rs : type_of% @teloxide_utf16_verification.model_select_actor_shape := @teloxide_utf16_verification.model_select_actor_shape
+
+@[extern "rs:crate::model_actor_wire_key(_,_)"]
+def teloxide_utf16_verification.model_actor_wire_key.rs : type_of% @teloxide_utf16_verification.model_actor_wire_key := @teloxide_utf16_verification.model_actor_wire_key
+
+@[extern "rs:crate::model_classify_message_discriminators(&)"]
+def teloxide_utf16_verification.model_classify_message_discriminators.rs : type_of% @teloxide_utf16_verification.model_classify_message_discriminators := @teloxide_utf16_verification.model_classify_message_discriminators
+
+@[extern "rs:crate::model_message_field_is_owned(_,_)"]
+def teloxide_utf16_verification.model_message_field_is_owned.rs : type_of% @teloxide_utf16_verification.model_message_field_is_owned := @teloxide_utf16_verification.model_message_field_is_owned
+
+@[extern "rs:crate::model_select_input_content_shape(&)"]
+def teloxide_utf16_verification.model_select_input_content_shape.rs : type_of% @teloxide_utf16_verification.model_select_input_content_shape := @teloxide_utf16_verification.model_select_input_content_shape
+
+@[extern "rs:crate::model_json_number_reconstruction(_,_)"]
+def teloxide_utf16_verification.model_json_number_reconstruction.rs : type_of% @teloxide_utf16_verification.model_json_number_reconstruction := @teloxide_utf16_verification.model_json_number_reconstruction
+
+@[extern "rs:crate::model_discriminator_slot(_,_)"]
+def teloxide_utf16_verification.model_discriminator_slot.rs : type_of% @teloxide_utf16_verification.model_discriminator_slot := @teloxide_utf16_verification.model_discriminator_slot
+
+@[extern "rs:crate::model_update_id_may_be_set(_)"]
+def teloxide_utf16_verification.model_update_id_may_be_set.rs : type_of% @teloxide_utf16_verification.model_update_id_may_be_set := @teloxide_utf16_verification.model_update_id_may_be_set
+
+@[extern "rs:crate::model_observe_update_id(_,_)"]
+def teloxide_utf16_verification.model_observe_update_id.rs : type_of% @teloxide_utf16_verification.model_observe_update_id := @teloxide_utf16_verification.model_observe_update_id
+
+@[extern "rs:crate::model_update_id_value(_,_)"]
+def teloxide_utf16_verification.model_update_id_value.rs : type_of% @teloxide_utf16_verification.model_update_id_value := @teloxide_utf16_verification.model_update_id_value
+
+@[extern "rs:crate::model_stored_update_action(_,_,_,_,_)"]
+def teloxide_utf16_verification.model_stored_update_action.rs : type_of% @teloxide_utf16_verification.model_stored_update_action := @teloxide_utf16_verification.model_stored_update_action
+
+@[extern "rs:crate::model_quarantine_ids_match(_,_)"]
+def teloxide_utf16_verification.model_quarantine_ids_match.rs : type_of% @teloxide_utf16_verification.model_quarantine_ids_match := @teloxide_utf16_verification.model_quarantine_ids_match
+
+@[extern "rs:crate::model_link_url_escape(_)"]
+def teloxide_utf16_verification.model_link_url_escape.rs : type_of% @teloxide_utf16_verification.model_link_url_escape := @teloxide_utf16_verification.model_link_url_escape
+
+@[extern "rs:crate::model_renderer_shared_edge_precedes(_,_,_,_,_)"]
+def teloxide_utf16_verification.model_renderer_shared_edge_precedes.rs : type_of% @teloxide_utf16_verification.model_renderer_shared_edge_precedes := @teloxide_utf16_verification.model_renderer_shared_edge_precedes
+
+@[extern "rs:crate::model_should_apply_default(_,_)"]
+def teloxide_utf16_verification.model_should_apply_default.rs : type_of% @teloxide_utf16_verification.model_should_apply_default := @teloxide_utf16_verification.model_should_apply_default
+
+@[extern "rs:crate::model_empty_json_object()"]
+def teloxide_utf16_verification.model_empty_json_object.rs : type_of% @teloxide_utf16_verification.model_empty_json_object := @teloxide_utf16_verification.model_empty_json_object
+
+@[extern "rs:crate::model_keep_attachment_name(_,_)"]
+def teloxide_utf16_verification.model_keep_attachment_name.rs : type_of% @teloxide_utf16_verification.model_keep_attachment_name := @teloxide_utf16_verification.model_keep_attachment_name
+
+@[extern "rs:crate::model_ephemeral_address(_)"]
+def teloxide_utf16_verification.model_ephemeral_address.rs : type_of% @teloxide_utf16_verification.model_ephemeral_address := @teloxide_utf16_verification.model_ephemeral_address
+
+@[extern "rs:crate::model_sqlite_path(&)"]
+def teloxide_utf16_verification.model_sqlite_path.rs : type_of% @teloxide_utf16_verification.model_sqlite_path := @teloxide_utf16_verification.model_sqlite_path
+
+@[extern "rs:crate::model_message_link(_,_,_)"]
+def teloxide_utf16_verification.model_message_link.rs : type_of% @teloxide_utf16_verification.model_message_link := @teloxide_utf16_verification.model_message_link
+
+@[extern "rs:crate::model_pre_close()"]
+def teloxide_utf16_verification.model_pre_close.rs : type_of% @teloxide_utf16_verification.model_pre_close := @teloxide_utf16_verification.model_pre_close
+
+@[extern "rs:crate::model_custom_emoji_open()"]
+def teloxide_utf16_verification.model_custom_emoji_open.rs : type_of% @teloxide_utf16_verification.model_custom_emoji_open := @teloxide_utf16_verification.model_custom_emoji_open
+
+@[extern "rs:crate::model_markdown_italic_needs_separator(&)"]
+def teloxide_utf16_verification.model_markdown_italic_needs_separator.rs : type_of% @teloxide_utf16_verification.model_markdown_italic_needs_separator := @teloxide_utf16_verification.model_markdown_italic_needs_separator
+
+@[extern "rs:crate::model_markdown_underline_needs_separator(&)"]
+def teloxide_utf16_verification.model_markdown_underline_needs_separator.rs : type_of% @teloxide_utf16_verification.model_markdown_underline_needs_separator := @teloxide_utf16_verification.model_markdown_underline_needs_separator
+
+@[extern "rs:crate::model_registration_name(&,_)"]
+def teloxide_utf16_verification.model_registration_name.rs : type_of% @teloxide_utf16_verification.model_registration_name := @teloxide_utf16_verification.model_registration_name
+
+@[extern "rs:crate::model_star_offset(_,_)"]
+def teloxide_utf16_verification.model_star_offset.rs : type_of% @teloxide_utf16_verification.model_star_offset := @teloxide_utf16_verification.model_star_offset
+
+@[extern "rs:crate::model_chat_permissions(_,_,_,_,_)"]
+def teloxide_utf16_verification.model_chat_permissions.rs : type_of% @teloxide_utf16_verification.model_chat_permissions := @teloxide_utf16_verification.model_chat_permissions
+
+@[extern "rs:crate::model_replace_help_username(_,_)"]
+def teloxide_utf16_verification.model_replace_help_username.rs : type_of% @teloxide_utf16_verification.model_replace_help_username := @teloxide_utf16_verification.model_replace_help_username
+
+@[extern "rs:crate::model_polling_subscription(_,_,_)"]
+def teloxide_utf16_verification.model_polling_subscription.rs : type_of% @teloxide_utf16_verification.model_polling_subscription := @teloxide_utf16_verification.model_polling_subscription
+
+@[extern "rs:crate::model_polling_drop_attempt(_,_,_)"]
+def teloxide_utf16_verification.model_polling_drop_attempt.rs : type_of% @teloxide_utf16_verification.model_polling_drop_attempt := @teloxide_utf16_verification.model_polling_drop_attempt
+
+@[extern "rs:crate::model_renderer_markdown_reserved(_)"]
+def teloxide_utf16_verification.model_renderer_markdown_reserved.rs : type_of% @teloxide_utf16_verification.model_renderer_markdown_reserved := @teloxide_utf16_verification.model_renderer_markdown_reserved
+
+@[extern "rs:crate::model_renderer_html_escape_kind(_)"]
+def teloxide_utf16_verification.model_renderer_html_escape_kind.rs : type_of% @teloxide_utf16_verification.model_renderer_html_escape_kind := @teloxide_utf16_verification.model_renderer_html_escape_kind
+
+@[extern "rs:crate::model_percentage_checked_value(_)"]
+def teloxide_utf16_verification.model_percentage_checked_value.rs : type_of% @teloxide_utf16_verification.model_percentage_checked_value := @teloxide_utf16_verification.model_percentage_checked_value
+
+@[extern "rs:crate::model_inaccessible_message(_)"]
+def teloxide_utf16_verification.model_inaccessible_message.rs : type_of% @teloxide_utf16_verification.model_inaccessible_message := @teloxide_utf16_verification.model_inaccessible_message
+
+@[extern "rs:crate::model_invalidates_cache(_)"]
+def teloxide_utf16_verification.model_invalidates_cache.rs : type_of% @teloxide_utf16_verification.model_invalidates_cache := @teloxide_utf16_verification.model_invalidates_cache
+
+@[extern "rs:crate::model_drop_disposition(_,_)"]
+def teloxide_utf16_verification.model_drop_disposition.rs : type_of% @teloxide_utf16_verification.model_drop_disposition := @teloxide_utf16_verification.model_drop_disposition
+
+@[extern "rs:crate::model_inmem_lease_admission(_,_)"]
+def teloxide_utf16_verification.model_inmem_lease_admission.rs : type_of% @teloxide_utf16_verification.model_inmem_lease_admission := @teloxide_utf16_verification.model_inmem_lease_admission
+
+@[extern "rs:crate::model_dispatcher_worker_release(_,_)"]
+def teloxide_utf16_verification.model_dispatcher_worker_release.rs : type_of% @teloxide_utf16_verification.model_dispatcher_worker_release := @teloxide_utf16_verification.model_dispatcher_worker_release
+
+@[extern "rs:crate::model_durable_object_admitted_revision(_,_,_,_)"]
+def teloxide_utf16_verification.model_durable_object_admitted_revision.rs : type_of% @teloxide_utf16_verification.model_durable_object_admitted_revision := @teloxide_utf16_verification.model_durable_object_admitted_revision
+
+@[extern "rs:crate::model_outbound_shifted_sequence(_,_)"]
+def teloxide_utf16_verification.model_outbound_shifted_sequence.rs : type_of% @teloxide_utf16_verification.model_outbound_shifted_sequence := @teloxide_utf16_verification.model_outbound_shifted_sequence
+
+@[extern "rs:crate::model_outbound_retire_lane(_,_)"]
+def teloxide_utf16_verification.model_outbound_retire_lane.rs : type_of% @teloxide_utf16_verification.model_outbound_retire_lane := @teloxide_utf16_verification.model_outbound_retire_lane
+
+@[extern "rs:crate::model_outbound_retire_window(_)"]
+def teloxide_utf16_verification.model_outbound_retire_window.rs : type_of% @teloxide_utf16_verification.model_outbound_retire_window := @teloxide_utf16_verification.model_outbound_retire_window
+
+@[extern "rs:crate::model_drafter_preview_address(_,_,_,_)"]
+def teloxide_utf16_verification.model_drafter_preview_address.rs : type_of% @teloxide_utf16_verification.model_drafter_preview_address := @teloxide_utf16_verification.model_drafter_preview_address
+
+@[extern "rs:crate::model_command_route_step(_,_,_)"]
+def teloxide_utf16_verification.model_command_route_step.rs : type_of% @teloxide_utf16_verification.model_command_route_step := @teloxide_utf16_verification.model_command_route_step
+
+@[extern "rs:crate::model_game_score_admission(_)"]
+def teloxide_utf16_verification.model_game_score_admission.rs : type_of% @teloxide_utf16_verification.model_game_score_admission := @teloxide_utf16_verification.model_game_score_admission
+
+@[extern "rs:crate::model_outbox_heartbeat(_,_)"]
+def teloxide_utf16_verification.model_outbox_heartbeat.rs : type_of% @teloxide_utf16_verification.model_outbox_heartbeat := @teloxide_utf16_verification.model_outbox_heartbeat
+
+@[extern "rs:crate::model_drafter_timer_deadline(_,_,_)"]
+def teloxide_utf16_verification.model_drafter_timer_deadline.rs : type_of% @teloxide_utf16_verification.model_drafter_timer_deadline := @teloxide_utf16_verification.model_drafter_timer_deadline
+
+@[extern "rs:crate::model_url_leading_scheme_colon(_,_)"]
+def teloxide_utf16_verification.model_url_leading_scheme_colon.rs : type_of% @teloxide_utf16_verification.model_url_leading_scheme_colon := @teloxide_utf16_verification.model_url_leading_scheme_colon
+
+@[extern "rs:crate::model_server_failure_code(_,_)"]
+def teloxide_utf16_verification.model_server_failure_code.rs : type_of% @teloxide_utf16_verification.model_server_failure_code := @teloxide_utf16_verification.model_server_failure_code
+
+@[extern "rs:crate::model_storage_version_admission(_,_,_,_,_)"]
+def teloxide_utf16_verification.model_storage_version_admission.rs : type_of% @teloxide_utf16_verification.model_storage_version_admission := @teloxide_utf16_verification.model_storage_version_admission

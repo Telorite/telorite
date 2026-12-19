@@ -1,11 +1,31 @@
 //! Additions to [`Bot`].
 //!
 //! [`Bot`]: crate::Bot
-use futures::stream::{self, Stream, StreamExt};
+use futures::{
+    future,
+    stream::{Stream, StreamExt},
+};
 
-use crate::{prelude::*, types::*};
+use crate::{
+    payloads::{
+        EditMessageCaptionSetters, EditMessageLiveLocationSetters, EditMessageMediaSetters,
+        EditMessageReplyMarkupSetters, EditMessageTextSetters, PinChatMessageSetters,
+        StopMessageLiveLocationSetters, StopPollSetters, UnpinChatMessageSetters,
+    },
+    prelude::*,
+    types::*,
+};
+
+mod star_transactions;
+
+#[cfg(feature = "star-transaction-stream")]
+#[cfg_attr(all(docsrs, feature = "nightly"), doc(cfg(feature = "star-transaction-stream")))]
+pub use star_transactions::StarTransactionStreamError;
 
 /// Syntax sugar for [`Message`] manipulations.
+///
+/// The helpers keep a message's business connection when the corresponding
+/// Bot API method supports it. They do not switch to a different endpoint.
 ///
 /// [`Message`]: crate::types::Message
 pub trait BotMessagesExt: Requester {
@@ -98,6 +118,9 @@ pub trait BotMessagesExt: Requester {
     /// This function is the same as [`Bot::delete_message`],
     /// but can take in [`Message`] to delete it.
     ///
+    /// To delete messages on behalf of a business account, use
+    /// [`Requester::delete_business_messages`] instead.
+    ///
     /// [`Bot::delete_message`]: crate::Bot::delete_message
     /// [`Message`]: crate::types::Message
     fn delete(&self, message: &Message) -> Self::DeleteMessage;
@@ -111,7 +134,41 @@ pub trait BotMessagesExt: Requester {
     where
         C: Into<Recipient>;
 
+    /// Streams Star transactions in the order returned by Telegram.
+    ///
+    /// The stream stops at the first empty page or error, without reporting the
+    /// error.
+    #[cfg_attr(
+        feature = "star-transaction-stream",
+        doc = "Use [`Self::try_iter_star_transactions`] to distinguish an error from normal \
+               completion."
+    )]
     fn iter_star_transactions(&self) -> impl Stream<Item = StarTransaction>;
+
+    /// Streams Star transactions in the order returned by Telegram until an
+    /// empty page.
+    ///
+    /// After yielding any transactions from the last successful page, reports a
+    /// request error or offset overflow once and terminates without retrying.
+    ///
+    /// Available with the `star-transaction-stream` feature.
+    #[cfg(feature = "star-transaction-stream")]
+    #[cfg_attr(all(docsrs, feature = "nightly"), doc(cfg(feature = "star-transaction-stream")))]
+    fn try_iter_star_transactions(
+        &self,
+    ) -> impl Stream<Item = Result<StarTransaction, StarTransactionStreamError<Self::Err>>>;
+}
+
+fn with_message_business_connection<R>(
+    message: &Message,
+    request: R,
+    set: impl FnOnce(R, BusinessConnectionId) -> R,
+) -> R {
+    match message.business_connection_id() {
+        Some(id) => set(request, id.clone()),
+        // Do not clear a default supplied by a custom Requester.
+        None => request,
+    }
 }
 
 impl<R> BotMessagesExt for R
@@ -131,11 +188,19 @@ where
         latitude: f64,
         longitude: f64,
     ) -> Self::EditMessageLiveLocation {
-        self.edit_message_live_location(message.chat.id, message.id, latitude, longitude)
+        with_message_business_connection(
+            message,
+            self.edit_message_live_location(message.chat.id, message.id, latitude, longitude),
+            EditMessageLiveLocationSetters::business_connection_id,
+        )
     }
 
     fn stop_live_location(&self, message: &Message) -> Self::StopMessageLiveLocation {
-        self.stop_message_live_location(message.chat.id, message.id)
+        with_message_business_connection(
+            message,
+            self.stop_message_live_location(message.chat.id, message.id),
+            StopMessageLiveLocationSetters::business_connection_id,
+        )
     }
 
     fn set_reaction(&self, message: &Message) -> Self::SetMessageReaction {
@@ -143,34 +208,62 @@ where
     }
 
     fn pin(&self, message: &Message) -> Self::PinChatMessage {
-        self.pin_chat_message(message.chat.id, message.id)
+        with_message_business_connection(
+            message,
+            self.pin_chat_message(message.chat.id, message.id),
+            PinChatMessageSetters::business_connection_id,
+        )
     }
 
     fn unpin(&self, message: &Message) -> Self::UnpinChatMessage {
-        self.unpin_chat_message(message.chat.id).message_id(message.id)
+        with_message_business_connection(
+            message,
+            self.unpin_chat_message(message.chat.id).message_id(message.id),
+            UnpinChatMessageSetters::business_connection_id,
+        )
     }
 
     fn edit_text<T>(&self, message: &Message, text: T) -> Self::EditMessageText
     where
         T: Into<String>,
     {
-        self.edit_message_text(message.chat.id, message.id, text)
+        with_message_business_connection(
+            message,
+            self.edit_message_text(message.chat.id, message.id, text),
+            EditMessageTextSetters::business_connection_id,
+        )
     }
 
     fn edit_caption(&self, message: &Message) -> Self::EditMessageCaption {
-        self.edit_message_caption(message.chat.id, message.id)
+        with_message_business_connection(
+            message,
+            self.edit_message_caption(message.chat.id, message.id),
+            EditMessageCaptionSetters::business_connection_id,
+        )
     }
 
     fn edit_media(&self, message: &Message, media: InputMedia) -> Self::EditMessageMedia {
-        self.edit_message_media(message.chat.id, message.id, media)
+        with_message_business_connection(
+            message,
+            self.edit_message_media(message.chat.id, message.id, media),
+            EditMessageMediaSetters::business_connection_id,
+        )
     }
 
     fn edit_reply_markup(&self, message: &Message) -> Self::EditMessageReplyMarkup {
-        self.edit_message_reply_markup(message.chat.id, message.id)
+        with_message_business_connection(
+            message,
+            self.edit_message_reply_markup(message.chat.id, message.id),
+            EditMessageReplyMarkupSetters::business_connection_id,
+        )
     }
 
     fn stop_poll_message(&self, message: &Message) -> Self::StopPoll {
-        self.stop_poll(message.chat.id, message.id)
+        with_message_business_connection(
+            message,
+            self.stop_poll(message.chat.id, message.id),
+            StopPollSetters::business_connection_id,
+        )
     }
 
     fn delete(&self, message: &Message) -> Self::DeleteMessage {
@@ -185,15 +278,13 @@ where
     }
 
     fn iter_star_transactions(&self) -> impl Stream<Item = StarTransaction> {
-        stream::unfold(0, move |state| async move {
-            let transactions: Result<StarTransactions, <R as Requester>::Err> =
-                self.get_star_transactions().offset(state).await;
+        star_transactions::iter(self).filter_map(|result| future::ready(result.ok()))
+    }
 
-            match transactions {
-                Ok(transactions) => Some((stream::iter(transactions.transactions), state + 100)),
-                Err(_) => None,
-            }
-        })
-        .flatten()
+    #[cfg(feature = "star-transaction-stream")]
+    fn try_iter_star_transactions(
+        &self,
+    ) -> impl Stream<Item = Result<StarTransaction, StarTransactionStreamError<Self::Err>>> {
+        star_transactions::iter(self)
     }
 }

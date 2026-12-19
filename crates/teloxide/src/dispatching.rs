@@ -24,7 +24,7 @@
 //!
 //! ```no_run
 //! # #[cfg(feature = "macros")] {
-//! # use teloxide::utils::command::BotCommands;
+//! # use telorite::utils::command::BotCommands;
 //! #[derive(BotCommands, Clone)]
 //! #[command(rename_rule = "lowercase", description = "These commands are supported:")]
 //! enum Command {
@@ -47,9 +47,9 @@
 //! ```no_run
 //! # #[cfg(feature = "macros")] {
 //! # // That's a lot of context needed to compile this, oof
-//! # use teloxide::dispatching::{UpdateHandler, UpdateFilterExt, dialogue, dialogue::InMemStorage};
-//! # use teloxide::utils::command::BotCommands;
-//! # use teloxide::types::Update;
+//! # use telorite::dispatching::{UpdateHandler, UpdateFilterExt, dialogue, dialogue::InMemStorage};
+//! # use telorite::utils::command::BotCommands;
+//! # use telorite::types::Update;
 //! # #[derive(Clone, Default)] pub enum State { #[default] Start, ReceiveFullName, ReceiveProductChoice { full_name: String } }
 //! # #[derive(BotCommands, Clone)] enum Command { Help, Start, Cancel }
 //! # type HandlerResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
@@ -63,7 +63,7 @@
 //! fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync + 'static>> {
 //!     use dptree::case;
 //!
-//!     let command_handler = teloxide::filter_command::<Command, _>()
+//!     let command_handler = telorite::filter_command::<Command, _>()
 //!         .branch(
 //!             case![State::Start]
 //!                 .branch(case![Command::Help].endpoint(help))
@@ -108,9 +108,9 @@
 //! Finally, we define our endpoints:
 //!
 //! ```no_run
-//! # use teloxide::Bot;
-//! # use teloxide::types::{Message, CallbackQuery};
-//! # use teloxide::dispatching::dialogue::{InMemStorage, Dialogue};
+//! # use telorite::Bot;
+//! # use telorite::types::{Message, CallbackQuery};
+//! # use telorite::dispatching::dialogue::{InMemStorage, Dialogue};
 //! # enum State{}
 //! #
 //! type MyDialogue = Dialogue<State, InMemStorage<State>>;
@@ -153,11 +153,11 @@
 //!
 //! ```no_run
 //! # #[cfg(feature = "ctrlc_handler")] {
-//! # use teloxide::Bot;
-//! # use teloxide::requests::RequesterExt;
-//! # use teloxide::dispatching::{Dispatcher, dialogue::InMemStorage};
+//! # use telorite::Bot;
+//! # use telorite::requests::RequesterExt;
+//! # use telorite::dispatching::{Dispatcher, dialogue::InMemStorage};
 //! # enum State {}
-//! # fn schema() -> teloxide::dispatching::UpdateHandler<Box<dyn std::error::Error + Send + Sync + 'static>> { teloxide::dptree::entry() }
+//! # fn schema() -> telorite::dispatching::UpdateHandler<Box<dyn std::error::Error + Send + Sync + 'static>> { telorite::dptree::entry() }
 //! #[tokio::main]
 //! async fn main() {
 //!     let bot = Bot::from_env();
@@ -185,9 +185,8 @@
 //!
 //! ## Dispatching or REPLs?
 //!
-//! The difference between dispatching and the REPLs ([`crate::repl`] & co) is
-//! that dispatching gives you a greater degree of flexibility at the cost of a
-//! bit more complicated setup.
+//! Dispatching gives you more flexibility than the REPLs (available with
+//! `ctrlc_handler`), at the cost of a more involved setup.
 //!
 //! Here are things that dispatching can do, but REPLs can't:
 //!  - Handle different kinds of [`Update`]
@@ -206,33 +205,43 @@
 //! [default]: DispatcherBuilder#method.default_handler
 //! [error]: DispatcherBuilder#method.error_handler
 //! [dialogues]: dialogue
-//! [`examples/purchase.rs`]: https://github.com/teloxide/teloxide/blob/master/crates/teloxide/examples/purchase.rs
+//! [`examples/purchase.rs`]: https://github.com/Telorite/telorite/blob/next/crates/teloxide/examples/purchase.rs
 //! [`Update::filter_message`]: crate::types::Update::filter_message
 //! [`Update::filter_callback_query`]: crate::types::Update::filter_callback_query
 //! [chain of responsibility]: https://en.wikipedia.org/wiki/Chain-of-responsibility_pattern
 //! [dependency injection (DI)]: https://en.wikipedia.org/wiki/Dependency_injection
-//! [`examples/dispatching_features.rs`]: https://github.com/teloxide/teloxide/blob/master/crates/teloxide/examples/dispatching_features.rs
+//! [`examples/dispatching_features.rs`]: https://github.com/Telorite/telorite/blob/next/crates/teloxide/examples/dispatching_features.rs
 //! [`Update`]: crate::types::Update
 
 pub mod dialogue;
 
+#[cfg(feature = "command-cleanup")]
+mod command_cleanup;
 mod dispatcher;
 mod distribution;
 mod filter_ext;
 mod handler_description;
 mod handler_ext;
+#[cfg(feature = "typed-reply-filter")]
+mod reply_to_message;
 
 #[cfg(feature = "tracing")]
 mod tracing;
 
 pub use crate::utils::shutdown_token::{IdleShutdownError, ShutdownToken};
 pub use dispatcher::{
-    Dispatcher, DispatcherBuilder, UpdateHandler, WorkerError, WorkerTermination,
+    Dispatcher, DispatcherBuilder, UpdateHandler, WorkerError, WorkerQueueSizeError,
+    WorkerTermination,
 };
-pub use distribution::DefaultKey;
+pub use distribution::{chat_key_with_business_connections, DefaultKey};
 pub use filter_ext::{MessageFilterExt, UpdateFilterExt};
 pub use handler_description::DpHandlerDescription;
 pub use handler_ext::{filter_command, filter_mention_command, HandlerExt};
+#[cfg(feature = "typed-reply-filter")]
+pub use reply_to_message::ReplyToMessage;
 
 #[cfg(feature = "tracing")]
 pub use self::tracing::UpdateHandlerTracingExt;
+
+#[cfg(feature = "command-cleanup")]
+pub use self::command_cleanup::{cleanup_command_on_success, CommandCompletion};

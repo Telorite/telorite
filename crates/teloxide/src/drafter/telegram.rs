@@ -1,6 +1,6 @@
 //! Telegram Bot API delivery backends for the generic drafter runtime.
 
-use std::{collections::VecDeque, future::Future, time::Duration};
+use std::{collections::VecDeque, future::Future, num::NonZeroI32, time::Duration};
 
 use teloxide_core::{
     errors::{ApiError, RequestError},
@@ -8,21 +8,22 @@ use teloxide_core::{
         EditMessageTextSetters, SendMessageDraftSetters, SendMessageSetters,
         SendRichMessageDraftSetters, SendRichMessageSetters,
     },
-    requests::Requester,
+    requests::{InvalidValueReason, RequestFieldPath, RequestValidationError, Requester},
     types::{
         BusinessConnectionId, CallbackQueryId, ChatId, EffectId, EphemeralMessageParameters,
         InlineKeyboardMarkup, InputRichMessage, LinkPreviewOptions, Message, MessageEntity,
         MessageId, ParseMode, ReplyMarkup, ReplyParameters, SuggestedPostParameters, ThreadId,
-        TopicId, UserId,
+        TopicId, UserId, UserIdOutOfChatRange,
     },
     Bot,
 };
 
 use super::{
+    preview_address_policy::{classify_preview_address, PreviewAddress},
     CleanupFailure, DeliveryCertainty, DraftConfig, DraftId, DraftSink, DraftStartError, Drafter,
     DrafterBackend, DrafterCapabilities, DrafterErrorClass, DrafterErrorDisposition, DrafterMode,
     DrafterOperation, DrafterRateLimitKey, DrafterRequestContext, DrafterRequestError,
-    InProcessRateLimiter, PreviewAck, ReplacePreview,
+    DrafterTerminalOutcome, InProcessRateLimiter, PreviewAck, PreviewOutcome, ReplacePreview,
 };
 
 fn classify_request_error(
@@ -52,7 +53,10 @@ fn classify_request_error(
             },
             DeliveryCertainty::Rejected,
         ),
-        RequestError::Network(_) | RequestError::Io(_) | RequestError::InvalidJson { .. } => (
+        RequestError::Api(ApiError::ServerFailure(_))
+        | RequestError::Network(_)
+        | RequestError::Io(_)
+        | RequestError::InvalidJson { .. } => (
             DrafterErrorClass::Transient {
                 retry_safe: !matches!(
                     operation,
@@ -121,6 +125,25 @@ impl TelegramSendOptions {
                     .map(|callback| EphemeralMessageParameters::reply(callback.0.clone()))
             }
         })
+    }
+
+    // Ordinary edit/delete routing only has a chat and message ID.
+    #[track_caller]
+    fn assert_ordinary_preview(&self) {
+        match classify_preview_address(
+            self.business_connection_id.is_some(),
+            self.ephemeral_message_parameters.is_some(),
+            self.receiver_user_id.is_some(),
+            self.callback_query_id.is_some(),
+        ) {
+            PreviewAddress::Ordinary => {}
+            PreviewAddress::Business => {
+                panic!("business_connection_id cannot be used with an ordinary drafter preview")
+            }
+            PreviewAddress::Ephemeral => {
+                panic!("ephemeral send options cannot be used with an ordinary drafter preview")
+            }
+        }
     }
 
     fn preview_safe(&self) -> Self {
@@ -305,6 +328,22 @@ pub struct TelegramEditOptions {
 }
 
 impl TelegramEditOptions {
+    #[track_caller]
+    fn assert_ordinary_preview(&self) {
+        assert!(
+            matches!(
+                classify_preview_address(
+                    self.business_connection_id.is_some(),
+                    false,
+                    false,
+                    false
+                ),
+                PreviewAddress::Ordinary
+            ),
+            "business_connection_id cannot be used to edit an ordinary drafter preview"
+        );
+    }
+
     #[must_use]
     pub fn business_connection_id(mut self, value: BusinessConnectionId) -> Self {
         self.business_connection_id = Some(value);
@@ -581,10 +620,64 @@ where
     .await
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PreviewTarget {
+    #[default]
+    NotSent,
+    AcceptedWithoutId,
+    Addressable(NonZeroI32),
+}
+
+impl PreviewTarget {
+    fn from_accepted_id(id: MessageId) -> Self {
+        match NonZeroI32::new(id.0) {
+            Some(id) => Self::Addressable(id),
+            None => Self::AcceptedWithoutId,
+        }
+    }
+
+    fn addressable(self) -> Option<NonZeroI32> {
+        match self {
+            Self::Addressable(id) => Some(id),
+            Self::NotSent | Self::AcceptedWithoutId => None,
+        }
+    }
+
+    fn outcome(self) -> PreviewOutcome {
+        match self {
+            Self::AcceptedWithoutId => PreviewOutcome::AcceptedWithoutId,
+            Self::NotSent | Self::Addressable(_) => PreviewOutcome::Acknowledged,
+        }
+    }
+
+    async fn blocks_request(self, context: &mut Option<DrafterRequestContext>) -> bool {
+        if self == Self::AcceptedWithoutId {
+            cancel_unused_context(context.take()).await;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn no_addressable_preview() -> DrafterRequestError {
+    DrafterRequestError::Inner(RequestError::Validation(RequestValidationError::InvalidValue {
+        path: RequestFieldPath::field("message_id"),
+        reason: InvalidValueReason::MustBeNonZero,
+    }))
+}
+
+fn legacy_terminal<T>(outcome: DrafterTerminalOutcome<T>) -> Result<T, DrafterRequestError> {
+    match outcome {
+        DrafterTerminalOutcome::Acknowledged(output) => Ok(output),
+        DrafterTerminalOutcome::AcceptedWithoutId => Err(no_addressable_preview()),
+    }
+}
+
 async fn edit_text<R>(
     bot: &R,
     chat_id: ChatId,
-    message_id: MessageId,
+    message_id: NonZeroI32,
     text: String,
     options: &TelegramEditOptions,
     context: &mut Option<DrafterRequestContext>,
@@ -594,15 +687,50 @@ where
     R::EditMessageText: Send,
 {
     execute_request(context, super::DrafterRequestClass::Mutation, || async {
-        apply_edit_options(bot.edit_message_text(chat_id, message_id, text), options).await
+        apply_edit_options(
+            bot.edit_message_text(chat_id, MessageId(message_id.get()), text),
+            options,
+        )
+        .await
     })
     .await
+}
+
+async fn update_status_preview<R>(
+    bot: &R,
+    chat_id: ChatId,
+    preview_target: &mut PreviewTarget,
+    preview: String,
+    preview_send_options: &TelegramSendOptions,
+    edit_options: &TelegramEditOptions,
+    context: &mut Option<DrafterRequestContext>,
+) -> Result<PreviewOutcome, DrafterRequestError>
+where
+    R: Requester<Err = RequestError>,
+    R::SendMessage: Send,
+    R::EditMessageText: Send,
+{
+    if preview_target.blocks_request(context).await {
+        return Ok(PreviewOutcome::AcceptedWithoutId);
+    }
+    let result = if let Some(message_id) = preview_target.addressable() {
+        edit_text(bot, chat_id, message_id, preview, edit_options, context).await
+    } else {
+        let message = send_text(bot, chat_id, preview, preview_send_options, context).await?;
+        *preview_target = PreviewTarget::from_accepted_id(message.id);
+        Ok(message)
+    };
+    match result {
+        Ok(_) => Ok(preview_target.outcome()),
+        Err(error) if is_message_not_modified(&error) => Ok(preview_target.outcome()),
+        Err(error) => Err(error),
+    }
 }
 
 async fn delete_message<R>(
     bot: &R,
     chat_id: ChatId,
-    message_id: MessageId,
+    message_id: NonZeroI32,
     context: &mut Option<DrafterRequestContext>,
 ) -> Result<(), DrafterRequestError>
 where
@@ -610,7 +738,7 @@ where
     R::DeleteMessage: Send,
 {
     execute_request(context, super::DrafterRequestClass::Mutation, || async {
-        bot.delete_message(chat_id, message_id).await.map(|_| ())
+        bot.delete_message(chat_id, MessageId(message_id.get())).await.map(|_| ())
     })
     .await
 }
@@ -618,13 +746,17 @@ where
 async fn edit_rich_text(
     bot: &Bot,
     chat_id: ChatId,
-    message_id: MessageId,
+    message_id: NonZeroI32,
     text: InputRichMessage,
     options: &TelegramEditOptions,
     context: &mut Option<DrafterRequestContext>,
 ) -> Result<Message, DrafterRequestError> {
     execute_request(context, super::DrafterRequestClass::Mutation, || async {
-        apply_edit_options(bot.edit_message_rich_text(chat_id, message_id, text), options).await
+        apply_edit_options(
+            bot.edit_message_rich_text(chat_id, MessageId(message_id.get()), text),
+            options,
+        )
+        .await
     })
     .await
 }
@@ -634,6 +766,7 @@ async fn edit_rich_text(
 pub struct NativeTextBackend<R> {
     bot: R,
     chat_id: UserId,
+    final_chat_id: ChatId,
     draft_id: DraftId,
     send_options: TelegramSendOptions,
     draft_options: TelegramDraftOptions,
@@ -641,16 +774,34 @@ pub struct NativeTextBackend<R> {
 }
 
 impl<R> NativeTextBackend<R> {
-    #[must_use]
-    pub fn new(bot: R, chat_id: UserId) -> Self {
-        Self {
+    /// Fails before creating a draft if its target cannot also receive
+    /// the final message through the signed chat-ID interface.
+    ///
+    /// ```compile_fail,E0308
+    /// use telorite::{drafter::NativeTextBackend, types::UserId};
+    /// let _: NativeTextBackend<()> = NativeTextBackend::new((), UserId(42));
+    /// ```
+    ///
+    /// ```
+    /// use telorite::{
+    ///     drafter::NativeTextBackend,
+    ///     types::{UserId, UserIdOutOfChatRange},
+    /// };
+    /// # fn main() -> Result<(), UserIdOutOfChatRange> {
+    /// let _: NativeTextBackend<()> = NativeTextBackend::new((), UserId(42))?;
+    /// # Ok(()) }
+    /// ```
+    pub fn new(bot: R, chat_id: UserId) -> Result<Self, UserIdOutOfChatRange> {
+        let final_chat_id = ChatId::try_from(chat_id)?;
+        Ok(Self {
             bot,
             chat_id,
+            final_chat_id,
             draft_id: DraftId::next(),
             send_options: TelegramSendOptions::default(),
             draft_options: TelegramDraftOptions::default(),
             request_context: None,
-        }
+        })
     }
 
     #[must_use]
@@ -672,6 +823,8 @@ impl<R> NativeTextBackend<R> {
         self
     }
 
+    /// Sets options for the final message only. The native draft has
+    /// separate options and carries no business connection ID.
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
         self.send_options = options;
@@ -707,7 +860,7 @@ where
     }
 
     fn rate_limit_key(&self) -> DrafterRateLimitKey {
-        DrafterRateLimitKey { chat_id: self.chat_id.into() }
+        DrafterRateLimitKey { chat_id: self.final_chat_id }
     }
 
     fn draft_id(&self) -> Option<DraftId> {
@@ -735,7 +888,7 @@ where
         let mut context = self.request_context.take();
         let result = send_text(
             &self.bot,
-            self.chat_id.into(),
+            self.final_chat_id,
             final_payload.clone(),
             &self.send_options,
             &mut context,
@@ -751,7 +904,7 @@ where
         let mut context = self.request_context.take();
         send_text(
             &self.bot,
-            self.chat_id.into(),
+            self.final_chat_id,
             final_payload.clone(),
             &self.send_options,
             &mut context,
@@ -789,6 +942,7 @@ where
 pub struct NativeRichBackend<R> {
     bot: R,
     chat_id: UserId,
+    final_chat_id: ChatId,
     draft_id: DraftId,
     send_options: TelegramSendOptions,
     draft_options: TelegramDraftOptions,
@@ -796,16 +950,19 @@ pub struct NativeRichBackend<R> {
 }
 
 impl<R> NativeRichBackend<R> {
-    #[must_use]
-    pub fn new(bot: R, chat_id: UserId) -> Self {
-        Self {
+    /// Fails before creating a draft if its target cannot also receive
+    /// the final message through the signed chat-ID interface.
+    pub fn new(bot: R, chat_id: UserId) -> Result<Self, UserIdOutOfChatRange> {
+        let final_chat_id = ChatId::try_from(chat_id)?;
+        Ok(Self {
             bot,
             chat_id,
+            final_chat_id,
             draft_id: DraftId::next(),
             send_options: TelegramSendOptions::default(),
             draft_options: TelegramDraftOptions::default(),
             request_context: None,
-        }
+        })
     }
 
     #[must_use]
@@ -827,6 +984,8 @@ impl<R> NativeRichBackend<R> {
         self
     }
 
+    /// Sets options for the final message only. The native draft has
+    /// separate options and carries no business connection ID.
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
         self.send_options = options;
@@ -862,7 +1021,7 @@ where
     }
 
     fn rate_limit_key(&self) -> DrafterRateLimitKey {
-        DrafterRateLimitKey { chat_id: self.chat_id.into() }
+        DrafterRateLimitKey { chat_id: self.final_chat_id }
     }
 
     fn draft_id(&self) -> Option<DraftId> {
@@ -893,7 +1052,7 @@ where
         let mut context = self.request_context.take();
         let result = send_rich(
             &self.bot,
-            self.chat_id.into(),
+            self.final_chat_id,
             final_payload.clone(),
             &self.send_options,
             &mut context,
@@ -912,7 +1071,7 @@ where
         let mut context = self.request_context.take();
         send_rich(
             &self.bot,
-            self.chat_id.into(),
+            self.final_chat_id,
             final_payload.clone(),
             &self.send_options,
             &mut context,
@@ -950,13 +1109,10 @@ where
 pub struct StatusThenRichBackend<R> {
     bot: R,
     chat_id: ChatId,
-    preview_message_id: Option<MessageId>,
     preview_send_options: TelegramSendOptions,
     final_send_options: TelegramSendOptions,
     edit_options: TelegramEditOptions,
-    cleanup: StatusCleanup,
-    cleanup_failure: Option<CleanupFailure<DrafterRequestError>>,
-    pending_cleanup_message_ids: VecDeque<MessageId>,
+    cleanup: StatusPreviewCleanup,
     request_context: Option<DrafterRequestContext>,
 }
 
@@ -967,19 +1123,143 @@ pub enum StatusCleanup {
     DeleteAfterFinalSuccess,
 }
 
+/// Shared status-preview cleanup state and lifecycle for the
+/// status-then-final backends (text and rich) (#354).
+///
+/// One implementation of the cleanup policy: eligibility, moving the
+/// preview into the pending queue, best-effort post-delivery cleanup
+/// (failures recorded, loop continues) and abort cleanup (first error
+/// stops and propagates, entry retained). Payload-specific send/edit
+/// logic stays in the individual backends.
+struct StatusPreviewCleanup {
+    preview_target: PreviewTarget,
+    policy: StatusCleanup,
+    failure: Option<CleanupFailure<DrafterRequestError>>,
+    pending_ids: VecDeque<NonZeroI32>,
+}
+
+impl StatusPreviewCleanup {
+    fn new() -> Self {
+        Self {
+            preview_target: PreviewTarget::NotSent,
+            policy: StatusCleanup::DeleteAfterFinalSuccess,
+            failure: None,
+            pending_ids: VecDeque::new(),
+        }
+    }
+
+    fn set_policy(&mut self, policy: StatusCleanup) {
+        self.policy = policy;
+    }
+
+    fn preview_message_id(&self) -> Option<MessageId> {
+        self.preview_target.addressable().map(|id| MessageId(id.get()))
+    }
+
+    /// Whether a cleanup request is currently possible (shared by the
+    /// after-delivery and abort possible-probes).
+    fn cleanup_possible(&self) -> bool {
+        self.preview_target != PreviewTarget::AcceptedWithoutId
+            && self.policy == StatusCleanup::DeleteAfterFinalSuccess
+            && (self.preview_target.addressable().is_some() || !self.pending_ids.is_empty())
+    }
+
+    fn queue_preview_for_cleanup(&mut self) {
+        if let Some(message_id) = self.preview_target.addressable() {
+            self.preview_target = PreviewTarget::NotSent;
+            self.pending_ids.push_back(message_id);
+        }
+    }
+
+    /// Detaches the current preview into the pending queue; returns
+    /// whether any cleanup work is pending.
+    fn prepare_after_delivery(&mut self) -> bool {
+        if self.preview_target == PreviewTarget::AcceptedWithoutId
+            || self.policy != StatusCleanup::DeleteAfterFinalSuccess
+        {
+            return false;
+        }
+        self.queue_preview_for_cleanup();
+        !self.pending_ids.is_empty()
+    }
+
+    fn take_failure(&mut self) -> Option<CleanupFailure<DrafterRequestError>> {
+        self.failure.take()
+    }
+
+    /// Best-effort cleanup after successful delivery: every pending
+    /// deletion is attempted, failures are recorded (last one wins via
+    /// `take_failure`) and the loop continues.
+    async fn run_after_delivery<R>(
+        &mut self,
+        bot: &R,
+        chat_id: ChatId,
+        context: &mut Option<DrafterRequestContext>,
+    ) -> Result<(), DrafterRequestError>
+    where
+        R: Requester<Err = RequestError>,
+        R::DeleteMessage: Send,
+    {
+        if self.preview_target.blocks_request(context).await {
+            return Ok(());
+        }
+        if self.policy != StatusCleanup::DeleteAfterFinalSuccess {
+            cancel_unused_context(context.take()).await;
+            return Ok(());
+        }
+        while let Some(message_id) = self.pending_ids.front().copied() {
+            let result = delete_message(bot, chat_id, message_id, context).await;
+            self.pending_ids.pop_front();
+            if let Err(error) = result {
+                self.failure =
+                    Some(CleanupFailure { message_id: MessageId(message_id.get()), error });
+            }
+        }
+        Ok(())
+    }
+
+    /// Abort cleanup: deletions stop at the first error, which
+    /// propagates with its pending entry retained for a retry.
+    async fn run_abort<R>(
+        &mut self,
+        bot: &R,
+        chat_id: ChatId,
+        context: &mut Option<DrafterRequestContext>,
+    ) -> Result<(), DrafterRequestError>
+    where
+        R: Requester<Err = RequestError>,
+        R::DeleteMessage: Send,
+    {
+        if self.preview_target.blocks_request(context).await {
+            return Ok(());
+        }
+        if self.policy != StatusCleanup::DeleteAfterFinalSuccess {
+            cancel_unused_context(context.take()).await;
+            return Ok(());
+        }
+        self.queue_preview_for_cleanup();
+        if self.pending_ids.is_empty() {
+            cancel_unused_context(context.take()).await;
+            return Ok(());
+        }
+        while let Some(message_id) = self.pending_ids.front().copied() {
+            delete_message(bot, chat_id, message_id, context).await?;
+            self.pending_ids.pop_front();
+        }
+        Ok(())
+    }
+}
+
 impl<R> StatusThenRichBackend<R> {
     #[must_use]
     pub fn new(bot: R, chat_id: ChatId) -> Self {
         Self {
             bot,
             chat_id,
-            preview_message_id: None,
             preview_send_options: TelegramSendOptions::default(),
             final_send_options: TelegramSendOptions::default(),
             edit_options: TelegramEditOptions::default(),
-            cleanup: StatusCleanup::DeleteAfterFinalSuccess,
-            cleanup_failure: None,
-            pending_cleanup_message_ids: VecDeque::new(),
+            cleanup: StatusPreviewCleanup::new(),
             request_context: None,
         }
     }
@@ -998,17 +1278,34 @@ impl<R> StatusThenRichBackend<R> {
         self
     }
 
-    /// Sets options for the permanent rich message.
+    /// Sets options for the final rich message and derives ordinary preview
+    /// options.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection or ephemeral
+    /// addressing (including legacy fields). Use [Self::final_send_options]
+    /// to apply these only to the final message, with an ordinary preview.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_ordinary_preview();
         self.preview_send_options = options.preview_safe();
         self.final_send_options = options;
         self
     }
 
     /// Sets options for the temporary status message only.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection or ephemeral
+    /// addressing (including legacy fields). Use [Self::final_send_options]
+    /// to apply these only to the final message, with an ordinary preview.
+    #[track_caller]
     #[must_use]
     pub fn preview_send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_ordinary_preview();
         self.preview_send_options = options.preview_safe();
         self
     }
@@ -1020,15 +1317,23 @@ impl<R> StatusThenRichBackend<R> {
         self
     }
 
+    /// Sets options for editing the ordinary preview.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection. The preview
+    /// is identified by its ordinary chat and message IDs.
+    #[track_caller]
     #[must_use]
     pub fn edit_options(mut self, options: TelegramEditOptions) -> Self {
+        options.assert_ordinary_preview();
         self.edit_options = options;
         self
     }
 
     #[must_use]
     pub fn cleanup(mut self, cleanup: StatusCleanup) -> Self {
-        self.cleanup = cleanup;
+        self.cleanup.set_policy(cleanup);
         self
     }
 }
@@ -1061,61 +1366,65 @@ where
     }
 
     fn preview_message_id(&self) -> Option<MessageId> {
-        self.preview_message_id
+        self.cleanup.preview_message_id()
     }
 
     async fn update(&mut self, preview: String) -> Result<PreviewAck, DrafterRequestError> {
-        let mut context = self.request_context.take();
-        let message_id = if let Some(message_id) = self.preview_message_id {
-            edit_text(
-                &self.bot,
-                self.chat_id,
-                message_id,
-                preview,
-                &self.edit_options,
-                &mut context,
-            )
-            .await
+        let already_accepted = self.cleanup.preview_target == PreviewTarget::AcceptedWithoutId;
+        self.update_outcome(preview).await?;
+        if already_accepted {
+            Err(no_addressable_preview())
         } else {
-            let message = send_text(
-                &self.bot,
-                self.chat_id,
-                preview,
-                &self.preview_send_options,
-                &mut context,
-            )
-            .await?;
-            self.preview_message_id = Some(message.id);
-            Ok(message)
-        };
-        match message_id {
-            Ok(_) => Ok(PreviewAck),
-            Err(error) if is_message_not_modified(&error) => Ok(PreviewAck),
-            Err(error) => Err(error),
+            Ok(PreviewAck)
         }
+    }
+
+    async fn update_outcome(
+        &mut self,
+        preview: String,
+    ) -> Result<PreviewOutcome, DrafterRequestError> {
+        let mut context = self.request_context.take();
+        update_status_preview(
+            &self.bot,
+            self.chat_id,
+            &mut self.cleanup.preview_target,
+            preview,
+            &self.preview_send_options,
+            &self.edit_options,
+            &mut context,
+        )
+        .await
     }
 
     async fn commit_segment(
         &mut self,
         final_payload: &InputRichMessage,
     ) -> Result<Message, DrafterRequestError> {
-        let mut context = self.request_context.take();
-        let result = send_rich(
-            &self.bot,
-            self.chat_id,
-            final_payload.clone(),
-            &self.final_send_options,
-            &mut context,
-        )
-        .await;
-        result
+        legacy_terminal(self.commit_segment_outcome(final_payload).await?)
+    }
+
+    async fn commit_segment_outcome(
+        &mut self,
+        final_payload: &InputRichMessage,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
+        self.finish_outcome(final_payload).await
     }
 
     async fn finish(
         &mut self,
         final_payload: &InputRichMessage,
     ) -> Result<Message, DrafterRequestError> {
+        legacy_terminal(self.finish_outcome(final_payload).await?)
+    }
+
+    async fn finish_outcome(
+        &mut self,
+        final_payload: &InputRichMessage,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
         let mut context = self.request_context.take();
+        if self.cleanup.preview_target.blocks_request(&mut context).await {
+            return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
+        }
         send_rich(
             &self.bot,
             self.chat_id,
@@ -1124,62 +1433,29 @@ where
             &mut context,
         )
         .await
+        .map(DrafterTerminalOutcome::Acknowledged)
     }
 
     async fn cleanup_after_delivery(&mut self) -> Result<(), DrafterRequestError> {
         let mut context = self.request_context.take();
-        if self.cleanup != StatusCleanup::DeleteAfterFinalSuccess {
-            cancel_unused_context(context).await;
-            return Ok(());
-        }
-        while let Some(message_id) = self.pending_cleanup_message_ids.front().copied() {
-            let result = delete_message(&self.bot, self.chat_id, message_id, &mut context).await;
-            self.pending_cleanup_message_ids.pop_front();
-            if let Err(error) = result {
-                self.cleanup_failure = Some(CleanupFailure { message_id, error });
-            }
-        }
-        Ok(())
+        self.cleanup.run_after_delivery(&self.bot, self.chat_id, &mut context).await
     }
 
     fn cleanup_after_delivery_possible(&self) -> bool {
-        self.cleanup == StatusCleanup::DeleteAfterFinalSuccess
-            && (self.preview_message_id.is_some() || !self.pending_cleanup_message_ids.is_empty())
+        self.cleanup.cleanup_possible()
     }
 
     fn prepare_cleanup_after_delivery(&mut self) -> bool {
-        if self.cleanup != StatusCleanup::DeleteAfterFinalSuccess {
-            return false;
-        }
-        if let Some(message_id) = self.preview_message_id.take() {
-            self.pending_cleanup_message_ids.push_back(message_id);
-        }
-        !self.pending_cleanup_message_ids.is_empty()
+        self.cleanup.prepare_after_delivery()
     }
 
     async fn abort(&mut self) -> Result<(), DrafterRequestError> {
         let mut context = self.request_context.take();
-        if self.cleanup != StatusCleanup::DeleteAfterFinalSuccess {
-            cancel_unused_context(context).await;
-            return Ok(());
-        }
-        if let Some(message_id) = self.preview_message_id.take() {
-            self.pending_cleanup_message_ids.push_back(message_id);
-        }
-        if self.pending_cleanup_message_ids.is_empty() {
-            cancel_unused_context(context).await;
-            return Ok(());
-        }
-        while let Some(message_id) = self.pending_cleanup_message_ids.front().copied() {
-            delete_message(&self.bot, self.chat_id, message_id, &mut context).await?;
-            self.pending_cleanup_message_ids.pop_front();
-        }
-        Ok(())
+        self.cleanup.run_abort(&self.bot, self.chat_id, &mut context).await
     }
 
     fn abort_request_possible(&self) -> bool {
-        self.cleanup == StatusCleanup::DeleteAfterFinalSuccess
-            && (self.preview_message_id.is_some() || !self.pending_cleanup_message_ids.is_empty())
+        self.cleanup.cleanup_possible()
     }
 
     fn is_request_timeout(&self, error: &Self::Error) -> bool {
@@ -1199,7 +1475,7 @@ where
         operation: DrafterOperation,
         error: &DrafterRequestError,
     ) -> DrafterErrorDisposition {
-        let operation = if self.preview_message_id.is_none()
+        let operation = if self.cleanup.preview_message_id().is_none()
             && matches!(operation, DrafterOperation::Preview)
         {
             DrafterOperation::PreviewFirstSend
@@ -1210,7 +1486,7 @@ where
     }
 
     fn take_cleanup_failure(&mut self) -> Option<CleanupFailure<Self::Error>> {
-        self.cleanup_failure.take()
+        self.cleanup.take_failure()
     }
 }
 
@@ -1218,13 +1494,10 @@ where
 pub struct StatusThenTextBackend<R> {
     bot: R,
     chat_id: ChatId,
-    preview_message_id: Option<MessageId>,
     preview_send_options: TelegramSendOptions,
     final_send_options: TelegramSendOptions,
     edit_options: TelegramEditOptions,
-    cleanup: StatusCleanup,
-    cleanup_failure: Option<CleanupFailure<DrafterRequestError>>,
-    pending_cleanup_message_ids: VecDeque<MessageId>,
+    cleanup: StatusPreviewCleanup,
     request_context: Option<DrafterRequestContext>,
 }
 
@@ -1234,13 +1507,10 @@ impl<R> StatusThenTextBackend<R> {
         Self {
             bot,
             chat_id,
-            preview_message_id: None,
             preview_send_options: TelegramSendOptions::default(),
             final_send_options: TelegramSendOptions::default(),
             edit_options: TelegramEditOptions::default(),
-            cleanup: StatusCleanup::DeleteAfterFinalSuccess,
-            cleanup_failure: None,
-            pending_cleanup_message_ids: VecDeque::new(),
+            cleanup: StatusPreviewCleanup::new(),
             request_context: None,
         }
     }
@@ -1259,17 +1529,34 @@ impl<R> StatusThenTextBackend<R> {
         self
     }
 
-    /// Sets options for the permanent text message.
+    /// Sets options for the final text message and derives ordinary preview
+    /// options.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection or ephemeral
+    /// addressing (including legacy fields). Use [Self::final_send_options]
+    /// to apply these only to the final message, with an ordinary preview.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_ordinary_preview();
         self.preview_send_options = options.preview_safe();
         self.final_send_options = options;
         self
     }
 
     /// Sets options for the temporary status message only.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection or ephemeral
+    /// addressing (including legacy fields). Use [Self::final_send_options]
+    /// to apply these only to the final message, with an ordinary preview.
+    #[track_caller]
     #[must_use]
     pub fn preview_send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_ordinary_preview();
         self.preview_send_options = options.preview_safe();
         self
     }
@@ -1281,15 +1568,23 @@ impl<R> StatusThenTextBackend<R> {
         self
     }
 
+    /// Sets options for editing the ordinary preview.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection. The preview
+    /// is identified by its ordinary chat and message IDs.
+    #[track_caller]
     #[must_use]
     pub fn edit_options(mut self, options: TelegramEditOptions) -> Self {
+        options.assert_ordinary_preview();
         self.edit_options = options;
         self
     }
 
     #[must_use]
     pub fn cleanup(mut self, cleanup: StatusCleanup) -> Self {
-        self.cleanup = cleanup;
+        self.cleanup.set_policy(cleanup);
         self
     }
 }
@@ -1321,61 +1616,62 @@ where
     }
 
     fn preview_message_id(&self) -> Option<MessageId> {
-        self.preview_message_id
+        self.cleanup.preview_message_id()
     }
 
     async fn update(&mut self, preview: String) -> Result<PreviewAck, DrafterRequestError> {
-        let mut context = self.request_context.take();
-        if let Some(message_id) = self.preview_message_id {
-            edit_text(
-                &self.bot,
-                self.chat_id,
-                message_id,
-                preview,
-                &self.edit_options,
-                &mut context,
-            )
-            .await
-            .map(|_| PreviewAck)
-            .or_else(|error| {
-                if is_message_not_modified(&error) {
-                    Ok(PreviewAck)
-                } else {
-                    Err(error)
-                }
-            })
+        let already_accepted = self.cleanup.preview_target == PreviewTarget::AcceptedWithoutId;
+        self.update_outcome(preview).await?;
+        if already_accepted {
+            Err(no_addressable_preview())
         } else {
-            let message = send_text(
-                &self.bot,
-                self.chat_id,
-                preview,
-                &self.preview_send_options,
-                &mut context,
-            )
-            .await?;
-            self.preview_message_id = Some(message.id);
             Ok(PreviewAck)
         }
+    }
+
+    async fn update_outcome(
+        &mut self,
+        preview: String,
+    ) -> Result<PreviewOutcome, DrafterRequestError> {
+        let mut context = self.request_context.take();
+        update_status_preview(
+            &self.bot,
+            self.chat_id,
+            &mut self.cleanup.preview_target,
+            preview,
+            &self.preview_send_options,
+            &self.edit_options,
+            &mut context,
+        )
+        .await
     }
 
     async fn commit_segment(
         &mut self,
         final_payload: &String,
     ) -> Result<Message, DrafterRequestError> {
-        let mut context = self.request_context.take();
-        let result = send_text(
-            &self.bot,
-            self.chat_id,
-            final_payload.clone(),
-            &self.final_send_options,
-            &mut context,
-        )
-        .await;
-        result
+        legacy_terminal(self.commit_segment_outcome(final_payload).await?)
+    }
+
+    async fn commit_segment_outcome(
+        &mut self,
+        final_payload: &String,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
+        self.finish_outcome(final_payload).await
     }
 
     async fn finish(&mut self, final_payload: &String) -> Result<Message, DrafterRequestError> {
+        legacy_terminal(self.finish_outcome(final_payload).await?)
+    }
+
+    async fn finish_outcome(
+        &mut self,
+        final_payload: &String,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
         let mut context = self.request_context.take();
+        if self.cleanup.preview_target.blocks_request(&mut context).await {
+            return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
+        }
         send_text(
             &self.bot,
             self.chat_id,
@@ -1384,62 +1680,29 @@ where
             &mut context,
         )
         .await
+        .map(DrafterTerminalOutcome::Acknowledged)
     }
 
     async fn cleanup_after_delivery(&mut self) -> Result<(), DrafterRequestError> {
         let mut context = self.request_context.take();
-        if self.cleanup != StatusCleanup::DeleteAfterFinalSuccess {
-            cancel_unused_context(context).await;
-            return Ok(());
-        }
-        while let Some(message_id) = self.pending_cleanup_message_ids.front().copied() {
-            let result = delete_message(&self.bot, self.chat_id, message_id, &mut context).await;
-            self.pending_cleanup_message_ids.pop_front();
-            if let Err(error) = result {
-                self.cleanup_failure = Some(CleanupFailure { message_id, error });
-            }
-        }
-        Ok(())
+        self.cleanup.run_after_delivery(&self.bot, self.chat_id, &mut context).await
     }
 
     fn cleanup_after_delivery_possible(&self) -> bool {
-        self.cleanup == StatusCleanup::DeleteAfterFinalSuccess
-            && (self.preview_message_id.is_some() || !self.pending_cleanup_message_ids.is_empty())
+        self.cleanup.cleanup_possible()
     }
 
     fn prepare_cleanup_after_delivery(&mut self) -> bool {
-        if self.cleanup != StatusCleanup::DeleteAfterFinalSuccess {
-            return false;
-        }
-        if let Some(message_id) = self.preview_message_id.take() {
-            self.pending_cleanup_message_ids.push_back(message_id);
-        }
-        !self.pending_cleanup_message_ids.is_empty()
+        self.cleanup.prepare_after_delivery()
     }
 
     async fn abort(&mut self) -> Result<(), DrafterRequestError> {
         let mut context = self.request_context.take();
-        if self.cleanup != StatusCleanup::DeleteAfterFinalSuccess {
-            cancel_unused_context(context).await;
-            return Ok(());
-        }
-        if let Some(message_id) = self.preview_message_id.take() {
-            self.pending_cleanup_message_ids.push_back(message_id);
-        }
-        if self.pending_cleanup_message_ids.is_empty() {
-            cancel_unused_context(context).await;
-            return Ok(());
-        }
-        while let Some(message_id) = self.pending_cleanup_message_ids.front().copied() {
-            delete_message(&self.bot, self.chat_id, message_id, &mut context).await?;
-            self.pending_cleanup_message_ids.pop_front();
-        }
-        Ok(())
+        self.cleanup.run_abort(&self.bot, self.chat_id, &mut context).await
     }
 
     fn abort_request_possible(&self) -> bool {
-        self.cleanup == StatusCleanup::DeleteAfterFinalSuccess
-            && (self.preview_message_id.is_some() || !self.pending_cleanup_message_ids.is_empty())
+        self.cleanup.cleanup_possible()
     }
 
     fn is_request_timeout(&self, error: &Self::Error) -> bool {
@@ -1459,7 +1722,7 @@ where
         operation: DrafterOperation,
         error: &DrafterRequestError,
     ) -> DrafterErrorDisposition {
-        let operation = if self.preview_message_id.is_none()
+        let operation = if self.cleanup.preview_message_id().is_none()
             && matches!(operation, DrafterOperation::Preview)
         {
             DrafterOperation::PreviewFirstSend
@@ -1470,7 +1733,7 @@ where
     }
 
     fn take_cleanup_failure(&mut self) -> Option<CleanupFailure<Self::Error>> {
-        self.cleanup_failure.take()
+        self.cleanup.take_failure()
     }
 }
 
@@ -1478,7 +1741,7 @@ where
 pub struct EditInPlaceBackend<R> {
     bot: R,
     chat_id: ChatId,
-    message_id: Option<MessageId>,
+    preview_target: PreviewTarget,
     last_message: Option<Message>,
     last_fingerprint: Option<u64>,
     send_options: TelegramSendOptions,
@@ -1500,7 +1763,7 @@ impl<R> EditInPlaceBackend<R> {
         Self {
             bot,
             chat_id,
-            message_id: None,
+            preview_target: PreviewTarget::NotSent,
             last_message: None,
             last_fingerprint: None,
             send_options: TelegramSendOptions::default(),
@@ -1522,14 +1785,31 @@ impl<R> EditInPlaceBackend<R> {
         self
     }
 
+    /// Sets options for the message that will be edited in place.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection or ephemeral
+    /// addressing (including legacy fields). This backend edits and deletes
+    /// only ordinary messages.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_ordinary_preview();
         self.send_options = options;
         self
     }
 
+    /// Sets options for editing the ordinary preview.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection. The preview
+    /// is identified by its ordinary chat and message IDs.
+    #[track_caller]
     #[must_use]
     pub fn edit_options(mut self, options: TelegramEditOptions) -> Self {
+        options.assert_ordinary_preview();
         self.edit_options = options;
         self
     }
@@ -1575,17 +1855,33 @@ where
     }
 
     fn preview_message_id(&self) -> Option<MessageId> {
-        self.message_id
+        self.preview_target.addressable().map(|id| MessageId(id.get()))
     }
 
     async fn update(&mut self, preview: String) -> Result<PreviewAck, DrafterRequestError> {
+        let already_accepted = self.preview_target == PreviewTarget::AcceptedWithoutId;
+        self.update_outcome(preview).await?;
+        if already_accepted {
+            Err(no_addressable_preview())
+        } else {
+            Ok(PreviewAck)
+        }
+    }
+
+    async fn update_outcome(
+        &mut self,
+        preview: String,
+    ) -> Result<PreviewOutcome, DrafterRequestError> {
         let mut context = self.request_context.take();
+        if self.preview_target.blocks_request(&mut context).await {
+            return Ok(PreviewOutcome::AcceptedWithoutId);
+        }
         let current_fingerprint = fingerprint(&preview);
         if self.last_fingerprint == Some(current_fingerprint) {
             cancel_unused_context(context).await;
-            return Ok(PreviewAck);
+            return Ok(self.preview_target.outcome());
         }
-        let result = if let Some(message_id) = self.message_id {
+        let result = if let Some(message_id) = self.preview_target.addressable() {
             edit_text(
                 &self.bot,
                 self.chat_id,
@@ -1599,7 +1895,10 @@ where
             let message =
                 send_text(&self.bot, self.chat_id, preview, &self.send_options, &mut context)
                     .await?;
-            self.message_id = Some(message.id);
+            self.preview_target = PreviewTarget::from_accepted_id(message.id);
+            if self.preview_target == PreviewTarget::AcceptedWithoutId {
+                return Ok(PreviewOutcome::AcceptedWithoutId);
+            }
             self.last_message = Some(message.clone());
             Ok(message)
         };
@@ -1607,11 +1906,11 @@ where
             Ok(message) => {
                 self.last_message = Some(message);
                 self.last_fingerprint = Some(current_fingerprint);
-                Ok(PreviewAck)
+                Ok(self.preview_target.outcome())
             }
             Err(error) if is_message_not_modified(&error) => {
                 self.last_fingerprint = Some(current_fingerprint);
-                Ok(PreviewAck)
+                Ok(self.preview_target.outcome())
             }
             Err(error) => Err(error),
         }
@@ -1621,8 +1920,18 @@ where
         &mut self,
         final_payload: &String,
     ) -> Result<Message, DrafterRequestError> {
+        legacy_terminal(self.commit_segment_outcome(final_payload).await?)
+    }
+
+    async fn commit_segment_outcome(
+        &mut self,
+        final_payload: &String,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
         let mut context = self.request_context.take();
-        let result = if let Some(message_id) = self.message_id {
+        if self.preview_target.blocks_request(&mut context).await {
+            return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
+        }
+        let result = if let Some(message_id) = self.preview_target.addressable() {
             edit_text(
                 &self.bot,
                 self.chat_id,
@@ -1644,26 +1953,36 @@ where
         };
         match result {
             Ok(message) => {
-                self.message_id = None;
+                self.preview_target = PreviewTarget::NotSent;
                 self.last_message = None;
                 self.last_fingerprint = None;
-                Ok(message)
+                Ok(DrafterTerminalOutcome::Acknowledged(message))
             }
             Err(error) if is_message_not_modified(&error) => {
                 let Some(message) = self.last_message.take() else {
                     return Err(error);
                 };
-                self.message_id = None;
+                self.preview_target = PreviewTarget::NotSent;
                 self.last_fingerprint = None;
-                Ok(message)
+                Ok(DrafterTerminalOutcome::Acknowledged(message))
             }
             Err(error) => Err(error),
         }
     }
 
     async fn finish(&mut self, final_payload: &String) -> Result<Message, DrafterRequestError> {
+        legacy_terminal(self.finish_outcome(final_payload).await?)
+    }
+
+    async fn finish_outcome(
+        &mut self,
+        final_payload: &String,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
         let mut context = self.request_context.take();
-        if let Some(message_id) = self.message_id {
+        if self.preview_target.blocks_request(&mut context).await {
+            return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
+        }
+        let result = if let Some(message_id) = self.preview_target.addressable() {
             match edit_text(
                 &self.bot,
                 self.chat_id,
@@ -1689,7 +2008,8 @@ where
                 &mut context,
             )
             .await
-        }
+        };
+        result.map(DrafterTerminalOutcome::Acknowledged)
     }
 
     async fn abort(&mut self) -> Result<(), DrafterRequestError> {
@@ -1698,7 +2018,7 @@ where
             cancel_unused_context(context).await;
             return Ok(());
         }
-        let Some(message_id) = self.message_id else {
+        let Some(message_id) = self.preview_target.addressable() else {
             cancel_unused_context(context).await;
             return Ok(());
         };
@@ -1707,7 +2027,8 @@ where
     }
 
     fn abort_request_possible(&self) -> bool {
-        self.abort_policy == EditAbortPolicy::DeletePreviewBestEffort && self.message_id.is_some()
+        self.abort_policy == EditAbortPolicy::DeletePreviewBestEffort
+            && self.preview_target.addressable().is_some()
     }
 
     fn is_request_timeout(&self, error: &Self::Error) -> bool {
@@ -1735,12 +2056,13 @@ where
         operation: DrafterOperation,
         error: &DrafterRequestError,
     ) -> DrafterErrorDisposition {
-        let operation =
-            if self.message_id.is_none() && matches!(operation, DrafterOperation::Preview) {
-                DrafterOperation::PreviewFirstSend
-            } else {
-                operation
-            };
+        let operation = if self.preview_target == PreviewTarget::NotSent
+            && matches!(operation, DrafterOperation::Preview)
+        {
+            DrafterOperation::PreviewFirstSend
+        } else {
+            operation
+        };
         classify_request_error(operation, error)
     }
 }
@@ -1751,7 +2073,7 @@ where
 pub struct RichEditInPlaceBackend {
     bot: Bot,
     chat_id: ChatId,
-    message_id: Option<MessageId>,
+    preview_target: PreviewTarget,
     last_message: Option<Message>,
     last_preview: Option<InputRichMessage>,
     send_options: TelegramSendOptions,
@@ -1766,7 +2088,7 @@ impl RichEditInPlaceBackend {
         Self {
             bot,
             chat_id,
-            message_id: None,
+            preview_target: PreviewTarget::NotSent,
             last_message: None,
             last_preview: None,
             send_options: TelegramSendOptions::default(),
@@ -1788,14 +2110,31 @@ impl RichEditInPlaceBackend {
         self
     }
 
+    /// Sets options for the message that will be edited in place.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection or ephemeral
+    /// addressing (including legacy fields). This backend edits and deletes
+    /// only ordinary messages.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_ordinary_preview();
         self.send_options = options;
         self
     }
 
+    /// Sets options for editing the ordinary preview.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection. The preview
+    /// is identified by its ordinary chat and message IDs.
+    #[track_caller]
     #[must_use]
     pub fn edit_options(mut self, options: TelegramEditOptions) -> Self {
+        options.assert_ordinary_preview();
         self.edit_options = options;
         self
     }
@@ -1828,19 +2167,35 @@ impl DrafterBackend for RichEditInPlaceBackend {
     }
 
     fn preview_message_id(&self) -> Option<MessageId> {
-        self.message_id
+        self.preview_target.addressable().map(|id| MessageId(id.get()))
     }
 
     async fn update(
         &mut self,
         preview: InputRichMessage,
     ) -> Result<PreviewAck, DrafterRequestError> {
+        let already_accepted = self.preview_target == PreviewTarget::AcceptedWithoutId;
+        self.update_outcome(preview).await?;
+        if already_accepted {
+            Err(no_addressable_preview())
+        } else {
+            Ok(PreviewAck)
+        }
+    }
+
+    async fn update_outcome(
+        &mut self,
+        preview: InputRichMessage,
+    ) -> Result<PreviewOutcome, DrafterRequestError> {
         let mut context = self.request_context.take();
+        if self.preview_target.blocks_request(&mut context).await {
+            return Ok(PreviewOutcome::AcceptedWithoutId);
+        }
         if self.last_preview.as_ref() == Some(&preview) {
             cancel_unused_context(context).await;
-            return Ok(PreviewAck);
+            return Ok(self.preview_target.outcome());
         }
-        let result = if let Some(message_id) = self.message_id {
+        let result = if let Some(message_id) = self.preview_target.addressable() {
             edit_rich_text(
                 &self.bot,
                 self.chat_id,
@@ -1859,18 +2214,21 @@ impl DrafterBackend for RichEditInPlaceBackend {
                 &mut context,
             )
             .await?;
-            self.message_id = Some(message.id);
+            self.preview_target = PreviewTarget::from_accepted_id(message.id);
+            if self.preview_target == PreviewTarget::AcceptedWithoutId {
+                return Ok(PreviewOutcome::AcceptedWithoutId);
+            }
             Ok(message)
         };
         match result {
             Ok(message) => {
                 self.last_message = Some(message);
                 self.last_preview = Some(preview);
-                Ok(PreviewAck)
+                Ok(self.preview_target.outcome())
             }
             Err(error) if is_message_not_modified(&error) => {
                 self.last_preview = Some(preview);
-                Ok(PreviewAck)
+                Ok(self.preview_target.outcome())
             }
             Err(error) => Err(error),
         }
@@ -1880,8 +2238,18 @@ impl DrafterBackend for RichEditInPlaceBackend {
         &mut self,
         final_payload: &InputRichMessage,
     ) -> Result<Message, DrafterRequestError> {
+        legacy_terminal(self.commit_segment_outcome(final_payload).await?)
+    }
+
+    async fn commit_segment_outcome(
+        &mut self,
+        final_payload: &InputRichMessage,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
         let mut context = self.request_context.take();
-        let result = if let Some(message_id) = self.message_id {
+        if self.preview_target.blocks_request(&mut context).await {
+            return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
+        }
+        let result = if let Some(message_id) = self.preview_target.addressable() {
             match edit_rich_text(
                 &self.bot,
                 self.chat_id,
@@ -1909,19 +2277,29 @@ impl DrafterBackend for RichEditInPlaceBackend {
             .await
         };
         if result.is_ok() {
-            self.message_id = None;
+            self.preview_target = PreviewTarget::NotSent;
             self.last_message = None;
             self.last_preview = None;
         }
-        result
+        result.map(DrafterTerminalOutcome::Acknowledged)
     }
 
     async fn finish(
         &mut self,
         final_payload: &InputRichMessage,
     ) -> Result<Message, DrafterRequestError> {
+        legacy_terminal(self.finish_outcome(final_payload).await?)
+    }
+
+    async fn finish_outcome(
+        &mut self,
+        final_payload: &InputRichMessage,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
         let mut context = self.request_context.take();
-        if let Some(message_id) = self.message_id {
+        if self.preview_target.blocks_request(&mut context).await {
+            return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
+        }
+        let result = if let Some(message_id) = self.preview_target.addressable() {
             match edit_rich_text(
                 &self.bot,
                 self.chat_id,
@@ -1947,7 +2325,8 @@ impl DrafterBackend for RichEditInPlaceBackend {
                 &mut context,
             )
             .await
-        }
+        };
+        result.map(DrafterTerminalOutcome::Acknowledged)
     }
 
     async fn abort(&mut self) -> Result<(), DrafterRequestError> {
@@ -1956,7 +2335,7 @@ impl DrafterBackend for RichEditInPlaceBackend {
             cancel_unused_context(context).await;
             return Ok(());
         }
-        let Some(message_id) = self.message_id else {
+        let Some(message_id) = self.preview_target.addressable() else {
             cancel_unused_context(context).await;
             return Ok(());
         };
@@ -1965,7 +2344,8 @@ impl DrafterBackend for RichEditInPlaceBackend {
     }
 
     fn abort_request_possible(&self) -> bool {
-        self.abort_policy == EditAbortPolicy::DeletePreviewBestEffort && self.message_id.is_some()
+        self.abort_policy == EditAbortPolicy::DeletePreviewBestEffort
+            && self.preview_target.addressable().is_some()
     }
 
     fn is_request_timeout(&self, error: &Self::Error) -> bool {
@@ -1993,12 +2373,13 @@ impl DrafterBackend for RichEditInPlaceBackend {
         operation: DrafterOperation,
         error: &DrafterRequestError,
     ) -> DrafterErrorDisposition {
-        let operation =
-            if self.message_id.is_none() && matches!(operation, DrafterOperation::Preview) {
-                DrafterOperation::PreviewFirstSend
-            } else {
-                operation
-            };
+        let operation = if self.preview_target == PreviewTarget::NotSent
+            && matches!(operation, DrafterOperation::Preview)
+        {
+            DrafterOperation::PreviewFirstSend
+        } else {
+            operation
+        };
         classify_request_error(operation, error)
     }
 }
@@ -2048,6 +2429,10 @@ impl TelegramDrafterPolicy {
     }
 }
 
+fn native_target_out_of_range(_: UserIdOutOfChatRange) -> DraftStartError {
+    DraftStartError::UnsupportedTarget("native draft user identifier does not fit in a chat ID")
+}
+
 /// Small constructor facade for the standard Telegram backends.
 pub struct TelegramDrafter;
 
@@ -2064,7 +2449,11 @@ impl TelegramDrafter {
         R::SendMessage: Send,
         L: super::DrafterRateLimiter,
     {
-        Drafter::snapshots(NativeTextBackend::new(bot, chat_id), limiter, config)
+        Drafter::snapshots(
+            NativeTextBackend::new(bot, chat_id).map_err(native_target_out_of_range)?,
+            limiter,
+            config,
+        )
     }
 
     /// Native text drafter with explicit send and draft options.
@@ -2084,6 +2473,7 @@ impl TelegramDrafter {
     {
         Drafter::snapshots(
             NativeTextBackend::new(bot, chat_id)
+                .map_err(native_target_out_of_range)?
                 .send_options(send_options)
                 .draft_options(draft_options),
             limiter,
@@ -2103,7 +2493,11 @@ impl TelegramDrafter {
         R::SendRichMessage: Send,
         L: super::DrafterRateLimiter,
     {
-        Drafter::snapshots(NativeRichBackend::new(bot, chat_id), limiter, config)
+        Drafter::snapshots(
+            NativeRichBackend::new(bot, chat_id).map_err(native_target_out_of_range)?,
+            limiter,
+            config,
+        )
     }
 
     /// Native rich-message drafter with explicit send and draft options.
@@ -2123,6 +2517,7 @@ impl TelegramDrafter {
     {
         Drafter::snapshots(
             NativeRichBackend::new(bot, chat_id)
+                .map_err(native_target_out_of_range)?
                 .send_options(send_options)
                 .draft_options(draft_options),
             limiter,
@@ -2211,12 +2606,196 @@ impl TelegramDrafter {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        io::{Read, Write},
+        net::{TcpListener, TcpStream},
+        thread,
+        time::Duration,
+    };
+
     use teloxide_core::{
         requests::Requester,
         types::{InlineKeyboardButton, MessageId, ThreadId},
     };
 
     use super::*;
+
+    fn read_mock_request(stream: &mut TcpStream) -> Vec<u8> {
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0_u8; 4096];
+        loop {
+            let count = stream.read(&mut buffer).unwrap();
+            assert_ne!(count, 0, "mock client closed before the request was complete");
+            request.extend_from_slice(&buffer[..count]);
+            assert!(request.len() <= 64 * 1024, "oversize mock request");
+            let Some(header_end) = request.windows(4).position(|part| part == b"\r\n\r\n") else {
+                continue;
+            };
+            let header_end = header_end + 4;
+            let headers = std::str::from_utf8(&request[..header_end]).unwrap();
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().unwrap())
+                })
+                .expect("mock request uses Content-Length");
+            if request.len() >= header_end + content_length {
+                request.truncate(header_end + content_length);
+                return request;
+            }
+        }
+    }
+
+    fn status_test_server() -> (String, thread::JoinHandle<Vec<Vec<u8>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let server = thread::spawn(move || {
+            let mut requests = Vec::new();
+            for index in 0..10 {
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(std::time::Instant::now() < deadline, "missing mock request");
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(err) => panic!("mock accept failed: {err}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                requests.push(read_mock_request(&mut stream));
+                let message_id = if index < 5 { 42 } else { 43 };
+                let (status, body) = match index % 5 {
+                    0 | 1 => {
+                        let text = if index % 5 == 0 { "preview" } else { "preview edited" };
+                        (
+                            "200 OK",
+                            serde_json::json!({
+                                "ok": true,
+                                "result": {
+                                    "message_id": message_id,
+                                    "date": 1700000000,
+                                    "chat": {"id": 1, "type": "private", "first_name": "Test"},
+                                    "text": text
+                                }
+                            })
+                            .to_string(),
+                        )
+                    }
+                    3 => (
+                        "400 Bad Request",
+                        r#"{"ok":false,"error_code":400,"description":"Bad Request: message to edit not found"}"#.to_owned(),
+                    ),
+                    // Repeated edit, or deliberate fault injection on a fresh send.
+                    _ => (
+                        "400 Bad Request",
+                        r#"{"ok":false,"error_code":400,"description":"Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"}"#.to_owned(),
+                    ),
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: \
+                     {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+                .unwrap();
+            }
+            requests
+        });
+        (format!("http://{address}"), server)
+    }
+
+    fn request_field(request: &[u8], field: &str) -> String {
+        let body_start = request.windows(4).position(|part| part == b"\r\n\r\n").unwrap() + 4;
+        if let Ok(body) = serde_json::from_slice::<serde_json::Value>(&request[body_start..]) {
+            let value = &body[field];
+            return value
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| value.as_i64().map(|number| number.to_string()))
+                .expect("JSON request field is a string or integer");
+        }
+        let request = String::from_utf8_lossy(request);
+        let marker = format!("name=\"{field}\"\r\n\r\n");
+        let start = request
+            .find(&marker)
+            .unwrap_or_else(|| panic!("multipart field {field} absent from request: {request}"))
+            + marker.len();
+        request[start..].split("\r\n").next().unwrap().to_owned()
+    }
+
+    async fn exercise_status_preview<B>(mut backend: B, mut fresh: B, id: MessageId)
+    where
+        B: DrafterBackend<Preview = String, Error = DrafterRequestError>,
+    {
+        backend.update("preview".to_owned()).await.unwrap();
+        assert_eq!(backend.preview_message_id(), Some(id));
+        backend.update("preview edited".to_owned()).await.unwrap();
+        assert_eq!(backend.preview_message_id(), Some(id));
+        backend.update("preview edited".to_owned()).await.unwrap();
+        assert_eq!(backend.preview_message_id(), Some(id));
+
+        let error = backend.update("missing preview".to_owned()).await.unwrap_err();
+        assert!(matches!(
+            error,
+            DrafterRequestError::Inner(RequestError::Api(ApiError::MessageToEditNotFound))
+        ));
+        assert_eq!(backend.preview_message_id(), Some(id));
+
+        // Synthetic first-send fault: only an edit may normalize this error.
+        let error = fresh.update("first send".to_owned()).await.unwrap_err();
+        assert!(is_message_not_modified(&error));
+        assert_eq!(fresh.preview_message_id(), None);
+    }
+
+    #[tokio::test]
+    async fn status_text_and_rich_preview_send_then_edit_the_same_message() {
+        let (api_url, server) = status_test_server();
+        let bot = Bot::new("123:test").set_api_url(api_url.parse().unwrap());
+
+        exercise_status_preview(
+            StatusThenTextBackend::new(bot.clone(), ChatId(1)),
+            StatusThenTextBackend::new(bot.clone(), ChatId(1)),
+            MessageId(42),
+        )
+        .await;
+        exercise_status_preview(
+            StatusThenRichBackend::new(bot.clone(), ChatId(1)),
+            StatusThenRichBackend::new(bot, ChatId(1)),
+            MessageId(43),
+        )
+        .await;
+
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 10);
+        for (group, id) in requests.chunks_exact(5).zip(["42", "43"]) {
+            let expected = [
+                ("/sendmessage ", "preview"),
+                ("/editmessagetext ", "preview edited"),
+                ("/editmessagetext ", "preview edited"),
+                ("/editmessagetext ", "missing preview"),
+                ("/sendmessage ", "first send"),
+            ];
+            for (request, (method, text)) in group.iter().zip(expected) {
+                let path = String::from_utf8_lossy(request);
+                assert!(path.lines().next().unwrap().to_ascii_lowercase().contains(method));
+                assert_eq!(request_field(request, "chat_id"), "1");
+                assert!(!path.contains("business_connection_id"));
+                assert!(!path.contains("ephemeral_message_parameters"));
+                assert_eq!(request_field(request, "text"), text);
+                if method == "/editmessagetext " {
+                    assert_eq!(request_field(request, "message_id"), id);
+                }
+            }
+        }
+    }
 
     #[test]
     fn text_send_options_are_applied_to_typed_request() {
@@ -2283,12 +2862,157 @@ mod tests {
     #[test]
     fn status_cleanup_detaches_preview_before_admission() {
         let mut backend = StatusThenTextBackend::new(Bot::new("token"), ChatId(1));
-        backend.preview_message_id = Some(MessageId(7));
+        backend.cleanup.preview_target = PreviewTarget::from_accepted_id(MessageId(7));
 
         assert!(backend.cleanup_after_delivery_possible());
         assert!(backend.prepare_cleanup_after_delivery());
-        assert_eq!(backend.preview_message_id, None);
-        assert_eq!(backend.pending_cleanup_message_ids.front(), Some(&MessageId(7)));
+        assert_eq!(backend.cleanup.preview_message_id(), None);
+        assert_eq!(backend.cleanup.pending_ids.front().copied(), NonZeroI32::new(7));
+    }
+
+    #[test]
+    fn both_status_backends_share_keep_and_queue_semantics() {
+        let mut rich = StatusThenRichBackend::new(Bot::new("token"), ChatId(1));
+        let mut text = StatusThenTextBackend::new(Bot::new("token"), ChatId(1));
+        for cleanup in [&mut rich.cleanup, &mut text.cleanup] {
+            cleanup.preview_target = PreviewTarget::from_accepted_id(MessageId(17));
+            cleanup.set_policy(StatusCleanup::Keep);
+            assert!(!cleanup.cleanup_possible());
+            assert!(!cleanup.prepare_after_delivery());
+            assert_eq!(cleanup.preview_message_id(), Some(MessageId(17)));
+            cleanup.set_policy(StatusCleanup::DeleteAfterFinalSuccess);
+            assert!(cleanup.prepare_after_delivery());
+            assert!(cleanup.prepare_after_delivery());
+            assert_eq!(cleanup.preview_message_id(), None);
+            assert_eq!(cleanup.pending_ids.iter().map(|id| id.get()).collect::<Vec<_>>(), [17]);
+        }
+    }
+
+    type PreviewSetterCase<Options> = (&'static str, fn(Options));
+
+    #[test]
+    fn ordinary_preview_edit_setters_reject_business_options() {
+        let options = TelegramEditOptions::default()
+            .business_connection_id(BusinessConnectionId("fixture".to_owned()));
+        let constructors: [PreviewSetterCase<TelegramEditOptions>; 4] = [
+            ("status then text", |opts| {
+                let _ = StatusThenTextBackend::new(Bot::new("token"), ChatId(1)).edit_options(opts);
+            }),
+            ("status then rich", |opts| {
+                let _ = StatusThenRichBackend::new(Bot::new("token"), ChatId(1)).edit_options(opts);
+            }),
+            ("text edit-in-place", |opts| {
+                let _ = EditInPlaceBackend::new(Bot::new("token"), ChatId(1)).edit_options(opts);
+            }),
+            ("rich edit-in-place", |opts| {
+                let _ =
+                    RichEditInPlaceBackend::new(Bot::new("token"), ChatId(1)).edit_options(opts);
+            }),
+        ];
+        for (name, configure) in constructors {
+            configure(TelegramEditOptions::default().parse_mode(ParseMode::Html));
+            let failure = std::panic::catch_unwind(|| configure(options.clone())).expect_err(name);
+            assert_eq!(
+                failure.downcast_ref::<&str>().copied(),
+                Some("business_connection_id cannot be used to edit an ordinary drafter preview"),
+                "{name}",
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_preview_send_setters_reject_nonordinary_options() {
+        let constructors: [PreviewSetterCase<TelegramSendOptions>; 6] = [
+            ("text shared options", |opts| {
+                let _ = StatusThenTextBackend::new(Bot::new("token"), ChatId(1)).send_options(opts);
+            }),
+            ("text preview options", |opts| {
+                let _ = StatusThenTextBackend::new(Bot::new("token"), ChatId(1))
+                    .preview_send_options(opts);
+            }),
+            ("rich shared options", |opts| {
+                let _ = StatusThenRichBackend::new(Bot::new("token"), ChatId(1)).send_options(opts);
+            }),
+            ("rich preview options", |opts| {
+                let _ = StatusThenRichBackend::new(Bot::new("token"), ChatId(1))
+                    .preview_send_options(opts);
+            }),
+            ("text edit-in-place", |opts| {
+                let _ = EditInPlaceBackend::new(Bot::new("token"), ChatId(1)).send_options(opts);
+            }),
+            ("rich edit-in-place", |opts| {
+                let _ =
+                    RichEditInPlaceBackend::new(Bot::new("token"), ChatId(1)).send_options(opts);
+            }),
+        ];
+        for (name, configure) in constructors {
+            configure(TelegramSendOptions::default().disable_notification(true));
+            for flags in 1_u8..16 {
+                let is_set = |index: u8| flags & (1 << index) != 0;
+                let options = TelegramSendOptions {
+                    business_connection_id: is_set(0)
+                        .then(|| BusinessConnectionId("fixture".to_owned())),
+                    ephemeral_message_parameters: is_set(1)
+                        .then(|| EphemeralMessageParameters::new(UserId(7))),
+                    receiver_user_id: is_set(2).then_some(UserId(7)),
+                    callback_query_id: is_set(3).then(|| CallbackQueryId("fixture".to_owned())),
+                    ..TelegramSendOptions::default()
+                };
+                let failure = std::panic::catch_unwind(|| configure(options)).unwrap_err();
+                let expected = if is_set(0) {
+                    "business_connection_id cannot be used with an ordinary drafter preview"
+                } else {
+                    "ephemeral send options cannot be used with an ordinary drafter preview"
+                };
+                assert_eq!(
+                    failure.downcast_ref::<&str>().copied(),
+                    Some(expected),
+                    "{name}: {flags:04b}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn status_final_send_keeps_nonordinary_options_out_of_preview() {
+        let bot = Bot::new("token");
+        let business = BusinessConnectionId("fixture".to_owned());
+        let ephemeral = EphemeralMessageParameters::new(UserId(7));
+        let cases = [
+            (
+                TelegramSendOptions::default().business_connection_id(business.clone()),
+                Some(business),
+                None,
+            ),
+            (
+                TelegramSendOptions::default().ephemeral_message_parameters(ephemeral.clone()),
+                None,
+                Some(ephemeral),
+            ),
+        ];
+        for (options, business, ephemeral) in cases {
+            let text = StatusThenTextBackend::new(bot.clone(), ChatId(1))
+                .final_send_options(options.clone());
+            let rich =
+                StatusThenRichBackend::new(bot.clone(), ChatId(1)).final_send_options(options);
+
+            for preview in [&text.preview_send_options, &rich.preview_send_options] {
+                assert!(preview.business_connection_id.is_none());
+                assert!(preview.effective_ephemeral_parameters().is_none());
+            }
+            let text = apply_text_send_options(
+                bot.send_message("final").chat_id(ChatId(1)),
+                &text.final_send_options,
+            );
+            let rich = apply_rich_send_options(
+                bot.send_rich_message(InputRichMessage::html("final")).chat_id(ChatId(1)),
+                &rich.final_send_options,
+            );
+            assert_eq!(text.business_connection_id, business);
+            assert_eq!(rich.business_connection_id, business);
+            assert_eq!(text.ephemeral_message_parameters, ephemeral);
+            assert_eq!(rich.ephemeral_message_parameters, ephemeral);
+        }
     }
 
     #[test]
@@ -2368,6 +3092,13 @@ mod tests {
             &edit_options,
         );
         assert_eq!(edit.parse_mode, Some(ParseMode::Html));
+
+        let business = BusinessConnectionId("fixture".to_owned());
+        let edit = apply_edit_options(
+            Bot::new("token").edit_message_text(ChatId(1), MessageId(2), "preview"),
+            &edit_options.business_connection_id(business.clone()),
+        );
+        assert_eq!(edit.business_connection_id, Some(business));
     }
 
     #[tokio::test]
@@ -2420,6 +3151,20 @@ mod tests {
     }
 
     #[test]
+    fn ambiguous_server_failure_is_not_safe_to_retry_visible_sends() {
+        for operation in [
+            DrafterOperation::PreviewFirstSend,
+            DrafterOperation::SegmentCommit,
+            DrafterOperation::Final,
+        ] {
+            let error = DrafterRequestError::Inner(RequestError::Api(ApiError::ServerFailure(503)));
+            let disposition = classify_request_error(operation, &error);
+            assert_eq!(disposition.delivery, DeliveryCertainty::Unknown);
+            assert_eq!(disposition.class, DrafterErrorClass::Transient { retry_safe: false });
+        }
+    }
+
+    #[test]
     fn local_serialization_failure_is_invalid_and_not_attempted() {
         let error = RequestError::Serialization(
             serde_json::from_slice::<serde_json::Value>(b"\xff").unwrap_err().into(),
@@ -2429,6 +3174,41 @@ mod tests {
 
         assert_eq!(disposition.delivery, DeliveryCertainty::NotAttempted);
         assert_eq!(disposition.class, DrafterErrorClass::InvalidPayload);
+    }
+
+    #[test]
+    fn native_drafters_reject_unrepresentable_final_targets_before_start() {
+        let over = UserId((i64::MAX as u64) + 1);
+        assert!(
+            matches!(NativeTextBackend::new((), over), Err(UserIdOutOfChatRange(id)) if id == over)
+        );
+        assert!(
+            matches!(NativeRichBackend::new((), over), Err(UserIdOutOfChatRange(id)) if id == over)
+        );
+        assert!(matches!(
+            TelegramDrafter::native_text(
+                Bot::new("token"),
+                over,
+                DraftConfig::default(),
+                InProcessRateLimiter::default()
+            ),
+            Err(DraftStartError::UnsupportedTarget(_))
+        ));
+        assert!(matches!(
+            TelegramDrafter::native_rich(
+                Bot::new("token"),
+                over,
+                DraftConfig::default(),
+                InProcessRateLimiter::default()
+            ),
+            Err(DraftStartError::UnsupportedTarget(_))
+        ));
+        let at_max = UserId(i64::MAX as u64);
+        let text = NativeTextBackend::new(Bot::new("token"), at_max).unwrap();
+        let rich = NativeRichBackend::new(Bot::new("token"), at_max).unwrap();
+        let expected = DrafterRateLimitKey { chat_id: ChatId(i64::MAX) };
+        assert_eq!(text.rate_limit_key(), expected);
+        assert_eq!(rich.rate_limit_key(), expected);
     }
 
     #[test]

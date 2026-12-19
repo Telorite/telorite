@@ -1,6 +1,6 @@
 [package]
 name = "telorite-macros"
-version = "0.11.2-rc.1"
+version = "0.11.2-rc.2"
 description = "Procedural macros for Telorite"
 
 rust-version.workspace = true

@@ -18,7 +18,7 @@ name = "teloxide_renderer"
 
 [dependencies]
 # Keep workspace paths for local builds and versions for crates.io publishing.
-teloxide-core = { package = "telorite-core", path = "../teloxide-core", version = "0.17.0-rc.3", default-features = false }
+teloxide-core = { package = "telorite-core", path = "../teloxide-core", version = "0.17.0-rc.4", default-features = false }
 teloxide-url = { package = "telorite-url", path = "../teloxide-url", version = "0.1.0" }
 
 [dev-dependencies]

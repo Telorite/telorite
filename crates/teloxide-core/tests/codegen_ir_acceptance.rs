@@ -244,80 +244,89 @@ async fn set_my_settings_true_literal_over_mock_transport() {
 async fn invoice_tip_fields_keep_their_wire_shape_through_requester() {
     // Loopback only: these values probe the Rust wire representation, not
     // currency/provider limits or hosted Telegram acceptance.
-    let max = u32::MAX;
-    let tips = [1_u32, 145, max];
-    let price = || [LabeledPrice::new("Product", 10_000)];
+    let edge = u64::from(u32::MAX);
+    for (max, tips) in [
+        (edge - 1, [1, 145, edge - 1]),
+        (edge, [1, 145, edge]),
+        (edge + 1, [1, edge, edge + 1]),
+        (999_999_999_999, [1, edge + 1, 999_999_999_999]),
+    ] {
+        let price = || [LabeledPrice::new("Product", 10_000)];
 
-    let (result, wire) = capture_ok(json!({"ok": true, "result": message_json()}), |bot| {
-        bot.parse_mode(ParseMode::Html)
-            .send_invoice(ChatId(7), "Product", "Description", "receipt", "RUB", price())
-            .max_tip_amount(max)
-            .suggested_tip_amounts(tips)
-    })
-    .await;
-    assert_eq!(result.unwrap().id, MessageId(9));
-    assert_endpoint(
-        &wire,
-        "sendInvoice",
-        json!({
-            "chat_id": 7, "title": "Product", "description": "Description", "payload": "receipt",
-            "currency": "RUB", "prices": [{"label": "Product", "amount": 10_000}],
-            "max_tip_amount": max, "suggested_tip_amounts": tips,
-        }),
-    );
+        let (result, wire) = capture_ok(json!({"ok": true, "result": message_json()}), |bot| {
+            bot.parse_mode(ParseMode::Html)
+                .send_invoice(ChatId(7), "Product", "Description", "receipt", "RUB", price())
+                .max_tip_amount(max)
+                .suggested_tip_amounts(tips)
+        })
+        .await;
+        assert_eq!(result.unwrap().id, MessageId(9));
+        assert_endpoint(
+            &wire,
+            "sendInvoice",
+            json!({
+                "chat_id": 7, "title": "Product", "description": "Description", "payload": "receipt",
+                "currency": "RUB", "prices": [{"label": "Product", "amount": 10_000}],
+                "max_tip_amount": max, "suggested_tip_amounts": tips,
+            }),
+        );
 
-    let mut link_body = json!({
-        "title": "Product", "description": "Description", "payload": "receipt",
-        "currency": "RUB", "prices": [{"label": "Product", "amount": 10_000}]
-    });
-    let fake_link = "https://example.invalid/invoice";
-    let (result, wire) = capture_ok(json!({"ok": true, "result": fake_link}), |bot| {
-        bot.create_invoice_link("Product", "Description", "receipt", "RUB", price())
-    })
-    .await;
-    assert_eq!(result.unwrap().as_str(), fake_link);
-    assert_endpoint(&wire, "createInvoiceLink", link_body.clone());
+        let mut link_body = json!({
+            "title": "Product", "description": "Description", "payload": "receipt",
+            "currency": "RUB", "prices": [{"label": "Product", "amount": 10_000}]
+        });
+        let fake_link = "https://example.invalid/invoice";
+        let (result, wire) = capture_ok(json!({"ok": true, "result": fake_link}), |bot| {
+            bot.create_invoice_link("Product", "Description", "receipt", "RUB", price())
+        })
+        .await;
+        assert_eq!(result.unwrap().as_str(), fake_link);
+        assert_endpoint(&wire, "createInvoiceLink", link_body.clone());
 
-    let (result, wire) = capture_ok(json!({"ok": true, "result": fake_link}), |bot| {
-        bot.parse_mode(ParseMode::Html)
-            .create_invoice_link("Product", "Description", "receipt", "RUB", price())
-            .max_tip_amount(max)
-            .suggested_tip_amounts(tips)
-    })
-    .await;
-    assert_eq!(result.unwrap().as_str(), fake_link);
-    link_body["max_tip_amount"] = json!(max);
-    link_body["suggested_tip_amounts"] = json!(tips);
-    assert_endpoint(&wire, "createInvoiceLink", link_body.clone());
+        let (result, wire) = capture_ok(json!({"ok": true, "result": fake_link}), |bot| {
+            bot.parse_mode(ParseMode::Html)
+                .create_invoice_link("Product", "Description", "receipt", "RUB", price())
+                .max_tip_amount(max)
+                .suggested_tip_amounts(tips)
+        })
+        .await;
+        assert_eq!(result.unwrap().as_str(), fake_link);
+        link_body["max_tip_amount"] = json!(max);
+        link_body["suggested_tip_amounts"] = json!(tips);
+        assert_endpoint(&wire, "createInvoiceLink", link_body.clone());
 
-    let invoice = InputMessageContentInvoice::new::<_, _, _, String, _, _>(
-        "Product",
-        "Description",
-        "receipt",
-        "RUB",
-        price(),
-    )
-    .max_tip_amount(max)
-    .suggested_tip_amounts(tips);
-    let inline_result: InlineQueryResult =
-        InlineQueryResultArticle::new("invoice", "Product", InputMessageContent::Invoice(invoice))
-            .into();
-    let (result, wire) = capture_ok(json!({"ok": true, "result": true}), |bot| {
-        bot.parse_mode(ParseMode::Html)
-            .answer_inline_query(InlineQueryId("offline".into()), [inline_result])
-    })
-    .await;
-    assert_eq!(result.unwrap(), True);
-    let (headers, body) = wire.split_once("\r\n\r\n").unwrap();
-    assert!(headers
-        .to_ascii_lowercase()
-        .starts_with("post /bot123:test/answerinlinequery http/1.1"));
-    assert!(headers.to_ascii_lowercase().contains("content-type: multipart/form-data"));
-    let results_part = body
-        .split("\r\n--")
-        .find(|part| part.contains("name=\"results\"\r\n"))
-        .expect("multipart request contains the results field");
-    let (_, value) = results_part.split_once("\r\n\r\n").unwrap();
-    let value: Value = serde_json::from_str(value).unwrap();
-    assert_eq!(value[0]["input_message_content"], link_body);
+        let invoice = InputMessageContentInvoice::new::<_, _, _, String, _, _>(
+            "Product",
+            "Description",
+            "receipt",
+            "RUB",
+            price(),
+        )
+        .max_tip_amount(max)
+        .suggested_tip_amounts(tips);
+        let inline_result: InlineQueryResult = InlineQueryResultArticle::new(
+            "invoice",
+            "Product",
+            InputMessageContent::Invoice(invoice),
+        )
+        .into();
+        let (result, wire) = capture_ok(json!({"ok": true, "result": true}), |bot| {
+            bot.parse_mode(ParseMode::Html)
+                .answer_inline_query(InlineQueryId("offline".into()), [inline_result])
+        })
+        .await;
+        assert_eq!(result.unwrap(), True);
+        let (headers, body) = wire.split_once("\r\n\r\n").unwrap();
+        assert!(headers
+            .to_ascii_lowercase()
+            .starts_with("post /bot123:test/answerinlinequery http/1.1"));
+        assert!(headers.to_ascii_lowercase().contains("content-type: multipart/form-data"));
+        let results_part = body
+            .split("\r\n--")
+            .find(|part| part.contains("name=\"results\"\r\n"))
+            .expect("multipart request contains the results field");
+        let (_, value) = results_part.split_once("\r\n\r\n").unwrap();
+        let value: Value = serde_json::from_str(value).unwrap();
+        assert_eq!(value[0]["input_message_content"], link_body);
+    }
 }

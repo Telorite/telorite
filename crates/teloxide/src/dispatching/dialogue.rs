@@ -343,25 +343,26 @@ where
 
 /// Enters a dialogue context.
 ///
-/// If [`Dialogue::get_or_default`] fails (e.g. because the storage is
-/// unavailable, or the state enum was updated and the stored state can no
-/// longer be decoded), the behaviour depends on the
-/// `TELOXIDE_DIALOGUE_BEHAVIOUR` environmental variable:
+/// A stored state that decodes successfully is used as-is. On a confirmed
+/// missing row, a default state is initialized. Backends with conditional
+/// recovery keep a concurrent initializer's state; backends without it use
+/// one non-atomic write on that confirmed miss.
 ///
-/// - unset or `"panic"`: the error is logged (with its stage: read or initial
-///   insert) and the update is dropped;
-/// - `"default"`: a fresh default dialogue is stored and the update proceeds
-///   with it. No fallback write is attempted after a read or initial-insert
-///   failure (#188): an unconditional retry upsert could erase a value a
-///   competing handler stored meanwhile, and a blind overwrite after a decode
-///   failure could erase a concurrent repair. Failures are logged by stage
-///   (without error payloads) and the update is dropped; safe conditional
-///   recovery is a follow-up needing a conditional-write storage primitive;
-/// - any other (invalid) value: a warning is logged and the unset behavior
-///   above applies (misspellings never panic).
+/// The `TELOXIDE_DIALOGUE_BEHAVIOUR` environment variable controls how
+/// undecodable stored state is handled:
 ///
-/// Note that `"panic"` is a legacy name: it currently logs and drops the update
-/// instead of panicking, mirroring the behaviour when the variable is unset.
+/// - Unset or `"panic"`: leave the row unchanged, log the read failure, and
+///   skip the update. The legacy name does not cause a panic.
+/// - `"default"`: attempt to replace the observed undecodable row with a
+///   default state using the backend's conditional recovery. If another handler
+///   has already stored a readable state, use that state instead. If
+///   conditional recovery is unsupported or fails, log and skip the update
+///   without attempting an unconditional write.
+/// - Any other value: warn and use the unset behavior.
+///
+/// A storage read error or a failed initial write is logged by stage and the
+/// update is skipped in every mode, without a fallback write. Recovery does
+/// not detect a payload that decodes successfully under the wrong schema.
 ///
 /// A call to this function is the same as `dptree::entry().enter_dialogue()`.
 ///

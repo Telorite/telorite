@@ -1077,23 +1077,32 @@
       "compile_detection": "partial",
       "compile_detection_note": "Only explicit Rust API changes are compiler-detectable; wire/runtime behavior needs regressions.",
       "migration": "Handle unknown in downstream matches; explicitly map recognized outbound entities.",
-      "constraints": "Require storage round-trip, renderer text parity, explicit raw if needed; generator/schema changes held for separate approval.",
+      "constraints": "Opaque entity archival and typed outgoing-request rejection are verified for the documented fixtures. Archives preserve semantic fields, not source bytes or JSON lexemes. Producer alignment in #860 is not an approval or proof of arbitrary generator/schema changes.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "Update and entity fixtures preserve the unknown tag, UTF-16 range and extension fields, without losing the text or adjacent known ranges",
+        "ron": "Entity archive round-trips the unknown tag, range and extras; recognized struct and map forms remain covered",
+        "cbor": "Facade archive fixture covers recognized entities and the unknown tag, range and extras",
+        "persistence": "Verified serde archive fixtures only; this does not assert backend migration or original-byte recovery"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "73c261a9fc22312568c6184e7e380ef503ae7b38",
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
-        "behavioral": [],
-        "wire": [],
+        "behavioral": [
+          "crates/teloxide-renderer/src/render.rs: unknown_entity_does_not_change_visible_text_or_known_formatting",
+          "https://github.com/Telorite/telorite/actions/runs/50058376644/job/154322449081"
+        ],
+        "wire": [
+          "crates/teloxide-core/tests/unknown_entity_update.rs: unknown_entity_does_not_discard_update_text_or_neighboring_utf16_ranges",
+          "crates/teloxide-core/tests/unknown_entity_update.rs: typed_requests_reject_unknown_message_entities_before_transport",
+          "crates/teloxide-core/tests/unknown_entity_update.rs: ron_archive_keeps_unknown_tag_range_and_extra_fields",
+          "crates/teloxide/tests/update_serde_contract.rs: message_entities_preserve_kind_and_range_in_cbor_archives"
+        ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 860
     },
     {
       "id": "BC-021-28",
@@ -1453,13 +1462,13 @@
       ],
       "compile_detection": "yes",
       "compile_detection_note": "Changed field type or shape is rejected at affected explicit call sites.",
-      "migration": "TopicId(i64::from(old_id)); ThreadId is unchanged.",
-      "constraints": "Reconcile existing tests and release comparison before publication. Persistence (separate follow-up, NOT verified): no persisted TopicId fixture was found in teloxide storage/dialogue tests and none was added here; storage round-trip of a persisted TopicId remains an explicit audit exclusion and follow-up, not a verified pass. This entry stays verification_status=pending until that follow-up or a maintainer disposition closes it. Decode does not validate the 52-bit bound (representability only; see topic_id_decode_does_not_validate_52_bit_bound).",
+      "migration": "TopicId(i64::from(old_id)); ThreadId is unchanged. For Bincode dialogue state containing TopicId, migrate before opening old data with v0.21; use verified old-only provenance and a separate versioned destination (see MIGRATION_GUIDE.md).",
+      "constraints": "A v0.20 i32-width and v0.21 i64-width Bincode dialogue state can have identical bytes and both decode successfully. No heuristic or fallback recovery is safe; keep writers/recovery stopped during explicit migration and verify full state before activation. Decode does not validate the 52-bit bound. Fixture verification is scoped to the SQLite path; no general persisted-format compatibility or hosted pass is claimed by this row.",
       "format_compatibility": {
         "json": "exact integer preserved across the 52-bit domain; old i32-range values unchanged",
         "ron": "wide 52-bit value round-trips (wide_topic_id_round_trips_through_ron)",
         "cbor": "wide 52-bit value round-trips via serde_cbor in the facade crate (bc_021_topic_id_cbor.rs)",
-        "persistence": "not verified - no persisted TopicId fixture audited in storage/dialogue tests; separate follow-up required (transparent i64), audit exclusion, verification_status remains pending"
+        "persistence": "Bincode is not directly compatible for dialogue state containing TopicId. The separate-file SQLite regression fixture covers explicit known-legacy decoding and migration into a JSON destination; pending candidate verification. No mixed-schema auto-detection."
       },
       "integration_status": "landed",
       "verification_status": "pending",
@@ -1474,7 +1483,9 @@
         "behavioral": [
           "crates/teloxide-core/src/types/direct_messages_topic.rs: topic_id_covers_52_bit_domain",
           "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_round_trips_through_ron",
-          "crates/teloxide/tests/bc_021_topic_id_cbor.rs: wide_topic_id_round_trips_through_cbor"
+          "crates/teloxide/tests/bc_021_topic_id_cbor.rs: wide_topic_id_round_trips_through_cbor",
+      "crates/teloxide/tests/bc_021_topic_id_storage.rs: same_bincode_bytes_have_two_valid_topic_state_meanings",
+      "crates/teloxide/tests/bc_021_topic_id_storage.rs: known_legacy_topic_dialogues_migrate_to_a_distinct_sqlite_file (fixture added; verification pending)"
         ],
         "wire": [
           "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_decodes_in_containing_message",

@@ -3,6 +3,9 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 ## Unreleased
 
+Migrating from upstream Teloxide? Start with the
+[Teloxide to Telorite 0.21 walkthrough](docs/releases/0.21-upstream-migration.md).
+
 [Release 0.21 migration tracker](https://github.com/Telorite/telorite/issues/357) records the reason, impact, and status of each incompatibility. The notes below describe changes already integrated into `next`, not pending proposals.
 
 For the approved 0.21 contracts not yet integrated, see the

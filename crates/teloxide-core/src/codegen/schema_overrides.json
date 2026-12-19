@@ -172,7 +172,8 @@
     }
    },
    "tg_category": "Payments",
-   "tg_doc": "https://core.telegram.org/bots/api#answerprecheckoutquery"
+   "tg_doc": "https://core.telegram.org/bots/api#answerprecheckoutquery",
+   "validation": "crate::requests::validation::validate_answer_pre_checkout_query"
   },
   "answerShippingQuery": {
    "param_ty": {
@@ -181,7 +182,8 @@
     }
    },
    "tg_category": "Payments",
-   "tg_doc": "https://core.telegram.org/bots/api#answershippingquery"
+   "tg_doc": "https://core.telegram.org/bots/api#answershippingquery",
+   "validation": "crate::requests::validation::validate_answer_shipping_query"
   },
   "answerWebAppQuery": {
    "multipart": [

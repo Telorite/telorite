@@ -300,6 +300,44 @@ where
     }
 }
 
+// The server requires the active rejection branch's message to be nonempty,
+// not trimmed. The success branch does not inspect the error message.
+fn validate_payment_query_error_message(
+    error_message: Option<&str>,
+) -> Result<(), RequestValidationError> {
+    if error_message.is_none_or(str::is_empty) {
+        return Err(RequestValidationError::InvalidValue {
+            path: RequestFieldPath::field("error_message"),
+            reason: InvalidValueReason::MustHaveByteLength { min: 1, max: usize::MAX },
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_answer_shipping_query(
+    payload: &crate::payloads::AnswerShippingQuery,
+) -> Result<(), RequestValidationError> {
+    if !payload.ok {
+        return validate_payment_query_error_message(payload.error_message.as_deref());
+    }
+    if payload.shipping_options.is_none() {
+        return Err(RequestValidationError::InvalidValue {
+            path: RequestFieldPath::field("shipping_options"),
+            reason: InvalidValueReason::MustBeOneOf(&["a JSON array"]),
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_answer_pre_checkout_query(
+    payload: &crate::payloads::AnswerPreCheckoutQuery,
+) -> Result<(), RequestValidationError> {
+    if !payload.ok {
+        return validate_payment_query_error_message(payload.error_message.as_deref());
+    }
+    Ok(())
+}
+
 mod game_score_policy;
 
 fn validate_game_score_value(score: i32) -> Result<(), RequestValidationError> {

@@ -1722,6 +1722,8 @@ Example fix:
 ```
 
 
+## Additional 0.21 migration notes
+
 ### BC-021-32: media groups use a restricted item type
 
 Use `InputMediaGroupItem` for photo, live photo, video, audio and document.

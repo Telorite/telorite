@@ -241,18 +241,21 @@ impl<'de> Visitor<'de> for UniqueValueVisitor<'_> {
         // This is a distinction at that decoder boundary, not a Serde-wide
         // guarantee: an already owned Value may have lost token provenance.
         // Delegate checking and reconstruction to serde_json as before.
-        if first_owned.get()
+        let should_reconstruct = first_owned.get()
             && crate::types::message_policy::should_attempt_json_number_reconstruction(
                 self.human_readable,
                 values.len(),
-            )
-        {
-            if let Ok(number) = Number::deserialize(&values) {
+            );
+        // Borrow the Value, not its Map; older serde_json provides only the
+        // former Deserializer impl. Wrapping the map does not allocate.
+        let value = Value::Object(values);
+        if should_reconstruct {
+            if let Ok(number) = Number::deserialize(&value) {
                 return Ok(Value::Number(number));
             }
         }
 
-        Ok(Value::Object(values))
+        Ok(value)
     }
 }
 

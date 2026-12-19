@@ -645,6 +645,120 @@ mod tests {
     use proptest::{prelude::*, test_runner::Config};
     use MessageEntityKind::*;
 
+    #[test]
+    fn future_entity_archives_preserve_metadata_and_exact_map_size() {
+        use serde::ser::{Impossible, SerializeMap};
+        use serde_json::{json, Error, Value};
+
+        struct MapProbe;
+        struct Entries {
+            declared: Option<usize>,
+            actual: usize,
+        }
+        impl SerializeMap for Entries {
+            type Ok = (Option<usize>, usize);
+            type Error = Error;
+
+            fn serialize_key<T: ?Sized + Serialize>(&mut self, _: &T) -> Result<(), Error> {
+                Ok(())
+            }
+            fn serialize_value<T: ?Sized + Serialize>(&mut self, _: &T) -> Result<(), Error> {
+                self.actual += 1;
+                Ok(())
+            }
+            fn end(self) -> Result<Self::Ok, Error> {
+                Ok((self.declared, self.actual))
+            }
+        }
+
+        macro_rules! only_maps {
+            ($($name:ident $(<$t:ident>)? ($($arg:ty),*) -> $out:ty;)*) => {$(
+                fn $name $(<$t: ?Sized + Serialize>)? (self, $(_: $arg),*) -> Result<$out, Error> {
+                    unreachable!("only the entity-kind map should reach this serializer")
+                }
+            )*};
+        }
+
+        impl serde::Serializer for MapProbe {
+            type Ok = (Option<usize>, usize);
+            type Error = Error;
+            type SerializeSeq = Impossible<Self::Ok, Error>;
+            type SerializeTuple = Impossible<Self::Ok, Error>;
+            type SerializeTupleStruct = Impossible<Self::Ok, Error>;
+            type SerializeTupleVariant = Impossible<Self::Ok, Error>;
+            type SerializeMap = Entries;
+            type SerializeStruct = Impossible<Self::Ok, Error>;
+            type SerializeStructVariant = Impossible<Self::Ok, Error>;
+
+            fn serialize_map(self, len: Option<usize>) -> Result<Entries, Error> {
+                Ok(Entries { declared: len, actual: 0 })
+            }
+            only_maps! {
+                serialize_bool(bool) -> Self::Ok;
+                serialize_i8(i8) -> Self::Ok;
+                serialize_i16(i16) -> Self::Ok;
+                serialize_i32(i32) -> Self::Ok;
+                serialize_i64(i64) -> Self::Ok;
+                serialize_u8(u8) -> Self::Ok;
+                serialize_u16(u16) -> Self::Ok;
+                serialize_u32(u32) -> Self::Ok;
+                serialize_u64(u64) -> Self::Ok;
+                serialize_f32(f32) -> Self::Ok;
+                serialize_f64(f64) -> Self::Ok;
+                serialize_char(char) -> Self::Ok;
+                serialize_str(&str) -> Self::Ok;
+                serialize_bytes(&[u8]) -> Self::Ok;
+                serialize_none() -> Self::Ok;
+                serialize_some<T>(&T) -> Self::Ok;
+                serialize_unit() -> Self::Ok;
+                serialize_unit_struct(&'static str) -> Self::Ok;
+                serialize_unit_variant(&'static str, u32, &'static str) -> Self::Ok;
+                serialize_newtype_struct<T>(&'static str, &T) -> Self::Ok;
+                serialize_newtype_variant<T>(&'static str, u32, &'static str, &T) -> Self::Ok;
+                serialize_seq(Option<usize>) -> Self::SerializeSeq;
+                serialize_tuple(usize) -> Self::SerializeTuple;
+                serialize_tuple_struct(&'static str, usize) -> Self::SerializeTupleStruct;
+                serialize_tuple_variant(&'static str, u32, &'static str, usize) -> Self::SerializeTupleVariant;
+                serialize_struct(&'static str, usize) -> Self::SerializeStruct;
+                serialize_struct_variant(&'static str, u32, &'static str, usize) -> Self::SerializeStructVariant;
+            }
+        }
+
+        for (tag, extras) in [
+            ("future_widget", json!({})),
+            ("future_label", json!({"label": "hello"})),
+            ("future_block", json!({"active": true, "label": "body", "options": ["small"]})),
+        ] {
+            let mut wire = extras.clone();
+            wire["type"] = json!(tag);
+            let kind: MessageEntityKind = serde_json::from_value(wire.clone()).unwrap();
+            let Unknown(original) = &kind else { panic!("expected unknown entity kind") };
+            assert_eq!(original.tag(), tag);
+            let Value::Object(expected) = &extras else { unreachable!() };
+            assert_eq!(original.extra(), expected);
+            let expected_len = expected.len() + 1;
+            assert_eq!(kind.serialize(MapProbe).unwrap(), (Some(expected_len), expected_len));
+            assert_eq!(serde_json::to_value(kind).unwrap(), wire);
+        }
+    }
+
+    #[test]
+    fn request_entity_strictness_restores_the_prior_mode_after_nested_failure() {
+        let wire = serde_json::json!({
+            "type": "future_block", "offset": 0, "length": 1, "label": "hello"
+        });
+        let entity: MessageEntity = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&entity).unwrap(), wire);
+        let failed = with_strict_message_entities(|| {
+            let inner = with_strict_message_entities(|| serde_json::to_value(&entity));
+            assert!(inner.is_err());
+            // The inner guard must restore strictness, not disable it.
+            serde_json::to_value(&entity)
+        });
+        assert!(failed.is_err());
+        assert_eq!(serde_json::to_value(&entity).unwrap(), wire);
+    }
+
     const PINNED_UCD_CASES: &str = include_str!("../../tests/data/utf16_unicode_17_0_0.tsv");
     const SEMANTIC_CASES: &str = include_str!("../../tests/data/utf16_semantic_seeds.json");
 

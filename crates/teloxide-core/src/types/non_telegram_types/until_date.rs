@@ -11,12 +11,11 @@ use crate::types::serde_timestamp;
 /// [`Date`](UntilDate::Date) at the epoch, but it serializes to `0` and decodes
 /// as `Forever`.
 ///
-/// Serialization drops fractions of a second by using [`DateTime::timestamp`],
-/// including before the epoch (e.g. −0.5 seconds encodes as `-1`). A date
-/// within the first second after the epoch also encodes as `0`. Dates at
-/// whole, nonzero seconds round-trip exactly when representable in Chrono.
-/// Decoding rejects integers outside Chrono's range, including unsigned
-/// integers above `i64::MAX`.
+/// Serialization rounds down to the previous whole second (e.g. −0.5 seconds
+/// encodes as `-1`). A date within the first second after the epoch also
+/// encodes as `0`. Whole, nonzero seconds round-trip exactly when representable
+/// by [`Timestamp`]. Decoding rejects integers outside its range, including
+/// unsigned integers above `i64::MAX`.
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[cfg_attr(test, schemars(with = "i64"))]

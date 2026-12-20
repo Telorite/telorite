@@ -525,7 +525,7 @@ mod payment_total_wire {
     }
 }
 
-/// Converts an `i64` timestamp to a `choro::DateTime`, producing serde error
+/// Converts whole Unix seconds to a Jiff timestamp, producing a Serde error
 /// for invalid timestamps
 pub(crate) fn serde_timestamp<E: serde::de::Error>(timestamp: i64) -> Result<jiff::Timestamp, E> {
     Timestamp::from_second(timestamp)

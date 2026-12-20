@@ -1319,6 +1319,32 @@ pub struct MessageUsersShared {
     pub users_shared: UsersShared,
 }
 
+/// A message containing an invoice and, if present, its same-chat reply target.
+///
+/// Code constructing the wrapper directly must set its optional reply:
+///
+/// ```
+/// use teloxide_core::types::{Invoice, MessageInvoice};
+///
+/// fn wrap(invoice: Invoice) -> MessageInvoice {
+///     MessageInvoice { invoice, reply_to_message: None }
+/// }
+///
+/// fn unwrap(message: MessageInvoice) -> Invoice {
+///     let MessageInvoice { invoice, .. } = message;
+///     invoice
+/// }
+/// ```
+///
+/// The previous one-field literal no longer compiles:
+///
+/// ```compile_fail,E0063
+/// use teloxide_core::types::{Invoice, MessageInvoice};
+///
+/// fn wrap(invoice: Invoice) -> MessageInvoice {
+///     MessageInvoice { invoice }
+/// }
+/// ```
 #[serde_with::skip_serializing_none]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -1329,6 +1355,10 @@ pub struct MessageInvoice {
     /// [payment]: https://core.telegram.org/bots/api#payments
     /// [More about payments »]: https://core.telegram.org/bots/api#payments
     pub invoice: Invoice,
+
+    /// The original message for an invoice sent as a reply in the same chat and
+    /// thread.
+    pub reply_to_message: Option<Box<Message>>,
 }
 
 #[serde_with::skip_serializing_none]
@@ -2303,6 +2333,7 @@ mod getters {
         pub fn reply_to_message(&self) -> Option<&Message> {
             match &self.kind {
                 Common(common) => common.reply_to_message.as_deref(),
+                Invoice(invoice) => invoice.reply_to_message.as_deref(),
                 Unknown(content) => content.metadata.reply_to_message.as_deref(),
                 _ => None,
             }
@@ -2318,6 +2349,7 @@ mod getters {
         pub fn into_reply_to_message(self) -> Option<Message> {
             match self.kind {
                 Common(mut common) => common.reply_to_message.take().map(|reply| *reply),
+                Invoice(invoice) => invoice.reply_to_message.map(|reply| *reply),
                 Unknown(mut content) => {
                     content.metadata.reply_to_message.take().map(|reply| *reply)
                 }
@@ -2920,7 +2952,7 @@ mod getters {
         #[must_use]
         pub fn invoice(&self) -> Option<&types::Invoice> {
             match &self.kind {
-                Invoice(MessageInvoice { invoice }) => Some(invoice),
+                Invoice(MessageInvoice { invoice, .. }) => Some(invoice),
                 _ => None,
             }
         }
@@ -3778,6 +3810,9 @@ impl<'a> MessageUserSources<'a> {
                 forward_origin: content.metadata.forward_origin.as_ref(),
                 ..Self::default()
             },
+            MessageKind::Invoice(message) => {
+                Self { reply: message.reply_to_message.as_deref(), ..Self::default() }
+            }
             MessageKind::NewChatMembers(message) => {
                 Self { other_users: &message.new_chat_members, ..Self::default() }
             }
@@ -3839,7 +3874,6 @@ impl<'a> MessageUserSources<'a> {
             // Payment, giveaway and other service data.
             MessageKind::Giveaway(_)
             | MessageKind::GiveawayCreated(_)
-            | MessageKind::Invoice(_)
             | MessageKind::SuccessfulPayment(_)
             | MessageKind::RefundedPayment(_)
             | MessageKind::TonWalletTransfer(_)

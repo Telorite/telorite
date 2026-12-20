@@ -67,6 +67,7 @@ fn typed_child(kind: &MessageKind) -> Option<&Message> {
 
     match kind {
         Common(value) => value.reply_to_message.as_deref(),
+        Invoice(value) => value.reply_to_message.as_deref(),
         Unknown(value) => value.common_metadata().reply_to_message.as_deref(),
         Pinned(value) => value.pinned.regular_message(),
         GiveawayCompleted(value) => value.giveaway_completed.giveaway_message.as_deref(),
@@ -103,7 +104,6 @@ fn typed_child(kind: &MessageKind) -> Option<&Message> {
         | MessageAutoDeleteTimerChanged(_)
         | ChatShared(_)
         | UsersShared(_)
-        | Invoice(_)
         | SuccessfulPayment(_)
         | RefundedPayment(_)
         | ConnectedWebsite(_)
@@ -193,6 +193,10 @@ fn clone_kind_with_child(kind: &MessageKind, child: Message) -> MessageKind {
                 business_connection_id: business_connection_id.clone(),
                 api_kwargs: api_kwargs.clone(),
             }
+        }),
+        Invoice(MessageInvoice { invoice, reply_to_message: _ }) => Invoice(MessageInvoice {
+            invoice: invoice.clone(),
+            reply_to_message: Some(Box::new(child)),
         }),
         Unknown(content) => Unknown(UnknownMessageContent {
             content: content.content.clone(),

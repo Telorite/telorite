@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+
+- [**BC**] Preserve Telegram's `reply_to_message` on `MessageKind::Invoice`.
+  Direct `MessageInvoice` literals must initialize the optional field; patterns
+  that only need the invoice can use `..`. See the migration guide.
+
 ### Added
 
 - [**BC**] Preserve the tag and extension fields when archiving unknown

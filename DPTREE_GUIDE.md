@@ -1,8 +1,9 @@
 # `dptree` guide
 
-Telorite heavily relies on the [`dptree`] crate, but it might take some time to understand how to use it. `dptree` handles where the incoming update will go, and also what values (dependencies) the handlers will receive.
+Telorite uses its fork, [`telorite-dptree`], of [upstream dptree]. The Rust import is `dptree`, but it might take some time to understand how to use it. `dptree` handles where the incoming update will go, and also what values (dependencies) the handlers will receive.
 
-[`dptree`]: https://github.com/Telorite/dptree
+[`telorite-dptree`]: https://github.com/Telorite/dptree
+[upstream dptree]: https://github.com/teloxide/dptree
 
 This guide assumes you have some basic knowledge of Telorite (see `README.md` and the [examples]), but you have some troubles with understanding `dptree`, which this tutorial will guide you through.
 
@@ -34,7 +35,7 @@ let handler = dptree::entry()
     // because nothing prevents it from not executing
 ```
 
-If `dptree` doesn't find any handler that fits, Telorite will execute the [default_handler].
+If `dptree` doesn't find any handler that fits, Telorite will execute the [default handler].
 
 [default handler]: https://github.com/Telorite/telorite/blob/next/crates/teloxide/src/dispatching/dispatcher.rs
 

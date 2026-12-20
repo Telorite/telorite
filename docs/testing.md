@@ -243,7 +243,7 @@ Set `UTF16_BENCH_RUNS` or `UTF16_BENCH_CPU` to change the default 15 runs or
 CPU 2 pin. An optional output-directory argument selects a new destination;
 the runner refuses to overwrite an existing directory. The recorded raw CSV
 and metadata are checked in under
-[`benchmarks/utf16-entity-parse/2026-11-29-ab-final`](benchmarks/utf16-entity-parse/2026-11-29-ab-final).
+[`benchmarks/utf16-entity-parse/2026-11-29-ab-final`](../benchmarks/utf16-entity-parse/2026-11-29-ab-final).
 
 The crate package preflight verifies both `cargo package --list` and the
 generated `.crate` archive, ensures the production helper, benches and Unicode

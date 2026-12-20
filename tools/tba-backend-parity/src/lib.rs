@@ -88,6 +88,9 @@ pub fn generate(root: &Path, rustfmt: &str) -> Result<BTreeMap<String, String>, 
         "codegen/schema_check/rust_types_check_tests.rs".into(),
         backend::types_check::generate_types_check_contents(&contract, rustfmt, &toml),
     )?;
+    if profile.jiff_timestamps {
+        backend::project_timestamp_bindings(&mut files, rustfmt, &toml)?;
+    }
     Ok(files)
 }
 

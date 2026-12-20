@@ -2037,4 +2037,19 @@ def model_storage_version_admission
   version_admission_policy.admit_version instance_matches key_matches
     provisional owner_matches commit_acknowledged
 
+/-- [teloxide_utf16_verification::timestamp_floor_policy::floor_seconds]:
+    Source: 'src/timestamp_floor_policy.rs', lines 3:0-9:1 -/
+def timestamp_floor_policy.floor_seconds
+  (seconds : Std.I64) (nanos : Std.I32) : Result Std.I64 := do
+  if nanos < 0#i32
+  then seconds - 1#i64
+  else ok seconds
+
+/-- [teloxide_utf16_verification::model_timestamp_floor]:
+    Source: 'src/lib.rs', lines 1155:0-1157:1
+    Visibility: public -/
+def model_timestamp_floor
+  (seconds : Std.I64) (nanos : Std.I32) : Result Std.I64 := do
+  timestamp_floor_policy.floor_seconds seconds nanos
+
 end teloxide_utf16_verification

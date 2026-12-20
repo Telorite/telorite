@@ -156,7 +156,7 @@ rand = { version = "0.10", default-features = false, features = [
     "thread_rng",
 ], optional = true }
 tracing = { version = "0.1", optional = true }
-jiff = { version = "0.2", optional = true }
+jiff = { version = "1", optional = true }
 
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]
 tokio = { version = "1.39", features = ["fs", "rt-multi-thread"] }
@@ -181,7 +181,7 @@ serde = "1"
 serde_json = "1"
 tokio = { version = "1.39", features = ["fs", "rt-multi-thread", "macros", "test-util"] }
 reqwest = { version = "0.13.3", default-features = false }
-chrono = "0.4"
+jiff = { version = "1", default-features = false, features = ["std"] }
 tokio-stream = "0.1"
 
 

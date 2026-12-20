@@ -510,3 +510,14 @@ items = ["crate::model_storage_version_admission", "crate::version_admission_pol
 label = "refines"
 spec = "storage_version_admission_spec.admits"
 axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_timestamp_floor"
+lean_model = "teloxide_utf16_verification.model_timestamp_floor"
+items = [
+  "crate::model_timestamp_floor",
+  "crate::timestamp_floor_policy::floor_seconds",
+]
+label = "refines"
+spec = "timestamp_floor_spec.floor_seconds"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

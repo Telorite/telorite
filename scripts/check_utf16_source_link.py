@@ -9,6 +9,10 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "timestamp_floor_policy.rs": (
+        "../../../crates/teloxide-core/src/types/timestamp_floor_policy.rs",
+        "crates/teloxide-core/src/types/timestamp_floor_policy.rs",
+    ),
     "version_admission_policy.rs": (
         "../../../crates/teloxide-storage/src/version_admission_policy.rs",
         "crates/teloxide-storage/src/version_admission_policy.rs",

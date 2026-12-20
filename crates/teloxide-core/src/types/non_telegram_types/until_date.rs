@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{de::Visitor, Deserialize, Serialize};
 
 use crate::types::serde_timestamp;
@@ -11,18 +11,17 @@ use crate::types::serde_timestamp;
 /// [`Date`](UntilDate::Date) at the epoch, but it serializes to `0` and decodes
 /// as `Forever`.
 ///
-/// Serialization drops fractions of a second by using [`DateTime::timestamp`],
-/// including before the epoch (e.g. −0.5 seconds encodes as `-1`). A date
-/// within the first second after the epoch also encodes as `0`. Dates at
-/// whole, nonzero seconds round-trip exactly when representable in Chrono.
-/// Decoding rejects integers outside Chrono's range, including unsigned
-/// integers above `i64::MAX`.
+/// Serialization rounds down to the previous whole second (e.g. −0.5 seconds
+/// encodes as `-1`). A date within the first second after the epoch also
+/// encodes as `0`. Whole, nonzero seconds round-trip exactly when representable
+/// by [`Timestamp`]. Decoding rejects integers outside its range, including
+/// unsigned integers above `i64::MAX`.
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[cfg_attr(test, schemars(with = "i64"))]
 pub enum UntilDate {
     /// The range is bound by a given date and time.
-    Date(DateTime<Utc>),
+    Date(Timestamp),
     /// There is no end date, the range is unbounded.
     Forever,
 }
@@ -72,7 +71,7 @@ impl Serialize for UntilDate {
         S: serde::Serializer,
     {
         serializer.serialize_i64(match self {
-            UntilDate::Date(dt) => dt.timestamp(),
+            UntilDate::Date(dt) => crate::types::unix_seconds(*dt),
             UntilDate::Forever => 0,
         })
     }
@@ -80,7 +79,6 @@ impl Serialize for UntilDate {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
 
     use super::*;
 
@@ -94,9 +92,12 @@ mod tests {
         assert_eq!(decode_u64(0).unwrap(), UntilDate::Forever);
         assert_eq!(
             decode_u64(1_620_000_000).unwrap(),
-            UntilDate::Date(Utc.timestamp_opt(1_620_000_000, 0).unwrap())
+            UntilDate::Date(Timestamp::from_second(1_620_000_000).unwrap())
         );
-        assert_eq!(decode_u64(i64::MAX as u64).unwrap_err().to_string(), "invalid timestump");
+        assert!(decode_u64(i64::MAX as u64)
+            .unwrap_err()
+            .to_string()
+            .starts_with("invalid timestamp:"));
     }
 
     #[test]
@@ -116,7 +117,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<UntilDate>("0").unwrap(), UntilDate::Forever);
         assert_eq!(
             serde_json::from_str::<UntilDate>("1620000000").unwrap(),
-            UntilDate::Date(Utc.timestamp_opt(1_620_000_000, 0).unwrap())
+            UntilDate::Date(Timestamp::from_second(1_620_000_000).unwrap())
         );
         assert!(serde_json::from_str::<UntilDate>("18446744073709551615").is_err());
         assert!(serde_json::from_str::<UntilDate>("-1").is_ok());
@@ -126,7 +127,7 @@ mod tests {
     fn serialization_keeps_the_wire_representation() {
         assert_eq!(serde_json::to_string(&UntilDate::Forever).unwrap(), "0");
         assert_eq!(
-            serde_json::to_string(&UntilDate::Date(Utc.timestamp_opt(1_620_000_000, 0).unwrap()))
+            serde_json::to_string(&UntilDate::Date(Timestamp::from_second(1_620_000_000).unwrap()))
                 .unwrap(),
             "1620000000"
         );
@@ -135,14 +136,14 @@ mod tests {
     #[test]
     fn wire_round_trips_the_representable_whole_seconds() {
         for seconds in [
-            DateTime::<Utc>::MIN_UTC.timestamp(),
+            Timestamp::MIN.as_second(),
             -62_167_219_200,
             -1,
             1,
-            253_402_300_799,
-            DateTime::<Utc>::MAX_UTC.timestamp(),
+            253_402_200_000,
+            Timestamp::MAX.as_second(),
         ] {
-            let date = UntilDate::Date(Utc.timestamp_opt(seconds, 0).unwrap());
+            let date = UntilDate::Date(Timestamp::from_second(seconds).unwrap());
             let wire = seconds.to_string();
             assert_eq!(serde_json::to_string(&date).unwrap(), wire);
             assert_eq!(serde_json::from_str::<UntilDate>(&wire).unwrap(), date);
@@ -154,23 +155,24 @@ mod tests {
         for (seconds, nanos, expected) in
             [(0, 0, 0), (0, 500_000_000, 0), (1, 500_000_000, 1), (-1, 500_000_000, -1)]
         {
-            let date = UntilDate::Date(Utc.timestamp_opt(seconds, nanos).unwrap());
+            let date = UntilDate::Date(Timestamp::new(seconds, nanos).unwrap());
             let wire = expected.to_string();
             assert_eq!(serde_json::to_string(&date).unwrap(), wire);
             let normalized = if expected == 0 {
                 UntilDate::Forever
             } else {
-                UntilDate::Date(Utc.timestamp_opt(expected, 0).unwrap())
+                UntilDate::Date(Timestamp::from_second(expected).unwrap())
             };
             assert_eq!(serde_json::from_str::<UntilDate>(&wire).unwrap(), normalized);
         }
     }
 
     #[test]
-    fn wire_rejects_seconds_just_outside_chrono_range() {
+    fn wire_rejects_seconds_just_outside_jiff_range() {
         for seconds in [
-            DateTime::<Utc>::MIN_UTC.timestamp() - 1,
-            DateTime::<Utc>::MAX_UTC.timestamp() + 1,
+            Timestamp::MIN.as_second() - 1,
+            Timestamp::MAX.as_second() + 1,
+            253_402_300_799,
             i64::MIN,
             i64::MAX,
         ] {

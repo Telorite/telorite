@@ -10,6 +10,33 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### Dates and durations now use Jiff
+
+Public Bot API date fields (for example `Message::date`), timestamp setters,
+`UntilDate::Date`, and the moderation expiry ports now use Jiff 1
+`Timestamp`. Use `telorite::types::Timestamp` or Jiff 1's own import:
+
+```rust
+use telorite::types::Timestamp;
+
+let date = Timestamp::from_second(1_700_000_000)?;
+# Ok::<(), jiff::Error>(())
+```
+
+Replace `Seconds::chrono_duration()` with `Seconds::signed_duration()` for
+a signed duration or keep `Seconds::duration()` for `std::time::Duration`.
+When bridging a remaining Chrono dependency, pass whole seconds and
+subseconds explicitly and propagate range errors. Do not copy Jiff's
+`as_second()` into a Chrono-style Unix codec without accounting for negative
+fractional instants: the Bot API codec continues to round down on output.
+
+The affected Bot API fields retain their integer Unix-second wire format,
+including absent optional fields and the zero special values for
+`UntilDate::Forever` and inaccessible messages. Values outside Jiff's supported
+range are rejected rather than clamped. This does not migrate application-owned
+binary or text archives that serialize raw third-party timestamp types
+directly; version that format separately.
+
 ### SQLite dialogue databases: verify the existing file before upgrading
 
 The 0.20 `SqliteStorage::open` interpreted its argument as part of a SQLite

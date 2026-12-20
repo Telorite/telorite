@@ -1025,7 +1025,7 @@ mod test {
         UpdateId, UpdateKind, User, UserId,
     };
 
-    use chrono::DateTime;
+    use jiff::Timestamp;
     use pretty_assertions::assert_eq;
     use proptest::prelude::*;
     use serde_json::{value::RawValue, Value};
@@ -1107,7 +1107,7 @@ mod test {
     #[test]
     fn message() {
         let timestamp = 1_569_518_342;
-        let date = DateTime::from_timestamp(timestamp, 0).unwrap();
+        let date = Timestamp::from_second(timestamp).unwrap();
 
         let json = r#"{
             "update_id":892252934,
@@ -1604,7 +1604,7 @@ mod test {
                     is_premium: true,
                     added_to_attachment_menu: false,
                 }),
-                date: DateTime::from_timestamp(1721306082, 0).unwrap(),
+                date: Timestamp::from_second(1721306082).unwrap(),
                 old_reaction: vec![],
                 new_reaction: vec![ReactionType::Emoji { emoji: "🌭".to_owned() }],
             }),
@@ -1656,7 +1656,7 @@ mod test {
                 chat: chat.clone(),
                 message_id: MessageId(2),
                 actor: MaybeAnonymousUser::Chat(chat),
-                date: DateTime::from_timestamp(1723798597, 0).unwrap(),
+                date: Timestamp::from_second(1723798597).unwrap(),
                 old_reaction: vec![ReactionType::Emoji { emoji: "❤".to_owned() }],
                 new_reaction: vec![],
             }),
@@ -1710,7 +1710,7 @@ mod test {
                     }),
                 },
                 message_id: MessageId(36),
-                date: DateTime::from_timestamp(1721306391, 0).unwrap(),
+                date: Timestamp::from_second(1721306391).unwrap(),
                 reactions: vec![
                     ReactionCount {
                         r#type: ReactionType::Emoji { emoji: "🗿".to_owned() },
@@ -1771,8 +1771,8 @@ mod test {
                 },
                 boost: ChatBoost {
                     boost_id: BoostId("4506e1b7e866e33fcbde78fe1746ec3a".to_owned()),
-                    add_date: DateTime::from_timestamp(1721399621, 0).unwrap(),
-                    expiration_date: DateTime::from_timestamp(1745088963, 0).unwrap(),
+                    add_date: Timestamp::from_second(1721399621).unwrap(),
+                    expiration_date: Timestamp::from_second(1745088963).unwrap(),
                     source: ChatBoostSource::Premium(ChatBoostSourcePremium {
                         user: User {
                             id: UserId(1459074222),
@@ -1832,7 +1832,7 @@ mod test {
                     }),
                 },
                 boost_id: BoostId("4506e1b7e866e33fcbde78fe1746ec3a".to_owned()),
-                remove_date: DateTime::from_timestamp(1721999621, 0).unwrap(),
+                remove_date: Timestamp::from_second(1721999621).unwrap(),
                 source: ChatBoostSource::Premium(ChatBoostSourcePremium {
                     user: User {
                         id: UserId(1459074222),

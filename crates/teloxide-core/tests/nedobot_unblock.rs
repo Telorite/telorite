@@ -125,7 +125,7 @@ fn nb01_optional_custom_adapters_have_omission_and_malformed_value_coverage() {
 
     let valid: SuggestedPostInfo =
         serde_json::from_str(r#"{"state":"pending","send_date":1700000000}"#).unwrap();
-    assert_eq!(valid.send_date.unwrap().timestamp(), 1_700_000_000);
+    assert_eq!(valid.send_date.unwrap().as_second(), 1_700_000_000);
     for malformed in [
         r#"{"state":"pending","send_date":"not a timestamp"}"#,
         r#"{"state":"pending","send_date":17.5}"#,

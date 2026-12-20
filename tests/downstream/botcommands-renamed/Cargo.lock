@@ -1253,10 +1253,10 @@ version = "0.17.0-rc.3"
 dependencies = [
  "bitflags",
  "bytes",
- "chrono",
  "derive_more",
  "either",
  "futures",
+ "jiff 1.1.1",
  "log",
  "mime",
  "once_cell",

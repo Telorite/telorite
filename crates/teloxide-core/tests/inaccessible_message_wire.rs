@@ -56,7 +56,7 @@ fn check_contract(
     for timestamp in [-1, 1_700_000_000] {
         assert!(direct(&[Integer(timestamp)]).is_none());
         let wrapped = wrapper(&[Integer(timestamp)]).expect("ordinary timestamp");
-        assert_eq!(wrapped.regular_message().unwrap().date.timestamp(), timestamp);
+        assert_eq!(wrapped.regular_message().unwrap().date.as_second(), timestamp);
     }
 }
 

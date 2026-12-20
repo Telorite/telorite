@@ -980,3 +980,21 @@ hash = "sha256:4eb3d2b8aa6fc3fe8b8ce325d4c1743aa6d39ab36eab205209a66f4c6a9074a6"
 status = "proved"
 axioms = ["Quot.sound", "propext"]
 proof = "lean/Proofs/StorageVersionAdmission.lean:9"
+
+[[model]]
+rust = "crate::model_timestamp_floor"
+lean = "teloxide_utf16_verification.model_timestamp_floor"
+items = [
+  { rust = "crate::model_timestamp_floor", hash = "sha256:b979139219d74d3439cc5ff868ef876d2537567bb5b418282c2fe387c7458cae" },
+  { rust = "crate::timestamp_floor_policy::floor_seconds", hash = "sha256:fabd340cdfc3c9f3992c4aedf799e3bcc44fc22461b914400499cc1a4edd4f1a" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "timestamp_floor_spec.floor_seconds"
+spec_block = "crate::timestamp_floor_spec"
+spec_hash = "sha256:c4c65aadfe23706b4bbd0f85c10b3bc2b493e840858a4d377adf2bd344c5e2ed"
+hash = "sha256:6a606f84bafbc63af104b5da309494106d4852e474649a512bb0ed7d302bf6f5"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/TimestampFloor.lean:14"

@@ -160,3 +160,6 @@ def teloxide_utf16_verification.model_server_failure_code.rs : type_of% @teloxid
 
 @[extern "rs:crate::model_storage_version_admission(_,_,_,_,_)"]
 def teloxide_utf16_verification.model_storage_version_admission.rs : type_of% @teloxide_utf16_verification.model_storage_version_admission := @teloxide_utf16_verification.model_storage_version_admission
+
+@[extern "rs:crate::model_timestamp_floor(_,_)"]
+def teloxide_utf16_verification.model_timestamp_floor.rs : type_of% @teloxide_utf16_verification.model_timestamp_floor := @teloxide_utf16_verification.model_timestamp_floor

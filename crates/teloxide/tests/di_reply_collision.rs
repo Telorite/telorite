@@ -205,6 +205,59 @@ async fn legacy_reply_filter_still_injects_the_replied_message() {
     assert!(matches!(outcome, std::ops::ControlFlow::Break(50)), "{outcome:?}");
 }
 
+#[tokio::test]
+async fn invoice_reply_filter_dispatches_the_original_message_or_falls_through() {
+    let handler = dptree::entry()
+        .chain(Update::filter_message())
+        .chain(Message::filter_invoice())
+        .chain(Message::filter_reply_to_message())
+        .endpoint(|message: Message| async move { message.id.0 });
+    for reply_id in [Some(50), None] {
+        let mut wire = message_json(100, reply_id, false);
+        wire.as_object_mut().unwrap().remove("text");
+        wire["invoice"] = serde_json::json!({
+            "title":"Test item",
+            "description":"Synthetic invoice",
+            "start_parameter":"test",
+            "currency":"XTR",
+            "total_amount":42,
+        });
+        let result = handler.dispatch(dptree::deps![update_from_message_json(wire)]).await;
+        assert_eq!(
+            match result {
+                std::ops::ControlFlow::Break(id) => Some(id),
+                std::ops::ControlFlow::Continue(_) => None,
+            },
+            reply_id,
+        );
+    }
+}
+
+#[cfg(feature = "typed-reply-filter")]
+#[tokio::test]
+async fn typed_reply_filter_preserves_dice_and_reply_as_distinct_dependencies() {
+    let handler = dptree::entry()
+        .chain(Update::filter_message())
+        .chain(Message::filter_dice())
+        .chain(Message::filter_reply_to_message_typed())
+        .endpoint(
+            |message: Message, reply: ReplyToMessage| async move { (message.id.0, reply.0.id.0) },
+        );
+    for reply_id in [Some(50), None] {
+        let mut wire = message_json(100, reply_id, false);
+        wire.as_object_mut().unwrap().remove("text");
+        wire["dice"] = serde_json::json!({"emoji":"🎲","value":3});
+        let result = handler.dispatch(dptree::deps![update_from_message_json(wire)]).await;
+        assert_eq!(
+            match result {
+                std::ops::ControlFlow::Break(ids) => Some(ids),
+                std::ops::ControlFlow::Continue(_) => None,
+            },
+            reply_id.map(|id| (100, id)),
+        );
+    }
+}
+
 #[cfg(all(feature = "typed-reply-filter", feature = "tracing"))]
 #[tokio::test]
 async fn tracing_preserves_typed_reply_and_fallback_dependencies() {

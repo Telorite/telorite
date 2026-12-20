@@ -1,7 +1,7 @@
 #![allow(clippy::large_enum_variant)]
 
-use chrono::{DateTime, Utc};
 use derive_more::derive::From;
+use jiff::Timestamp;
 use serde::{
     de,
     ser::{Error as _, SerializeMap},
@@ -67,7 +67,7 @@ pub struct Message {
     /// Date the message was sent in Unix time.
     #[serde(with = "crate::types::serde_date_from_unix_timestamp")]
     #[cfg_attr(test, schemars(with = "i64"))]
-    pub date: DateTime<Utc>,
+    pub date: Timestamp,
 
     /// Conversation the message belongs to.
     pub chat: Chat,
@@ -1024,7 +1024,7 @@ pub struct MessageCommonMetadata {
     pub sender_boost_count: Option<u16>,
     #[serde(default, with = "crate::types::serde_opt_date_from_unix_timestamp")]
     #[cfg_attr(test, schemars(with = "Option<i64>"))]
-    pub edit_date: Option<DateTime<Utc>>,
+    pub edit_date: Option<Timestamp>,
     pub reply_markup: Option<InlineKeyboardMarkup>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_automatic_forward: bool,
@@ -1146,7 +1146,7 @@ pub struct MessageCommon {
     /// Date the message was last edited in Unix time.
     #[serde(default, with = "crate::types::serde_opt_date_from_unix_timestamp")]
     #[cfg_attr(test, schemars(with = "Option<i64>"))]
-    pub edit_date: Option<DateTime<Utc>>,
+    pub edit_date: Option<Timestamp>,
 
     #[serde(flatten)]
     pub media_kind: MediaKind,
@@ -1319,6 +1319,32 @@ pub struct MessageUsersShared {
     pub users_shared: UsersShared,
 }
 
+/// A message containing an invoice and, if present, its same-chat reply target.
+///
+/// Code constructing the wrapper directly must set its optional reply:
+///
+/// ```
+/// use teloxide_core::types::{Invoice, MessageInvoice};
+///
+/// fn wrap(invoice: Invoice) -> MessageInvoice {
+///     MessageInvoice { invoice, reply_to_message: None }
+/// }
+///
+/// fn unwrap(message: MessageInvoice) -> Invoice {
+///     let MessageInvoice { invoice, .. } = message;
+///     invoice
+/// }
+/// ```
+///
+/// The previous one-field literal no longer compiles:
+///
+/// ```compile_fail,E0063
+/// use teloxide_core::types::{Invoice, MessageInvoice};
+///
+/// fn wrap(invoice: Invoice) -> MessageInvoice {
+///     MessageInvoice { invoice }
+/// }
+/// ```
 #[serde_with::skip_serializing_none]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -1329,6 +1355,10 @@ pub struct MessageInvoice {
     /// [payment]: https://core.telegram.org/bots/api#payments
     /// [More about payments »]: https://core.telegram.org/bots/api#payments
     pub invoice: Invoice,
+
+    /// The original message for an invoice sent as a reply in the same chat and
+    /// thread.
+    pub reply_to_message: Option<Box<Message>>,
 }
 
 #[serde_with::skip_serializing_none]
@@ -1809,8 +1839,12 @@ pub struct MediaVenue {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct MessageDice {
-    /// Message is a dice with random value from 1 to 6.
+    /// Message is a dice with a random value.
     pub dice: Dice,
+
+    /// The original message for a dice sent as a reply in the same chat and
+    /// thread.
+    pub reply_to_message: Option<Box<Message>>,
 }
 
 #[serde_with::skip_serializing_none]
@@ -2142,7 +2176,7 @@ pub struct MessageWebAppData {
 }
 
 mod getters {
-    use chrono::{DateTime, Utc};
+    use jiff::Timestamp;
     use std::ops::Deref;
 
     use crate::types::{
@@ -2248,7 +2282,7 @@ mod getters {
         }
 
         #[must_use]
-        pub fn forward_date(&self) -> Option<DateTime<Utc>> {
+        pub fn forward_date(&self) -> Option<Timestamp> {
             self.forward_origin().map(|f| f.date())
         }
 
@@ -2303,6 +2337,8 @@ mod getters {
         pub fn reply_to_message(&self) -> Option<&Message> {
             match &self.kind {
                 Common(common) => common.reply_to_message.as_deref(),
+                Invoice(invoice) => invoice.reply_to_message.as_deref(),
+                Dice(dice) => dice.reply_to_message.as_deref(),
                 Unknown(content) => content.metadata.reply_to_message.as_deref(),
                 _ => None,
             }
@@ -2318,6 +2354,8 @@ mod getters {
         pub fn into_reply_to_message(self) -> Option<Message> {
             match self.kind {
                 Common(mut common) => common.reply_to_message.take().map(|reply| *reply),
+                Invoice(invoice) => invoice.reply_to_message.map(|reply| *reply),
+                Dice(dice) => dice.reply_to_message.map(|reply| *reply),
                 Unknown(mut content) => {
                     content.metadata.reply_to_message.take().map(|reply| *reply)
                 }
@@ -2326,7 +2364,7 @@ mod getters {
         }
 
         #[must_use]
-        pub fn edit_date(&self) -> Option<&DateTime<Utc>> {
+        pub fn edit_date(&self) -> Option<&Timestamp> {
             match &self.kind {
                 Common(MessageCommon { edit_date, .. }) => edit_date.as_ref(),
                 Unknown(content) => content.metadata.edit_date.as_ref(),
@@ -2920,7 +2958,7 @@ mod getters {
         #[must_use]
         pub fn invoice(&self) -> Option<&types::Invoice> {
             match &self.kind {
-                Invoice(MessageInvoice { invoice }) => Some(invoice),
+                Invoice(MessageInvoice { invoice, .. }) => Some(invoice),
                 _ => None,
             }
         }
@@ -2982,7 +3020,7 @@ mod getters {
         #[must_use]
         pub fn dice(&self) -> Option<&types::Dice> {
             match &self.kind {
-                Dice(MessageDice { dice }) => Some(dice),
+                Dice(MessageDice { dice, .. }) => Some(dice),
                 _ => None,
             }
         }
@@ -3778,6 +3816,12 @@ impl<'a> MessageUserSources<'a> {
                 forward_origin: content.metadata.forward_origin.as_ref(),
                 ..Self::default()
             },
+            MessageKind::Invoice(message) => {
+                Self { reply: message.reply_to_message.as_deref(), ..Self::default() }
+            }
+            MessageKind::Dice(message) => {
+                Self { reply: message.reply_to_message.as_deref(), ..Self::default() }
+            }
             MessageKind::NewChatMembers(message) => {
                 Self { other_users: &message.new_chat_members, ..Self::default() }
             }
@@ -3839,7 +3883,6 @@ impl<'a> MessageUserSources<'a> {
             // Payment, giveaway and other service data.
             MessageKind::Giveaway(_)
             | MessageKind::GiveawayCreated(_)
-            | MessageKind::Invoice(_)
             | MessageKind::SuccessfulPayment(_)
             | MessageKind::RefundedPayment(_)
             | MessageKind::TonWalletTransfer(_)
@@ -3851,7 +3894,6 @@ impl<'a> MessageUserSources<'a> {
             | MessageKind::UsersShared(_)
             | MessageKind::ConnectedWebsite(_)
             | MessageKind::PassportData(_)
-            | MessageKind::Dice(_)
             | MessageKind::VideoChatScheduled(_)
             | MessageKind::VideoChatStarted(_)
             | MessageKind::VideoChatEnded(_)
@@ -3913,8 +3955,8 @@ impl From<&Message> for MessageId {
 mod tests {
     use std::collections::HashSet;
 
-    use chrono::DateTime;
     use cool_asserts::assert_matches;
+    use jiff::Timestamp;
     use serde_json::{from_str, Value};
 
     use super::is_known_message_field;
@@ -4292,7 +4334,7 @@ mod tests {
                 from: None,
                 sender_chat: None,
                 sender_tag: None,
-                date: chrono::DateTime::from_timestamp(1567927221, 0).unwrap(),
+                date: Timestamp::from_second(1567927221).unwrap(),
                 is_topic_message: false,
                 is_paid_post: false,
                 suggested_post_info: None,
@@ -4814,7 +4856,7 @@ mod tests {
                         kind: PublicChatKind::Channel(PublicChatChannel { username: None }),
                     }),
                 }],
-                winners_selection_date: DateTime::from_timestamp(1721162701, 0).unwrap(),
+                winners_selection_date: Timestamp::from_second(1721162701).unwrap(),
                 winner_count: 1,
                 only_new_members: false,
                 has_public_winners: true,
@@ -4902,7 +4944,7 @@ mod tests {
 
         let giveaway_message = completed.giveaway_message.as_ref().unwrap();
         assert_eq!(giveaway_message.id, MessageId(24));
-        assert_eq!(giveaway_message.date, DateTime::from_timestamp(1721161230, 0).unwrap());
+        assert_eq!(giveaway_message.date, Timestamp::from_second(1721161230).unwrap());
         assert_eq!(giveaway_message.chat.id, ChatId(-1002236736395));
 
         let giveaway = giveaway_message.giveaway().unwrap();
@@ -4985,7 +5027,7 @@ mod tests {
                     }),
                 },
                 giveaway_message_id: MessageId(27),
-                winners_selection_date: DateTime::from_timestamp(1721162701, 0).unwrap(),
+                winners_selection_date: Timestamp::from_second(1721162701).unwrap(),
                 winner_count: 1,
                 winners: vec![User {
                     id: UserId(1459074222),
@@ -5061,7 +5103,7 @@ mod tests {
             &SuggestedPostApproved {
                 suggested_post_message: None,
                 price: Some(SuggestedPostPrice { currency: "XTR".to_owned(), amount: 5 }),
-                send_date: DateTime::from_timestamp(0, 0).unwrap()
+                send_date: Timestamp::from_second(0).unwrap()
             }
         )
     }

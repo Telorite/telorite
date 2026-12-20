@@ -754,3 +754,11 @@ axioms = []
 [[theorem]]
 name = "teloxide_utf16_verification.model_storage_version_admission.proof.refines"
 axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_timestamp_floor.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.floor_signed_split"
+axioms = ["Quot.sound", "propext"]

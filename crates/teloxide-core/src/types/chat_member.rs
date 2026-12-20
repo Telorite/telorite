@@ -877,9 +877,7 @@ mod tests {
                 can_react_to_messages: false,
                 can_edit_tag: false,
                 tag: None,
-                until_date: UntilDate::Date(
-                    chrono::DateTime::from_timestamp(1620000000, 0).unwrap(),
-                ),
+                until_date: UntilDate::Date(jiff::Timestamp::from_second(1620000000).unwrap()),
             }),
         };
         let actual = serde_json::from_str::<ChatMember>(json).unwrap();

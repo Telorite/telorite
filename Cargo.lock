@@ -3555,7 +3555,6 @@ version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "82d20c4491bc164fa2f6c5d44565947a52ad80b9505d8e36f8d54c27c739fcd0"
 dependencies = [
- "chrono",
  "dyn-clone",
  "ref-cast",
  "schemars_derive",
@@ -4260,11 +4259,10 @@ name = "telorite"
 version = "0.21.0-rc.3"
 dependencies = [
  "axum",
- "chrono",
  "deadpool-redis",
  "either",
  "futures",
- "jiff 0.2.46",
+ "jiff 1.1.1",
  "log",
  "loom",
  "pin-project",
@@ -4319,7 +4317,6 @@ dependencies = [
  "aho-corasick",
  "bitflags",
  "bytes",
- "chrono",
  "ciborium",
  "cool_asserts",
  "derive_more",
@@ -4328,6 +4325,7 @@ dependencies = [
  "http-body-util",
  "indexmap 2.14.2",
  "itertools 0.15.0",
+ "jiff 1.1.1",
  "log",
  "mime",
  "once_cell",
@@ -4377,7 +4375,7 @@ name = "telorite-moderation"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "chrono",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
  "tokio",

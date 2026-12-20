@@ -194,8 +194,8 @@ where
 #[cfg(feature = "macros")]
 mod tests {
     use crate::{dispatching::UpdateFilterExt, utils::command::BotCommands};
-    use chrono::DateTime;
     use dptree::deps;
+    use jiff::Timestamp;
     use teloxide_core::types::{
         Chat, ChatId, ChatKind, ChatPrivate, LinkPreviewOptions, Me, MediaKind, MediaText, Message,
         MessageCommon, MessageId, MessageKind, Update, UpdateId, UpdateKind, User, UserId,
@@ -211,7 +211,7 @@ mod tests {
 
     fn make_update(text: String) -> Update {
         let timestamp = 1_569_518_829;
-        let date = DateTime::from_timestamp(timestamp, 0).unwrap();
+        let date = Timestamp::from_second(timestamp).unwrap();
         Update {
             id: UpdateId(326_170_274),
             kind: UpdateKind::Message(Message {

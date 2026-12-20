@@ -8,6 +8,24 @@
 
 [Быстрый старт](#быстрый-старт) · [Руководство](https://github.com/Telorite/telorite/blob/next/docs/BOT_GUIDE.md) · [Примеры](https://github.com/Telorite/telorite/tree/next/crates/teloxide/examples) · [Аудит Bot API 10.5](https://github.com/Telorite/telorite/blob/next/docs/bot-api-10.5/README.md) · [English](https://github.com/Telorite/telorite/blob/next/README.md)
 
+## Что нового в 0.21
+
+Это линейка 0.21. Быстрый старт ниже закреплён на конкретной ревизии
+разработки, а не на опубликованном релизе 0.21.
+
+| Область | Что изменилось |
+| --- | --- |
+| **Telegram Bot API 10.5** | Типизированные запросы и обновления: настройки бота, Rich-сообщения и Inline Rich, кнопка Stop для черновиков и редактирование ephemeral-сообщений. В руководствах описаны HTML-виджеты, общие виджеты, гостевые запросы, TON и Stars. [Аудит 10.5](https://github.com/Telorite/telorite/blob/next/docs/bot-api-10.5/README.md) фиксирует покрытие и расхождения. |
+| **Dispatcher и dptree** | Переход на `telorite-dptree` 0.6.0 с прежним Rust-импортом `dptree`. Проверяемая конфигурация Dispatcher и polling, опциональные типизированные фильтры ответов и очистка команд, явная подписка на обновления в Axum. Исправлены offset polling, отмена и остановка. |
+| **Отправка** | Опциональные планировщик, Outbox и Drafter для текстовых и Rich-черновиков. Уже принятый черновик без доступного ID не редактируется и не отправляется повторно автоматически. Multipart-вложения получают разные имена частей; неоднозначная ошибка API не разрешает повтор запроса. |
+| **Хранение состояния** | Диалоговые бэкенды в `telorite-storage`, атомарная инициализация включается отдельно. Storage V2: области ключей, условные записи по версии, транзакции и аренды с fencing. Есть InMem, SQLite, PostgreSQL и опциональный Turso; Redis доступен для диалогов. Перед миграцией проверь путь SQLite и версию сохранённого бинарного состояния. |
+| **Текст и ссылки** | Проверяемые смещения UTF-16, разбор сущностей, исправления HTML/MarkdownV2 и Rich-рендеринга. `telorite-url` разбирает, строит и извлекает ссылки Telegram. Неизвестные сущности можно хранить в архиве, но нельзя отправлять типизированным запросом. |
+| **Совместимость и исправления** | Ответы сохраняются в типах Invoice и Dice; незнакомые теги обновлений и опросов можно архивировать. Уточнены дискриминаторы Passport, денежные суммы, медиа и поля файлов. В основном changelog **78 записей об исправлениях** в `Unreleased → Fixed`; это не число уникальных багов на GitHub. |
+| **Даты и интервалы** | Публичные даты Bot API и сроки модерации переведены на Jiff 1. Секунды Unix и нулевые значения на проводе сохраняются; при ручном создании дат или хранении сырых типов Chrono см. гайд миграции. |
+| **Пакеты и платформы** | Основной пакет `telorite`, вспомогательные `telorite-*`. Нужен Rust 1.94 или новее. Linux — Tier 1, macOS, Windows, FreeBSD и WASM — Tier 2. В Workerd проверяются отдельные сценарии, а не полный паритет. Статистика экспериментальная. |
+
+[Полный changelog](https://github.com/Telorite/telorite/blob/next/CHANGELOG.md) · [Changelog ядра](https://github.com/Telorite/telorite/blob/next/crates/teloxide-core/CHANGELOG.md) · [Гайд миграции](https://github.com/Telorite/telorite/blob/next/MIGRATION_GUIDE.md)
+
 ## Быстрый старт
 
 Создай бота через [@BotFather](https://t.me/BotFather) и проект через
@@ -15,11 +33,11 @@
 
 ```toml
 [dependencies]
-telorite = { git = "https://github.com/Telorite/telorite", rev = "29b84d89cd8d0c849ea67b2442951132d20329ce" }
+telorite = { git = "https://github.com/Telorite/telorite", rev = "34589d0d37cd506b25d18ecc9b074b6acddbb3d4" }
 tokio = { version = "1.39", features = ["macros", "rt-multi-thread"] }
 ```
 
-Сохрани этот код в `src/main.rs`. Напиши боту, и он бросит кубик в ответ.
+Сохрани этот код в `src/main.rs`. Напиши боту, и он отправит кубик в тот же чат.
 
 ```rust,no_run
 use telorite::prelude::*;

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- [**BC**] Public timestamps and expiry ports now use Jiff 1 `Timestamp`,
+  and `Seconds::signed_duration()` replaces `chrono_duration()`. Bot API
+  dates remain integer Unix seconds; values outside the Jiff range are rejected.
+  See the migration guide for persisted application data.
+
+### Fixed
+
+- [**BC**] Preserve Telegram's `reply_to_message` on `MessageKind::Invoice`.
+  Direct `MessageInvoice` literals must initialize the optional field; patterns
+  that only need the invoice can use `..`. See the migration guide.
+- [**BC**] Preserve same-chat replies on `MessageKind::Dice`. Direct
+  `MessageDice` literals now initialize `reply_to_message: None` when no reply
+  is present; patterns that only need the dice can use `..`.
+
 ### Added
 
 - [**BC**] Preserve the tag and extension fields when archiving unknown

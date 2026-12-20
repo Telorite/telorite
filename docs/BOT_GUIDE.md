@@ -4,7 +4,7 @@
 
 ## Package names for this fork
 
-The fork's crates.io namespace uses `telorite` and `telorite-*`, distinct from
+The planned crates.io distribution uses `telorite` and `telorite-*`, distinct from
 the upstream `teloxide` packages. The facade's canonical Rust import is
 `telorite`. If you prefer to keep existing `teloxide::` imports, use a Cargo
 dependency alias such as `teloxide = { package = "telorite", version = "…" }`
@@ -86,7 +86,7 @@ parser landmarks, not safe message-segmentation boundaries.
 Enable only the layer an application needs:
 
 ```toml
-telorite = { git = "https://github.com/Telorite/telorite", rev = "29b84d89cd8d0c849ea67b2442951132d20329ce", features = ["macros", "drafter", "rich-text"] }
+telorite = { git = "https://github.com/Telorite/telorite", rev = "34589d0d37cd506b25d18ecc9b074b6acddbb3d4", features = ["macros", "drafter", "rich-text"] }
 ```
 
 The Drafter example requires the feature explicitly:
@@ -120,7 +120,7 @@ and new gift methods. See the [official-source audit](https://github.com/Telorit
 and [migration notes](https://github.com/Telorite/telorite/blob/next/MIGRATION_GUIDE.md#bot-api-104). The runnable
 [`widgets` example](https://github.com/Telorite/telorite/blob/next/crates/teloxide/examples/widgets.rs) includes a sandbox-checkable HTML widget.
 
-The current development line exposes the Bot API 10.5 surface in `teloxide-core`
+The current development line exposes the Bot API 10.5 surface in `telorite-core`
 alongside prior additions such as rich-message buttons and documents, compact
 tables, ephemeral message editing, native draft Stop controls, disabled
 buttons and the `stopped_message_generation` update. Existing inline-button
@@ -195,7 +195,7 @@ Applications consuming the fork must pin the full Telorite commit and refresh th
 
 ## Getting started
 
- 1. [Download Rust](http://rustup.rs/).
+ 1. [Download Rust](https://rustup.rs/).
  2. Create a new bot using [@Botfather](https://t.me/botfather) to get a token in the format `123456789:blablabla`.
  3. Initialise the `TELOXIDE_TOKEN` environmental variable to your token:
 ```bash
@@ -223,7 +223,7 @@ $ rustup override set nightly
  5. Run `cargo new my_bot`, enter the directory and put these lines into your `Cargo.toml`:
 ```toml
 [dependencies]
-telorite = { git = "https://github.com/Telorite/telorite", rev = "29b84d89cd8d0c849ea67b2442951132d20329ce", features = ["macros"] }
+telorite = { git = "https://github.com/Telorite/telorite", rev = "34589d0d37cd506b25d18ecc9b074b6acddbb3d4", features = ["macros"] }
 log = "0.4"
 pretty_env_logger = "0.5"
 tokio = { version =  "1.39", features = ["rt-multi-thread", "macros"] }
@@ -233,7 +233,7 @@ The fork-only features are not supplied by the upstream crates.io release. Pin a
 full commit when consuming them from an application:
 
 ```toml
-telorite = { git = "https://github.com/Telorite/telorite", rev = "29b84d89cd8d0c849ea67b2442951132d20329ce", features = ["macros", "drafter", "rich-text"] }
+telorite = { git = "https://github.com/Telorite/telorite", rev = "34589d0d37cd506b25d18ecc9b074b6acddbb3d4", features = ["macros", "drafter", "rich-text"] }
 ```
 
 The `rev` above is an example of a full fork revision, not a floating branch;
@@ -511,7 +511,7 @@ Feel free to propose your own bot to our collection!
  - [`magnickolas/remindee-bot`](https://github.com/magnickolas/remindee-bot) — Telegram bot for managing reminders.
  - [`WaffleLapkin/crate_upd_bot`](https://github.com/WaffleLapkin/crate_upd_bot) — A bot that notifies about crate updates.
  - [`mattrighetti/GroupActivityBot`](https://github.com/mattrighetti/group-activity-bot-rs) — Telegram bot that keeps track of user activity in groups.
- - [`alenpaul2001/AurSearchBot`](https://gitlab.com/alenpaul2001/aursearchbot) — Telegram bot for searching in Arch User Repository (AUR).
+ - [`alenpaul2001/AurSearchBot`](https://gitlab.com/alenpaulvarghese/aursearchbot) — Telegram bot for searching in Arch User Repository (AUR).
  - [`ArtHome12/vzmuinebot`](https://github.com/ArtHome12/vzmuinebot) — Telegram bot for food menu navigate.
  - [`studiedlist/EddieBot`](https://gitlab.com/studiedlist/eddie-bot) — Chatting bot with several entertainment features.
  - [`modos189/tg_blackbox_bot`](https://gitlab.com/modos189/tg_blackbox_bot) — Anonymous feedback for your Telegram project.

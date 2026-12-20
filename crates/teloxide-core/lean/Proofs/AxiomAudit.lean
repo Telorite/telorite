@@ -29,6 +29,7 @@ import Proofs.PollingSubscription
 import Proofs.RendererLiteralPolicy
 import Proofs.Percentage
 import Proofs.InaccessibleMessage
+import Proofs.TimestampFloor
 import Proofs.CacheInvalidation
 import Proofs.InMemLeaseAdmission
 import Proofs.DispatcherWorker
@@ -47,7 +48,7 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Proofs.CommandName,
     `Spec.GetOrDefault, `Proofs.GetOrDefault, `Proofs.HelpUsername,
     `Spec.PollingSubscription, `Proofs.PollingSubscription,
-    `Spec.RendererLiteral, `Proofs.RendererLiteralPolicy, `Proofs.Percentage, `Proofs.InaccessibleMessage,
+    `Spec.RendererLiteral, `Proofs.RendererLiteralPolicy, `Proofs.Percentage, `Proofs.InaccessibleMessage, `Proofs.TimestampFloor,
     `Spec.CacheInvalidation, `Proofs.CacheInvalidation, `Proofs.InMemLeaseAdmission,
     `Spec.DispatcherWorker, `Proofs.DispatcherWorker,
     `Spec.DurableObjectCas, `Proofs.DurableObjectCas,
@@ -296,3 +297,6 @@ run_cmd do
 
 #print axioms Teloxide.StorageVersionAdmission.admits_iff
 #print axioms teloxide_utf16_verification.model_storage_version_admission.proof.refines
+
+#print axioms teloxide_utf16_verification.floor_signed_split
+#print axioms teloxide_utf16_verification.model_timestamp_floor.proof.refines

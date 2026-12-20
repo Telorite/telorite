@@ -3,7 +3,7 @@
   "release": "0.21",
   "inventory_scope": "29 maintainer decisions plus already-integrated decisions explicitly carried forward. The previous-release API comparison and migration-guide reconciliation must classify any other changes before release.",
   "approved_on": "2026-12-14",
-  "tracker": "https://github.com/Mar2ianen/teloxide-fork/issues/357",
+  "tracker": "https://github.com/Telorite/telorite/issues/357",
   "entries": [
     {
       "id": "BC-021-01",

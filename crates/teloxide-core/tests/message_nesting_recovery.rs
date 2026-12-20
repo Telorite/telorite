@@ -184,6 +184,16 @@ fn iterative_clone_preserves_every_ordinary_typed_child_owner() {
             json!({"future_extension":{},"reply_to_message":child}),
             "/reply_to_message",
         ),
+        (
+            "invoice reply",
+            json!({"invoice":invoice_payload(),"reply_to_message":child}),
+            "/reply_to_message",
+        ),
+        (
+            "dice reply",
+            json!({"dice":{"emoji":"🎲","value":3},"reply_to_message":child}),
+            "/reply_to_message",
+        ),
         ("pin", json!({"pinned_message":child}), "/pinned_message"),
         (
             "giveaway",
@@ -252,6 +262,159 @@ fn iterative_clone_preserves_every_ordinary_typed_child_owner() {
             assert_eq!(original, cloned, "{name}");
             drop(original);
             assert_eq!(serde_json::to_value(&cloned).unwrap(), original_wire, "{name}");
+        }
+    }
+}
+
+fn invoice_payload() -> serde_json::Value {
+    serde_json::json!({
+        "title":"Test item",
+        "description":"Synthetic invoice",
+        "start_parameter":"test",
+        "currency":"XTR",
+        "total_amount":42,
+    })
+}
+
+#[test]
+fn invoice_reply_survives_typed_wire_lifecycle() {
+    use serde_json::{json, Value};
+    use teloxide_core::types::MessageKind;
+
+    let chat = json!({"id":42,"type":"private","first_name":"F"});
+    let base = json!({"message_id":2,"date":1_700_000_000,"chat":chat,"invoice":invoice_payload()});
+    let reply = json!({
+        "message_id":1, "date":1_699_999_999, "chat":chat, "text":"leaf",
+        "from":{"id":17,"is_bot":false,"first_name":"R"},
+    });
+
+    for (field, expects_reply) in [(None, false), (Some(Value::Null), false), (Some(reply), true)] {
+        let mut wire = base.clone();
+        if let Some(field) = field {
+            wire["reply_to_message"] = field;
+        }
+        let direct: Message = serde_json::from_str(&wire.to_string()).unwrap();
+        for candidate in [&direct, &direct.clone()] {
+            assert!(matches!(candidate.kind, MessageKind::Invoice(_)));
+            assert_eq!(candidate.invoice().map(|invoice| invoice.total_amount), Some(42));
+            assert_eq!(
+                candidate.reply_to_message().map(|msg| msg.id.0),
+                expects_reply.then_some(1)
+            );
+            assert_eq!(
+                candidate.reply_to_message().and_then(Message::text),
+                expects_reply.then_some("leaf")
+            );
+            assert_eq!(
+                candidate.mentioned_users().map(|user| user.id.0).collect::<Vec<_>>(),
+                if expects_reply { vec![17] } else { vec![] }
+            );
+            assert_eq!(
+                candidate.clone().into_reply_to_message().as_ref(),
+                candidate.reply_to_message()
+            );
+            let serialized = serde_json::to_value(candidate).unwrap();
+            assert_eq!(serialized.get("reply_to_message").is_some(), expects_reply);
+            assert_eq!(serde_json::from_value::<Message>(serialized).unwrap(), *candidate);
+
+            let mut cbor = Vec::new();
+            ciborium::into_writer(candidate, &mut cbor).unwrap();
+            assert_eq!(ciborium::from_reader::<Message, _>(&cbor[..]).unwrap(), *candidate);
+        }
+    }
+
+    let mut invalid = base.clone();
+    invalid["reply_to_message"] = json!(17);
+    assert!(serde_json::from_value::<Message>(invalid).is_err());
+    let prefix = base.to_string();
+    let duplicate = format!(
+        r#"{}, "reply_to_message":null, "reply_to_message":null}}"#,
+        prefix.strip_suffix('}').unwrap()
+    );
+    assert!(serde_json::from_str::<Message>(&duplicate).is_err());
+}
+
+#[test]
+fn same_chat_reply_survives_typed_payload_and_update_envelope_routes() {
+    use serde_json::{json, Value};
+    use teloxide_core::types::{MessageKind, UpdateKind};
+
+    let chat = json!({"id":42,"type":"private","first_name":"F"});
+    let base = json!({"message_id":2,"date":1_700_000_000,"chat":chat});
+    let reply = json!({
+        "message_id":1,"date":1_699_999_999,"chat":chat,"text":"leaf",
+        "from":{"id":17,"is_bot":false,"first_name":"R"},
+    });
+    type PayloadCase = (&'static str, Value, fn(&MessageKind) -> bool);
+    let cases: [PayloadCase; 6] = [
+        ("invoice", invoice_payload(), |k| matches!(k, MessageKind::Invoice(_))),
+        ("dice", json!({"emoji":"🎲","value":3}), |k| matches!(k, MessageKind::Dice(_))),
+        ("text", json!("top"), |k| matches!(k, MessageKind::Common(_))),
+        ("contact", json!({"phone_number":"+0","first_name":"F"}), |k| {
+            matches!(k, MessageKind::Common(_))
+        }),
+        ("photo", json!([{"file_id":"f","file_unique_id":"u","width":1,"height":1}]), |k| {
+            matches!(k, MessageKind::Common(_))
+        }),
+        ("future_media", json!({"new":true}), |k| matches!(k, MessageKind::Unknown(_))),
+    ];
+    for (field, body, is_expected_kind) in cases {
+        for (reply_value, expected_id) in
+            [(None, None), (Some(Value::Null), None), (Some(reply.clone()), Some(1))]
+        {
+            let mut wire = base.clone();
+            wire[field] = body.clone();
+            if let Some(value) = reply_value {
+                wire["reply_to_message"] = value;
+            }
+            let direct: Message = serde_json::from_str(&wire.to_string()).unwrap();
+            let update: Update =
+                serde_json::from_str(&json!({"update_id":7,"message":wire}).to_string()).unwrap();
+            let UpdateKind::Message(wrapped) = update.kind else {
+                panic!("{field}: expected message update")
+            };
+            assert_eq!(direct, wrapped, "{field}");
+            for msg in [direct, wrapped] {
+                assert!(is_expected_kind(&msg.kind), "{field}");
+                let cloned = msg.clone();
+                assert_eq!(cloned, msg, "{field}");
+                assert_eq!(
+                    msg.reply_to_message().map(|m| m.id.0),
+                    expected_id,
+                    "{field}: borrowed"
+                );
+                assert_eq!(
+                    cloned.into_reply_to_message().map(|m| m.id.0),
+                    expected_id,
+                    "{field}: owned"
+                );
+                assert_eq!(
+                    msg.mentioned_users().map(|u| u.id.0).collect::<Vec<_>>(),
+                    if expected_id.is_some() { vec![17] } else { vec![] },
+                    "{field}: mentioned users"
+                );
+                let json = serde_json::to_string(&msg).unwrap();
+                assert_eq!(msg, serde_json::from_str::<Message>(&json).unwrap(), "{field}: JSON");
+                let mut cbor = Vec::new();
+                ciborium::into_writer(&msg, &mut cbor).unwrap();
+                assert_eq!(
+                    msg,
+                    ciborium::from_reader::<Message, _>(&cbor[..]).unwrap(),
+                    "{field}: CBOR"
+                );
+            }
+        }
+        if matches!(field, "dice" | "invoice") {
+            let mut wire = base.clone();
+            wire[field] = body;
+            let prefix = wire.to_string();
+            for suffix in [
+                r#", "reply_to_message":17}"#,
+                r#", "reply_to_message":null, "reply_to_message":null}"#,
+            ] {
+                let wire = format!("{}{suffix}", prefix.strip_suffix('}').unwrap());
+                assert!(serde_json::from_str::<Message>(&wire).is_err(), "{field}: {suffix}");
+            }
         }
     }
 }

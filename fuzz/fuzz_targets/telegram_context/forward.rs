@@ -74,8 +74,8 @@ pub(super) fn check(data: &[u8]) {
     assert_eq!(message.id.0, message_id);
     assert_eq!(message.from().map(|user| user.id.0), Some(actor));
     assert_eq!(message.chat.id.0, destination);
-    assert_eq!(message.date.timestamp(), received_date);
-    assert_eq!(message.forward_date().map(|date| date.timestamp()), Some(forward_date));
+    assert_eq!(message.date.as_second(), received_date);
+    assert_eq!(message.forward_date().map(|date| date.as_second()), Some(forward_date));
 
     match (kind, message.forward_origin()) {
         (0, Some(MessageOrigin::User { sender_user, .. })) => {
@@ -117,7 +117,7 @@ pub(super) fn check(data: &[u8]) {
         let MessageOrigin::HiddenUser { date, sender_user_name } = &reply.origin else {
             panic!("external reply origin must retain its own discriminator");
         };
-        assert_eq!(date.timestamp(), reply_date);
+        assert_eq!(date.as_second(), reply_date);
         assert_eq!(sender_user_name, &reply_sender);
         assert!(matches!(reply.kind.as_ref(), Some(ExternalReplyInfoKind::Dice(value)) if value.value == dice));
     } else {

@@ -1,4 +1,4 @@
-# Contributing to this Teloxide fork
+# Contributing to Telorite
 
 **English** · [Русский](CONTRIBUTING.ru.md)
 

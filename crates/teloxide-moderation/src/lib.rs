@@ -11,7 +11,7 @@
 //! `TelegramEffectPort`) implemented by the host application.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 /// Typed errors crossing the crate boundary. Store implementations map
 /// their backend errors onto `Store` (message only; no backend types
@@ -343,7 +343,7 @@ pub struct Preparation {
     pub actor_user_id: i64,
     pub action: String,
     pub reason: Option<String>,
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     pub automatic: bool,
 }
 
@@ -352,7 +352,7 @@ pub struct Preparation {
 pub struct PreparedAction {
     pub id: i64,
     pub status: String,
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
 }
 
 /// Classification of one Telegram effect attempt. This is the single
@@ -393,17 +393,10 @@ pub trait ModerationStore: Send + Sync {
 /// Telegram effect port: the only place transport errors are classified.
 #[async_trait]
 pub trait TelegramEffectPort: Send + Sync {
-    async fn apply_mute(
-        &self,
-        target_user_id: i64,
-        expires_at: Option<DateTime<Utc>>,
-    ) -> EffectOutcome;
+    async fn apply_mute(&self, target_user_id: i64, expires_at: Option<Timestamp>)
+        -> EffectOutcome;
 
-    async fn apply_ban(
-        &self,
-        target_user_id: i64,
-        expires_at: Option<DateTime<Utc>>,
-    ) -> EffectOutcome;
+    async fn apply_ban(&self, target_user_id: i64, expires_at: Option<Timestamp>) -> EffectOutcome;
     /// Clear one previously applied restriction (`mute`/`ban` action
     /// strings as stored). Default: unsupported — adapters that drive
     /// revokes must override with the real effect (the bot supplies
@@ -430,7 +423,7 @@ pub trait TelegramEffectPort: Send + Sync {
         &self,
         _target_user_id: i64,
         _action: &str,
-        _expires_at: Option<DateTime<Utc>>,
+        _expires_at: Option<Timestamp>,
     ) -> EffectOutcome {
         EffectOutcome::Rejected
     }
@@ -636,7 +629,7 @@ where
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviousAction {
     pub action: String,
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
 }
 
 /// One claimed undo ready to execute (claim decision already made by
@@ -646,7 +639,7 @@ pub struct ClaimedUndo {
     pub action_id: i64,
     pub user_id: i64,
     pub action: String,
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     pub reapply: bool,
 }
 
@@ -850,7 +843,7 @@ pub enum TargetOutcome {
     /// A restriction is already active; nothing was prepared.
     AlreadyLimited { user_id: i64 },
     /// The same action was already applied earlier.
-    AlreadyApplied { user_id: i64, expires_at: Option<DateTime<Utc>> },
+    AlreadyApplied { user_id: i64, expires_at: Option<Timestamp> },
     /// A previous attempt was definitively rejected by Telegram.
     PreviouslyFailed { user_id: i64 },
     /// Previous outcome is unconfirmed; repeating is forbidden.
@@ -860,7 +853,7 @@ pub enum TargetOutcome {
     /// Another handler already started this action.
     AlreadyRunning { user_id: i64 },
     /// Applied in Telegram and recorded.
-    Applied { user_id: i64, expires_at: Option<DateTime<Utc>> },
+    Applied { user_id: i64, expires_at: Option<Timestamp> },
     /// Applied in Telegram, but recording the outcome failed; the
     /// action must be reconciled from Telegram state, not retried.
     AppliedUnrecorded { user_id: i64 },
@@ -1075,7 +1068,7 @@ mod tests {
         async fn apply_mute(
             &self,
             target_user_id: i64,
-            expires_at: Option<DateTime<Utc>>,
+            expires_at: Option<Timestamp>,
         ) -> EffectOutcome {
             self.calls
                 .lock()
@@ -1087,7 +1080,7 @@ mod tests {
         async fn apply_ban(
             &self,
             target_user_id: i64,
-            expires_at: Option<DateTime<Utc>>,
+            expires_at: Option<Timestamp>,
         ) -> EffectOutcome {
             self.calls
                 .lock()
@@ -1394,7 +1387,7 @@ mod tests {
 
     #[tokio::test]
     async fn expires_at_flows_to_telegram_and_applied_outcome() {
-        let expires = DateTime::from_timestamp(1_800_000_000, 0);
+        let expires = Timestamp::from_second(1_800_000_000).ok();
         let store = FakeStore {
             prepared: vec![Some(PreparedAction {
                 id: 11,
@@ -1513,7 +1506,7 @@ mod tests {
         async fn apply_mute(
             &self,
             _target_user_id: i64,
-            _expires_at: Option<DateTime<Utc>>,
+            _expires_at: Option<Timestamp>,
         ) -> EffectOutcome {
             EffectOutcome::Rejected
         }
@@ -1521,7 +1514,7 @@ mod tests {
         async fn apply_ban(
             &self,
             _target_user_id: i64,
-            _expires_at: Option<DateTime<Utc>>,
+            _expires_at: Option<Timestamp>,
         ) -> EffectOutcome {
             EffectOutcome::Rejected
         }
@@ -1873,7 +1866,7 @@ mod tests {
         async fn apply_mute(
             &self,
             _target_user_id: i64,
-            _expires_at: Option<DateTime<Utc>>,
+            _expires_at: Option<Timestamp>,
         ) -> EffectOutcome {
             EffectOutcome::Rejected
         }
@@ -1881,7 +1874,7 @@ mod tests {
         async fn apply_ban(
             &self,
             _target_user_id: i64,
-            _expires_at: Option<DateTime<Utc>>,
+            _expires_at: Option<Timestamp>,
         ) -> EffectOutcome {
             EffectOutcome::Rejected
         }
@@ -1903,7 +1896,7 @@ mod tests {
             &self,
             target_user_id: i64,
             action: &str,
-            expires_at: Option<DateTime<Utc>>,
+            expires_at: Option<Timestamp>,
         ) -> EffectOutcome {
             self.calls
                 .lock()

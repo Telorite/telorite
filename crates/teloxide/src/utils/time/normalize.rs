@@ -44,11 +44,12 @@ impl TimeContext {
                 apply_offset(timestamp, *offset)?
             }
             TimeExpression::Clock(time) => self.clock_timestamp(*time, captured_now)?,
-            TimeExpression::CivilDate(date) => {
-                date.to_zoned(self.zone.clone()).map_err(TimeError::InvalidCivil)?.timestamp()
-            }
+            TimeExpression::CivilDate(date) => date
+                .to_zoned_datetime(self.zone.clone())
+                .map_err(TimeError::InvalidCivil)?
+                .timestamp(),
             TimeExpression::CivilDateTime(datetime) => {
-                self.zone.to_zoned(*datetime).map_err(TimeError::InvalidCivil)?.timestamp()
+                self.zone.to_zoned_datetime(*datetime).map_err(TimeError::InvalidCivil)?.timestamp()
             }
         };
         Ok(NormalizedDateTime {
@@ -67,12 +68,12 @@ impl TimeContext {
         match value {
             TimeValue::Instant(timestamp) => Ok(*timestamp),
             TimeValue::CivilDate(date) => date
-                .to_zoned(self.zone.clone())
+                .to_zoned_datetime(self.zone.clone())
                 .map_err(TimeError::InvalidCivil)
                 .map(|zoned| zoned.timestamp()),
             TimeValue::CivilDateTime(datetime) => self
                 .zone
-                .to_zoned(*datetime)
+                .to_zoned_datetime(*datetime)
                 .map_err(TimeError::InvalidCivil)
                 .map(|zoned| zoned.timestamp()),
             TimeValue::Clock(time) => self.clock_timestamp(*time, captured_now),
@@ -93,15 +94,15 @@ impl TimeContext {
         // ambiguous. Compatible disambiguation is intentional best-effort
         // rendering. Scheduled events that require an exact instant must use
         // an Instant instead.
-        let anchor = captured_now.to_zoned(self.zone.clone()).date();
+        let anchor = captured_now.to_zoned_datetime(self.zone.clone()).date();
         self.zone
-            .to_zoned(anchor.to_datetime(time))
+            .to_zoned_datetime(anchor.to_datetime(time))
             .map_err(TimeError::InvalidCivil)
             .map(|zoned| zoned.timestamp())
     }
 
     fn fallback_text(&self, timestamp: Timestamp, format: DateTimeFormat) -> String {
-        let datetime = timestamp.to_zoned(self.zone.clone()).datetime();
+        let datetime = timestamp.to_zoned_datetime(self.zone.clone()).datetime();
         match format {
             DateTimeFormat::Time => format!("{:02}:{:02}", datetime.hour(), datetime.minute()),
             DateTimeFormat::Date => {

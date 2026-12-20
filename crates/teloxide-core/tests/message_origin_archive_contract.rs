@@ -13,7 +13,7 @@ fn forwarded_message(origin: &Value) -> Value {
 
 fn assert_typed(message: &Message, timestamp: i64) {
     assert_eq!(message.text(), Some("Forwarded text"));
-    assert_eq!(message.forward_origin().unwrap().date().timestamp(), timestamp);
+    assert_eq!(message.forward_origin().unwrap().date().as_second(), timestamp);
 }
 
 #[test]

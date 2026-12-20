@@ -19,6 +19,7 @@
  "complete_documented_literals": true,
  "documented_numeric_domains": true,
  "scoped_bool_defaults": true,
+ "jiff_timestamps": true,
  "destination_overrides": {
   "editMessageCaption": {
    "add": [],

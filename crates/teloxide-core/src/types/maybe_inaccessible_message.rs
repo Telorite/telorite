@@ -48,7 +48,7 @@ impl<'de> Deserialize<'de> for MaybeInaccessibleMessage {
         let message: Message = Message::deserialize(deserializer)?;
 
         // Thank you, TBA 7.0 authors!
-        if inaccessible_message_policy::is_inaccessible(message.date.timestamp()) {
+        if inaccessible_message_policy::is_inaccessible(crate::types::unix_seconds(message.date)) {
             return Ok(MaybeInaccessibleMessage::Inaccessible(InaccessibleMessage {
                 chat: message.chat,
                 message_id: message.id,

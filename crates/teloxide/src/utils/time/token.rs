@@ -145,7 +145,7 @@ impl DateTimeToken {
 }
 
 fn fallback_in_utc(timestamp: Timestamp, format: DateTimeFormat) -> String {
-    let datetime = timestamp.to_zoned(jiff::tz::TimeZone::UTC).datetime();
+    let datetime = timestamp.to_zoned_datetime(jiff::tz::TimeZone::UTC).datetime();
     match format {
         DateTimeFormat::Time => format!("{:02}:{:02}", datetime.hour(), datetime.minute()),
         DateTimeFormat::Date => {

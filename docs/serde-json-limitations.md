@@ -48,6 +48,32 @@ shape: with `arbitrary_precision`, `serde_json` normalizes
 identifier. Decode from text (or construct a typed `UpdateId`) when the
 original representation matters.
 
+## Numeric fidelity of opaque message JSON
+
+`MessageKind::Unknown` retains unrecognized content as parsed JSON, not
+original JSON bytes. `StoredUpdate` is a typed persistence format, not a
+lossless archive of an accepted Bot API payload.
+
+In the default `serde_json` configuration, integers beyond the parser's
+`i64`/`u64` range can be rounded to `f64` on first read. High-precision
+decimals can be rounded as well. A later write can therefore emit a different
+number even when the typed value compares equal after a second read. This
+limitation concerns numbers inside opaque JSON, not the ranges of typed
+Telegram identifiers.
+
+`float_roundtrip` can stabilize the already-rounded `f64` across a write and
+read; it does not recover the input number. Do not enable
+`arbitrary_precision` globally as a workaround: in the 0.21 candidate
+checks, some numbers in opaque message content re-encoded as JSON objects
+instead of numeric tokens. Outer inline Location and Venue decoding and
+an unknown-message native CBOR roundtrip also failed in that configuration.
+
+For exact archival, keep the original JSON bytes before typed decoding,
+separately from the typed value. If your application owns the JSON input,
+[`serde_json::value::RawValue`](https://docs.rs/serde_json/1.0.157/serde_json/value/struct.RawValue.html)
+can retain the original value. Neither a typed `Message` nor
+`StoredUpdate::try_from_update` can reconstruct digits lost during decoding.
+
 ## Reading saved inline results from JSON
 
 `InlineQueryResult` is an outgoing Bot API type. The four methods that accept

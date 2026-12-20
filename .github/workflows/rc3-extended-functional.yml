@@ -1,0 +1,73 @@
+name: RC.3 extended functional checks
+on:
+  push:
+    branches: [release-validation/extended-0.21.0-rc.3]
+permissions:
+  contents: read
+jobs:
+  functional:
+    name: Extended / ${{ matrix.target }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 130
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: bot_info_and_rich, max_len: 16384, features: '' }
+          - { target: message_entity_utf16, max_len: 16384, features: '' }
+          - { target: telegram_context, max_len: 512, features: '' }
+          - { target: renderer_blockquote, max_len: 512, features: renderer }
+    env:
+      CANDIDATE_SHA: fbe9d8a0240cd4d1165f2067da37c4afa3b0d07e
+      NIGHTLY: nightly-2026-04-01
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+      TEST_TARGET: ${{ matrix.target }}
+      MAX_LEN: ${{ matrix.max_len }}
+      FEATURES: ${{ matrix.features }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+      - name: Bind exact checkout and install pinned tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
+          cargo +"$NIGHTLY" install cargo-fuzz --version 0.13.2 --locked
+          cargo +"$NIGHTLY" metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml >/dev/null
+      - name: Exercise existing round-trip and rendering invariants for 90 minutes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          corpus="$RUNNER_TEMP/functional-corpus"
+          artifacts="$RUNNER_TEMP/functional-artifacts"
+          log="$RUNNER_TEMP/functional-run.log"
+          mkdir -p "$corpus" "$artifacts"
+          for root in corpus seeds; do
+            p="fuzz/$root/$TEST_TARGET"
+            if [[ -d "$p" ]]; then cp -a "$p/." "$corpus/"; fi
+          done
+          test -n "$(find "$corpus" -type f -print -quit)"
+          test -z "$(find "$corpus" -type l -print -quit)"
+          count=$(find "$corpus" -type f | wc -l)
+          args=()
+          if [[ -n "$FEATURES" ]]; then args=(--features "$FEATURES"); fi
+          rc=0
+          timeout --signal=INT --kill-after=35s 2h cargo +"$NIGHTLY" fuzz run "$TEST_TARGET" "${args[@]}" \
+            --codegen-units 16 "$corpus" -- -seed=21003 -max_total_time=5400 \
+            -max_len="$MAX_LEN" -rss_limit_mb=3072 -timeout=20 -print_final_stats=1 \
+            -artifact_prefix="$artifacts/" > "$log" 2>&1 || rc=$?
+          git diff --exit-code -- fuzz/Cargo.lock
+          printf 'Candidate: %s\nTarget: %s\nCommitted seeds: %s\nExit: %s\n' \
+            "$CANDIDATE_SHA" "$TEST_TARGET" "$count" "$rc" >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^Done [0-9]+ runs|^stat::' "$log" | tail -7 | tee -a "$GITHUB_STEP_SUMMARY" || true
+          if [[ "$rc" != 0 ]]; then
+            printf 'Extended target failed or stopped (exit %s); no PASS assigned.\n' "$rc" >&2
+            exit "$rc"
+          fi
+          grep -Eq '^Done [0-9]+ runs in [0-9]+ second' "$log"

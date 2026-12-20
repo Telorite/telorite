@@ -70,17 +70,19 @@ with rustc 1.100.1, target `x86_64-unknown-linux-gnu`, a release build
 excludes heap allocations for fields such as strings and boxed child messages,
 and is neither the memory cost of an update nor a memory limit.
 
-### Invoice replies
+### Invoice and dice replies
 
 `MessageKind::Invoice` now retains Telegram's existing top-level
 `reply_to_message` field. The variant and `Message::invoice()` are unchanged.
 `Message::reply_to_message()` and reply filters can now see an invoice's reply
 target. Archived JSON without a reply still decodes, and does not invent a
-target.
+target. `MessageKind::Dice` now also retains same-chat replies; its variant
+and `Message::dice()` are unchanged.
 
 Direct Rust struct literals must initialize the new optional field:
 `MessageInvoice { invoice, reply_to_message: None }`. In a pattern that
-only needs the invoice, use `MessageInvoice { invoice, .. }`.
+only needs the invoice, use `MessageInvoice { invoice, .. }`. For dice, use
+`MessageDice { dice, reply_to_message: None }` and `MessageDice { dice, .. }`.
 
 ### Telorite — use the same dptree package as the dispatcher
 

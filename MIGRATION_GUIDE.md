@@ -54,8 +54,8 @@ I/O errors separately.
 
 ### Message nesting and size
 
-No migration is required: the public `Message` types and fields are unchanged,
-and 0.21 introduces no common numeric nesting limit.
+The nesting change itself requires no migration and 0.21 introduces no common
+numeric nesting limit. See the separate invoice reply change below.
 [#895](https://github.com/Telorite/telorite/pull/895) landed in `next`.
 `Message::clone()` walks typed child messages (such as replies and pinned messages)
 iteratively. Serde encoding and decoding, and destruction (`Drop`), still
@@ -69,6 +69,18 @@ with rustc 1.100.1, target `x86_64-unknown-linux-gnu`, a release build
 `telorite-core`. This is the inline size of one value in that build. It
 excludes heap allocations for fields such as strings and boxed child messages,
 and is neither the memory cost of an update nor a memory limit.
+
+### Invoice replies
+
+`MessageKind::Invoice` now retains Telegram's existing top-level
+`reply_to_message` field. The variant and `Message::invoice()` are unchanged.
+`Message::reply_to_message()` and reply filters can now see an invoice's reply
+target. Archived JSON without a reply still decodes, and does not invent a
+target.
+
+Direct Rust struct literals must initialize the new optional field:
+`MessageInvoice { invoice, reply_to_message: None }`. In a pattern that
+only needs the invoice, use `MessageInvoice { invoice, .. }`.
 
 ### Telorite — use the same dptree package as the dispatcher
 

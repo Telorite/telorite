@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- [**BC**] Public timestamps and expiry ports now use Jiff 1 `Timestamp`,
+  and `Seconds::signed_duration()` replaces `chrono_duration()`. Bot API
+  dates remain integer Unix seconds; values outside the Jiff range are rejected.
+  See the migration guide for persisted application data.
+
 - Reject duplicate Bot API error codes without treating retry or migration
   parameters as authorization to replay a request (#273).
 - Native HTTP file streams now stop after yielding a response body error,

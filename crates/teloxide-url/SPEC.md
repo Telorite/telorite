@@ -1,4 +1,4 @@
-# teloxide-url — specification
+# telorite-url — specification
 
 Canonical Telegram URL semantics for the Teloxide workspace (#215, #417,
 #176). This leaf is the single authority for Telegram-specific link
@@ -304,13 +304,13 @@ the "fuzz hard locally, light in CI" policy):
   builder↔parser round-trips, normalization idempotence, span invariants,
   `utf16_range` boundary safety. Raise `PROPTEST_CASES` locally for
   intensive runs.
-- Miri: `cargo +nightly miri test -p teloxide-url --lib` passes locally
+- Miri: `cargo +nightly miri test -p telorite-url --lib` passes locally
   (20 tests) and runs in CI via `.github/workflows/url-leaf.yml`, which
   also enforces the `linkify` dependency ban and generous absolute bench
   thresholds (`FIND_MS`/`PARSE_MS`/`BUILDERS_MS` from
   `examples/bench_parse.rs`, >10× local headroom), plus a daily 600 s
   `teloxide_url` fuzz leg on schedule/dispatch.
-- Mutation testing (local, `cargo mutants -p teloxide-url`): 750 mutants
+- Mutation testing (local, `cargo mutants -p telorite-url`): 750 mutants
   tested — 471 caught, 223 missed, 37 unviable, 19 timeouts (68% of
   caught+missed). The missed set is concentrated in defensive/equivalent
   branches (constant bounds, unreachable defaults, redundant validation

@@ -1,0 +1,11 @@
+[workspace]
+
+[package]
+name = "teloxide-tba-backend-parity"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[dependencies]
+tba-schema = { git = "https://github.com/Telorite/tba-schema", rev = "2c7deb68b2a37a6d969034e1df0af1842e72011d" }

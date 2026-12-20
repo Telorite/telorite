@@ -15,8 +15,40 @@ coverage.
 - Run `python3 docs/bot-api-10.5/audit.py` from the repository root. The script
   verifies the frozen source hash and compares changed/new object fields,
   requiredness, wire types, `setMySettings` parameters, and `getMe`'s return type
-  with `custom_v2.json`. The Rust schema/codegen checks validate generated
+  with the legacy mirror snapshot (`tools/bot-api-dom/legacy/custom_v2.json`). The Rust schema/codegen checks validate generated
   payload and requester surfaces separately.
+
+## Object-field drift guard
+
+The required CI audit also compares the 387 official object field tables to
+the legacy mirror snapshot, before Teloxide's Rust shape adjustments. It checks field
+presence, requiredness and documented wire types. It uses the audit's existing
+HTML reader; RON and the Rust generator are unchanged.
+
+`legacy-object-field-debt.json` records the exact inherited discrepancies at the
+listed immutable commit, bound to the HTML SHA-256. Entries are debt, not
+exceptions asserting compatibility. New discrepancies fail CI; delete resolved
+entries as fixes land. For example, the official table has optional
+`ChecklistTask.completed_by_chat: Chat`, missing from the legacy mirror. The
+strict audit (`--strict-object-coverage`) still fails until all recorded
+discrepancies are reconciled.
+
+The comparison is one-way: it walks the official tables, so fields present
+only in the mirror are not reported. An entirely absent object is one shape
+debt entry, not a separate entry for each of its fields.
+
+Union listings and prose constraints are outside this comparison. A documented
+field in a concrete object table, including a discriminator such as `type`, is
+checked at the wire mirror; the separate Rust validator owns its explicitly
+configured enum/flattening mappings. The audit does not prove that the mirror's
+representation of literals, conditional constraints or transformations is
+faithful. This is a migration guard, not a cutover to the new DOM generator.
+
+Run the negative controls with:
+
+```sh
+python3 -B -m unittest discover -s docs/bot-api-10.5 -p 'test_*.py'
+```
 
 ## Coverage checklist
 
@@ -29,10 +61,9 @@ coverage.
 | Invited users | Added optional `WriteAccessAllowed::inviter` for owner invitations. |
 | Expandable quotes | Replaced quote `text` with rich `blocks` in incoming and input quote models; nested input blocks use existing recursive request validation. |
 
-The Bot API 10.5 facade/core candidates are `teloxide 0.21.0-rc.3` (tag
-`v0.21.0-rc.3`) and `teloxide-core 0.17.0-rc.3` (tag
-`core-v0.17.0-rc.3`). The core tag is published; the facade candidate has its
-own versioned tag. GitHub prereleases are separate from crates.io availability.
-The core RC3 adds checked UTF-16 entity-offset mapping, exposed through the
-facade RC3. This audit verifies the frozen API contract snapshot, not live
+The Bot API 10.5 facade/core candidate is tagged as `v0.21.0-rc.2` and
+`core-v0.17.0-rc.2`; its GitHub prerelease is separate from crates.io
+availability. The core-only `core-v0.17.0-rc.3` tag adds checked UTF-16 entity
+offset mapping. The old-name facade RC3 was prepared but not tagged.
+This audit verifies the frozen API contract snapshot, not live
 Telegram behavior or complete coverage of the inherited API surface.

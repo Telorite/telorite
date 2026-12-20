@@ -5,6 +5,14 @@ use crate::types::UserId;
 /// Identifier of a chat.
 ///
 /// Note that "a chat" here means any of group, supergroup, channel or user PM.
+///
+/// Degenerate value: `ChatId(0)` is unclassified, mirroring TDLib's
+/// `DialogId(0)` `None` type (aligned in #176): the `is_*` predicates
+/// return `false` and [`ChatId::as_user`] returns `None` for it, even
+/// though the value still deserializes and round-trips as `0`. Downstream
+/// code that used `ChatId(0)` as a sentinel for "no user" keeps working
+/// under the new classification; code that relied on
+/// `ChatId(0).is_user() == true` must be updated.
 #[derive(Clone, Copy)]
 #[derive(Debug, derive_more::Display)]
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -32,9 +40,11 @@ pub(crate) enum BareChatId {
 
 impl ChatId {
     /// Returns `true` if this is an id of a user.
+    ///
+    /// `ChatId(0)` returns `false` (TDLib `None` alignment, #176).
     #[must_use]
     pub fn is_user(self) -> bool {
-        matches!(self.to_bare(), BareChatId::User(_))
+        self.0 != 0 && matches!(self.to_bare(), BareChatId::User(_))
     }
 
     /// Returns `true` if this is an id of a group.
@@ -42,18 +52,23 @@ impl ChatId {
     /// Note: supergroup is **not** considered a group.
     #[must_use]
     pub fn is_group(self) -> bool {
-        matches!(self.to_bare(), BareChatId::Group(_))
+        self.0 != 0 && matches!(self.to_bare(), BareChatId::Group(_))
     }
 
     /// Returns `true` if this is an id of a channel.
     #[must_use]
     pub fn is_channel_or_supergroup(self) -> bool {
-        matches!(self.to_bare(), BareChatId::Channel(_))
+        self.0 != 0 && matches!(self.to_bare(), BareChatId::Channel(_))
     }
 
     /// Returns user id, if this is an id of a user.
+    ///
+    /// Returns `None` for `ChatId(0)` (TDLib `None` alignment, #176).
     #[must_use]
     pub fn as_user(self) -> Option<UserId> {
+        if self.0 == 0 {
+            return None;
+        }
         match self.to_bare() {
             BareChatId::User(u) => Some(u),
             BareChatId::Group(_) | BareChatId::Channel(_) => None,
@@ -79,28 +94,50 @@ impl ChatId {
     }
 }
 
-impl From<UserId> for ChatId {
-    fn from(UserId(id): UserId) -> Self {
-        Self(id as _)
+/// A user identifier cannot be represented as a signed chat identifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("user identifier {0} does not fit in a chat identifier")]
+pub struct UserIdOutOfChatRange(pub UserId);
+
+impl TryFrom<UserId> for ChatId {
+    type Error = UserIdOutOfChatRange;
+
+    /// Convert without changing the user identifier. Values above `i64::MAX`
+    /// cannot be represented; this conversion does not validate membership in
+    /// Telegram's currently assigned ID range.
+    ///
+    /// ```compile_fail,E0277
+    /// use teloxide_core::types::{ChatId, UserId};
+    /// let _: ChatId = UserId(42).into();
+    /// ```
+    ///
+    /// ```
+    /// use teloxide_core::types::{ChatId, UserId, UserIdOutOfChatRange};
+    /// # fn main() -> Result<(), UserIdOutOfChatRange> {
+    /// let chat = ChatId::try_from(UserId(42))?;
+    /// assert_eq!(chat.as_user(), Some(UserId(42)));
+    /// # Ok(()) }
+    /// ```
+    fn try_from(user: UserId) -> Result<Self, Self::Error> {
+        i64::try_from(user.0).map(Self).map_err(|_| UserIdOutOfChatRange(user))
     }
 }
 
 impl PartialEq<UserId> for ChatId {
     fn eq(&self, other: &UserId) -> bool {
-        self.is_user() && *self == ChatId::from(*other)
+        self.as_user() == Some(*other)
     }
 }
 
+#[cfg(test)]
 impl BareChatId {
-    /// Converts bare chat id back to normal bot API [`ChatId`].
-    #[allow(unused)]
-    pub(crate) fn to_bot_api(self) -> ChatId {
+    fn to_bot_api(self) -> Option<ChatId> {
         use BareChatId::*;
 
         match self {
-            User(UserId(id)) => ChatId(id as _),
-            Group(id) => ChatId(-(id as i64)),
-            Channel(id) => ChatId(MAX_MARKED_CHANNEL_ID - (id as i64)),
+            User(user) => ChatId::try_from(user).ok(),
+            Group(id) => i64::try_from(id).ok()?.checked_neg().map(ChatId),
+            Channel(id) => MAX_MARKED_CHANNEL_ID.checked_sub(i64::try_from(id).ok()?).map(ChatId),
         }
     }
 }
@@ -144,9 +181,9 @@ mod tests {
         fn assert_identity(x: u64) {
             use BareChatId::*;
 
-            assert_eq!(User(UserId(x)), User(UserId(x)).to_bot_api().to_bare());
-            assert_eq!(Group(x), Group(x).to_bot_api().to_bare());
-            assert_eq!(Channel(x), Channel(x).to_bot_api().to_bare());
+            assert_eq!(User(UserId(x)), User(UserId(x)).to_bot_api().unwrap().to_bare());
+            assert_eq!(Group(x), Group(x).to_bot_api().unwrap().to_bare());
+            assert_eq!(Channel(x), Channel(x).to_bot_api().unwrap().to_bare());
         }
 
         // Somewhat random numbers
@@ -175,6 +212,22 @@ mod tests {
     }
 
     #[test]
+    fn zero_chat_id_aligns_with_tdlib_none() {
+        // #176 contract decision (maintainer-approved alignment): pinned
+        // TDLib DialogId(0) is the None type, so ChatId(0) is unclassified
+        // in the public predicates. The value itself still round-trips
+        // through serde (see the `deser` test shape) and the internal
+        // `to_bare` mapping is unchanged.
+        let zero = ChatId(0);
+        assert!(!zero.is_user());
+        assert!(!zero.is_group());
+        assert!(!zero.is_channel_or_supergroup());
+        assert_eq!(zero.as_user(), None);
+        assert_ne!(zero, UserId(0));
+        assert_eq!(serde_json::to_string(&zero).unwrap(), "0");
+    }
+
+    #[test]
     fn user_id_eq() {
         assert_eq!(ChatId(12), UserId(12));
         assert_eq!(ChatId(4652762), UserId(4652762));
@@ -184,5 +237,64 @@ mod tests {
         // we don't want user id to match
         assert_eq!(-1i64, u64::MAX as i64);
         assert_ne!(ChatId(-1), UserId(u64::MAX));
+    }
+
+    // Regression tests from mutant testing (cargo-mutants on this file):
+    // `is_group -> false` and `is_channel_or_supergroup -> true` survived the
+    // previous suite because the positive classification cases and the
+    // `as_user() -> None` branches were never asserted.
+    #[test]
+    fn group_ids_are_classified_as_group() {
+        // Group range: MIN_MARKED_CHAT_ID..=MAX_MARKED_CHAT_ID (i.e.
+        // -999_999_999_999..=-1).
+        for id in [-1, -42, -999_999_999_999] {
+            let chat = ChatId(id);
+            assert!(chat.is_group(), "{id} must be a group");
+            assert!(!chat.is_user(), "{id} must not be a user");
+            assert!(!chat.is_channel_or_supergroup(), "{id} must not be a channel");
+            assert_eq!(chat.as_user(), None, "{id} must have no user id");
+        }
+    }
+
+    #[test]
+    fn channel_ids_are_classified_as_channel() {
+        // Marked channel range: MIN_MARKED_CHANNEL_ID..=MAX_MARKED_CHANNEL_ID.
+        for id in [-1_000_000_000_000, -1_997_852_516_352] {
+            let chat = ChatId(id);
+            assert!(chat.is_channel_or_supergroup(), "{id} must be a channel");
+            assert!(!chat.is_group(), "{id} must not be a group");
+            assert!(!chat.is_user(), "{id} must not be a user");
+            assert_eq!(chat.as_user(), None, "{id} must have no user id");
+        }
+    }
+
+    #[test]
+    fn max_user_id_boundary_is_a_user() {
+        // `to_bare` has an explicit inclusive range arm
+        // `MIN_USER_ID..=MAX_USER_ID => User` (chat_id.rs:74) before the
+        // forward-compat guard `id > MAX_USER_ID` (:76), so MAX_USER_ID
+        // itself is a user. (This also makes the `>` -> `>=` mutant on :76
+        // an equivalent mutant — the range arm fires first.)
+        let at_max = ChatId(super::MAX_USER_ID);
+        assert!(at_max.is_user());
+        assert!(!at_max.is_group());
+        assert!(!at_max.is_channel_or_supergroup());
+        assert_eq!(at_max.as_user(), Some(UserId(super::MAX_USER_ID as u64)));
+
+        let above_max = ChatId(super::MAX_USER_ID + 1);
+        assert!(above_max.is_user());
+        assert!(!above_max.is_group());
+        assert!(!above_max.is_channel_or_supergroup());
+    }
+
+    #[test]
+    fn bare_roundtrip_preserves_classification() {
+        // Kills arithmetic mutants in `to_bot_api` (- -> /, - -> +): the
+        // roundtrip must be the identity on classification and raw id for
+        // representative ids of every class, not only `< 2^40`.
+        for id in [5298363099, -1, -999_999_999_999, -1_000_000_000_000, -1_997_852_516_352] {
+            let chat = ChatId(id);
+            assert_eq!(chat.to_bare().to_bot_api(), Some(chat), "{id} must roundtrip");
+        }
     }
 }

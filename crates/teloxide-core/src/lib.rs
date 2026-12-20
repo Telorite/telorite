@@ -1,13 +1,13 @@
-//! Core part of the [`teloxide`] library.
+//! Core part of the [Telorite] framework.
 //!
 //! This library provides tools for making requests to the [Telegram Bot API]
 //! (Currently, version `10.5` is supported) with ease. The library is fully
 //! asynchronous and built using [`tokio`].
 //!
 //!```toml
-//! teloxide-core = "0.17.0-rc.3"
+//! teloxide_core = { package = "telorite-core", git = "https://github.com/Telorite/telorite", rev = "b89ae1099604fe0d4de3c484c84c33efed8f7d84" }
 //! ```
-//! _Compiler support: requires rustc 1.85+_.
+//! _Compiler support: requires rustc 1.94+_.
 //!
 //! ```
 //! # async {
@@ -32,7 +32,7 @@
 //!     <img src=https://user-images.githubusercontent.com/38225716/103929465-6b91e100-512e-11eb-826d-39b096f16548.gif />
 //! </div>
 //!
-//! [`teloxide`]: https://docs.rs/teloxide
+//! [Telorite]: https://github.com/Telorite/telorite
 //! [Telegram Bot API]: https://core.telegram.org/bots/api
 //! [`tokio`]: https://tokio.rs
 //!
@@ -41,26 +41,23 @@
 //! - `native-tls` = use [`native-tls`] tls implementation (**enabled by
 //!   default**)
 //! - `rustls` — use [`rustls`] tls implementation
-//! - `trace_adaptor` — enables [`Trace`] bot adaptor
-//! - `erased` — enables [`ErasedRequester`] bot adaptor
-//! - `throttle` — enables [`Throttle`] bot adaptor
-//! - `cache_me` — enables [`CacheMe`] bot adaptor
+//! - `rustls-native-roots` — alias of `rustls` (reqwest 0.13 `rustls` already
+//!   verifies via the platform verifier, i.e. OS native roots)
+//! - `trace_adaptor` — enables `Trace` bot adaptor
+//! - `erased` — enables `ErasedRequester` bot adaptor
+//! - `throttle` — enables `Throttle` bot adaptor
+//! - `cache_me` — enables `CacheMe` bot adaptor
 //! - `full` — enables all features except `nightly` and tls-related
 //! - `nightly` — enables nightly-only features, currently:
 //!   - Removes some future boxing using `#![feature(type_alias_impl_trait)]`
 //!   - Used to built docs (`#![feature(doc_cfg, doc_notable_trait)]`)
 //!
-//! [`Trace`]: adaptors::Trace
-//! [`ErasedRequester`]: adaptors::ErasedRequester
-//! [`Throttle`]: adaptors::Throttle
-//! [`CacheMe`]: adaptors::CacheMe
 //! [`native-tls`]: https://docs.rs/native-tls
 //! [`rustls`]: https://docs.rs/rustls
 
 #![doc(
-    // FIXME(waffle): use github
-    html_logo_url = "https://cdn.discordapp.com/attachments/224881373326999553/798598120760934410/logo.png",
-    html_favicon_url = "https://cdn.discordapp.com/attachments/224881373326999553/798598120760934410/logo.png"
+    html_logo_url = "https://raw.githubusercontent.com/Telorite/telorite/next/media/teloxide-core-logo.png",
+    html_favicon_url = "https://raw.githubusercontent.com/Telorite/telorite/next/media/teloxide-core-logo.png"
 )]
 //
 // we pass "--cfg docsrs" when building docs to add `This is supported on feature="..." only.`

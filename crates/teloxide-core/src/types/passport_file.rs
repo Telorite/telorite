@@ -1,5 +1,5 @@
-use chrono::{DateTime, Utc};
 use derive_more::Deref;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::types::FileMeta;
@@ -15,6 +15,10 @@ use crate::types::FileMeta;
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct PassportFile {
     /// Metadata of the passport file.
+    ///
+    /// The Bot API documents its file size as required. The server uses a
+    /// shared serializer that omits a zero size, so decoding tolerates a
+    /// missing size here instead of inventing one.
     #[deref]
     #[serde(flatten)]
     pub file: FileMeta,
@@ -23,5 +27,5 @@ pub struct PassportFile {
     #[serde(with = "crate::types::serde_date_from_unix_timestamp")]
     #[serde(rename = "file_date")]
     #[cfg_attr(test, schemars(with = "i64"))]
-    pub date: DateTime<Utc>,
+    pub date: Timestamp,
 }

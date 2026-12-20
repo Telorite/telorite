@@ -20,4 +20,102 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::cache_policy::MutationDisposition]
+    Source: 'src/cache_policy.rs', lines 17:0-31:1 -/
+@[discriminant isize]
+inductive cache_policy.MutationDisposition where
+| Applied : cache_policy.MutationDisposition
+| NotApplied : cache_policy.MutationDisposition
+| Indeterminate : cache_policy.MutationDisposition
+
+/-- [teloxide_utf16_verification::command_route_policy::CommandRoute]
+    Source: 'src/command_route_policy.rs', lines 5:0-11:1
+    Visibility: public -/
+@[discriminant isize]
+inductive command_route_policy.CommandRoute (T : Type _) where
+| Unknown : command_route_policy.CommandRoute T
+| Unique : T → command_route_policy.CommandRoute T
+| Ambiguous : command_route_policy.CommandRoute T
+| Legacy : T → command_route_policy.CommandRoute T
+| LegacyError : T → command_route_policy.CommandRoute T
+
+/-- [teloxide_utf16_verification::dispatcher_worker_owner::WorkerEnd]
+    Source: 'src/dispatcher_worker_owner.rs', lines 6:0-9:1 -/
+@[discriminant isize]
+inductive dispatcher_worker_owner.WorkerEnd where
+| Joined : dispatcher_worker_owner.WorkerEnd
+| Abandoned : dispatcher_worker_owner.WorkerEnd
+
+/-- [teloxide_utf16_verification::drafter_preview_address_policy::PreviewAddress]
+    Source: 'src/drafter_preview_address_policy.rs', lines 3:0-7:1 -/
+@[discriminant isize]
+inductive drafter_preview_address_policy.PreviewAddress where
+| Ordinary : drafter_preview_address_policy.PreviewAddress
+| Business : drafter_preview_address_policy.PreviewAddress
+| Ephemeral : drafter_preview_address_policy.PreviewAddress
+
+/-- [teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode]
+    Source: 'src/ephemeral_address_policy.rs', lines 2:0-7:1 -/
+@[discriminant isize]
+inductive ephemeral_address_policy.EphemeralSendMode where
+| Chat : ephemeral_address_policy.EphemeralSendMode
+| EmptyParameters : ephemeral_address_policy.EphemeralSendMode
+| CallbackReply : ephemeral_address_policy.EphemeralSendMode
+| Receiver : ephemeral_address_policy.EphemeralSendMode
+
+/-- [teloxide_utf16_verification::wire_policy::ActorShape]
+    Source: 'src/wire_policy.rs', lines 3:0-7:1 -/
+@[discriminant isize]
+inductive wire_policy.ActorShape where
+| Missing : wire_policy.ActorShape
+| User : wire_policy.ActorShape
+| Chat : wire_policy.ActorShape
+
+/-- [teloxide_utf16_verification::wire_policy::ActorWireKey]
+    Source: 'src/wire_policy.rs', lines 18:0-22:1 -/
+@[discriminant isize]
+inductive wire_policy.ActorWireKey where
+| User : wire_policy.ActorWireKey
+| VoterChat : wire_policy.ActorWireKey
+| ActorChat : wire_policy.ActorWireKey
+
+/-- [teloxide_utf16_verification::wire_policy::ActorContext]
+    Source: 'src/wire_policy.rs', lines 11:0-14:1 -/
+@[discriminant isize]
+inductive wire_policy.ActorContext where
+| Poll : wire_policy.ActorContext
+| Reaction : wire_policy.ActorContext
+
+/-- [teloxide_utf16_verification::update_policy::UpdateIdState]
+    Source: 'src/update_policy.rs', lines 8:0-12:1 -/
+@[discriminant isize]
+inductive update_policy.UpdateIdState where
+| Missing : update_policy.UpdateIdState
+| Unique : Std.U32 → update_policy.UpdateIdState
+| Duplicate : update_policy.UpdateIdState
+
+/-- [teloxide_utf16_verification::update_policy::StoredUpdateWireKind]
+    Source: 'src/update_policy.rs', lines 36:0-40:1 -/
+@[discriminant isize]
+inductive update_policy.StoredUpdateWireKind where
+| Update : update_policy.StoredUpdateWireKind
+| Quarantined : update_policy.StoredUpdateWireKind
+| Other : update_policy.StoredUpdateWireKind
+
+/-- [teloxide_utf16_verification::update_policy::StoredUpdateAction]
+    Source: 'src/update_policy.rs', lines 43:0-47:1 -/
+@[discriminant isize]
+inductive update_policy.StoredUpdateAction where
+| DecodeUpdate : update_policy.StoredUpdateAction
+| DecodeQuarantined : update_policy.StoredUpdateAction
+| Reject : update_policy.StoredUpdateAction
+
+/-- [teloxide_utf16_verification::sqlite_path_policy::SqlitePathKind]
+    Source: 'src/sqlite_path_policy.rs', lines 2:0-6:1 -/
+@[discriminant isize]
+inductive sqlite_path_policy.SqlitePathKind where
+| Memory : sqlite_path_policy.SqlitePathKind
+| FilePrefix : sqlite_path_policy.SqlitePathKind
+| Literal : sqlite_path_policy.SqlitePathKind
+
 end teloxide_utf16_verification

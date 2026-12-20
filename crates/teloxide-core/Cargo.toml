@@ -1,16 +1,14 @@
 [package]
-name = "teloxide-core"
-version = "0.17.0-rc.3"
-description = "Core part of the `teloxide` library - telegram bot API client"
+name = "telorite-core"
+version = "0.17.0-rc.4"
+description = "Telegram Bot API client for Telorite"
 
 rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
-homepage.workspace = true
 repository.workspace = true
 exclude = ["lean/**"]
 
-documentation = "https://docs.rs/teloxide-core/"
 readme = "README.md"
 
 keywords = ["teloxide", "telegram", "telegram-bot", "telegram-bot-api", "bot"]
@@ -22,7 +20,12 @@ categories = ["api-bindings", "asynchronous"]
 
 default = ["native-tls"]
 
+# Experimental opt-in; Emscripten needs the external Fetch-capable dependencies.
+workers = ["tokio/rt"]
+
 rustls = ["reqwest/rustls"]
+# Compatibility alias: this reqwest 0.13 feature already verifies against
+# platform native roots via rustls-platform-verifier.
 rustls-native-roots = ["reqwest/rustls"]
 native-tls = ["reqwest/native-tls"]
 
@@ -33,7 +36,9 @@ native-tls = ["reqwest/native-tls"]
 nightly = []
 
 # Throttling bot adaptor
-throttle = ["vecrem"]
+throttle = []
+# Legacy implicit feature; retained for downstream compatibility.
+vecrem = []
 
 # Trace bot adaptor
 trace_adaptor = []
@@ -48,8 +53,10 @@ cache_me = []
 full = ["throttle", "trace_adaptor", "erased", "cache_me"]
 
 
+[lib]
+name = "teloxide_core"
+
 [dependencies]
-schemars = { version = "1.0.4", features = ["chrono04", "url2"]}
 futures = "0.3.5"
 tokio = { version = "1.39", features = ["fs", "io-util", "macros", "sync", "time"] }
 tokio-util = { version = "0.7.0", features = ["codec"] }
@@ -61,12 +68,14 @@ reqwest = { version = "0.13.3", features = [
     "multipart",
 ], default-features = false }
 url = { version = "2", features = ["serde"] }
+# Leaf owner of Telegram URL semantics (#215); core producers delegate here.
+teloxide-url = { package = "telorite-url", path = "../teloxide-url", version = "0.1.0" }
 log = "0.4"
 
 serde = { version = "1.0.114", features = ["derive"] }
-serde_json = "1.0.55"
+serde_json = { version = "1.0.55", features = ["raw_value"] }
 serde_with = "3.12.0"
-uuid = { version = "1.1.0", features = ["v4"] }        # for attaching input files
+uuid = { version = ">=1.1.0, <1.30", features = ["v4"] } # for attaching input files; <1.30: bound kept near audited range (#120)
 
 stacker = "0.1"
 
@@ -74,19 +83,22 @@ derive_more = { version = "2.0.1", features = ["display", "from", "deref"] }
 mime = "0.3.16"
 thiserror = "2.0.11"
 once_cell = "1.5.0"
-takecell = "0.1"
+takecell = ">=0.1.1, <0.1.2" # <0.1.2: 0.1.2 requires Rust 1.96 (#120)
 take_mut = "0.2"
 rc-box = "1.1.1"
-chrono = { version = "0.4.32", default-features = false }
+jiff = { version = "1", default-features = false, features = ["std"] }
 either = "1.6.1"
 bitflags = "2"
 rgb = "0.8.48"
 
-vecrem = { version = "0.1", optional = true }
-
 
 [dev-dependencies]
-pretty_env_logger = "0.5"
+ciborium = "0.2.2"
+# Exact-pinned: schemars 1.2 generates an empty schema for InputPollOption,
+# which breaks the codegen schema checker (test_rust_objects). Revisit when
+# the checker is adapted to the newer schemars output.
+schemars = { version = "=1.0.4", features = ["url2"]}
+pretty_env_logger = "0.6"
 tokio = { version = "1.39.0", features = [
     "fs",
     "macros",
@@ -104,10 +116,10 @@ xshell = "0.2.7"
 ron = "0.8.1"
 indexmap = { version = "2.7.1", features = ["serde"] }
 aho-corasick = "1.1.3"
-itertools = "0.14"
+itertools = "0.15"
 pretty_assertions = "1.4.0"
-# Pinned to a release compatible with the workspace MSRV (Rust 1.85).
-proptest = "=1.11.0"
+# Latest 1.x requires Rust 1.88+, compatible with the workspace MSRV (1.94).
+proptest = "1"
 
 
 [package.metadata.docs.rs]
@@ -148,9 +160,25 @@ required-features = [
 ]
 
 [[bench]]
+name = "transaction_partner_access"
+harness = false
+
+[[bench]]
 name = "utf16_entity_parse"
 harness = false
 
 [[bench]]
 name = "utf16_entity_allocations"
+harness = false
+
+[[bench]]
+name = "rich_input_decode"
+harness = false
+
+[[bench]]
+name = "outbox_claim_index"
+harness = false
+
+[[bench]]
+name = "getupdates_decode"
 harness = false

@@ -21,6 +21,213 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::cache_policy::invalidates_cache]:
+    Source: 'src/cache_policy.rs', lines 40:0-42:1 -/
+def cache_policy.invalidates_cache
+  (disposition : cache_policy.MutationDisposition) : Result Bool := do
+  match disposition with
+  | cache_policy.MutationDisposition.Applied => ok true
+  | cache_policy.MutationDisposition.NotApplied => ok false
+  | cache_policy.MutationDisposition.Indeterminate => ok true
+
+/-- [teloxide_utf16_verification::cache_policy::drop_disposition]:
+    Source: 'src/cache_policy.rs', lines 51:0-57:1 -/
+def cache_policy.drop_disposition
+  (started : Bool) (resolved : Bool) :
+  Result cache_policy.MutationDisposition
+  := do
+  if started
+  then
+    if resolved
+    then ok cache_policy.MutationDisposition.NotApplied
+    else ok cache_policy.MutationDisposition.Indeterminate
+  else ok cache_policy.MutationDisposition.NotApplied
+
+/-- [teloxide_utf16_verification::chat_permissions_inheritance::inherit]:
+    Source: 'src/chat_permissions_inheritance.rs', lines 1:0-6:1 -/
+def chat_permissions_inheritance.inherit
+  (explicit : Option Bool) (parent : Bool) : Result Bool := do
+  match explicit with
+  | none => ok parent
+  | some value => ok value
+
+/-- [teloxide_utf16_verification::chat_permissions_inheritance::inherit_permissions]:
+    Source: 'src/chat_permissions_inheritance.rs', lines 8:0-16:1 -/
+def chat_permissions_inheritance.inherit_permissions
+  (pin : Bool) (send : Bool) (topics : Option Bool) (reactions : Option Bool)
+  (edit_tag : Option Bool) :
+  Result (Bool × Bool × Bool)
+  := do
+  let b ← chat_permissions_inheritance.inherit topics pin
+  let b1 ← chat_permissions_inheritance.inherit reactions send
+  let b2 ← chat_permissions_inheritance.inherit edit_tag pin
+  ok (b, b1, b2)
+
+/-- [teloxide_utf16_verification::cloudflare_sqlite_cas_policy::admitted_revision]:
+    Source: 'src/cloudflare_sqlite_cas_policy.rs', lines 5:0-16:1 -/
+def cloudflare_sqlite_cas_policy.admitted_revision
+  (same_handle : Bool) (same_scope : Bool) (same_key : Bool)
+  (revision : Std.I64) :
+  Result (Option Std.I64)
+  := do
+  if same_handle
+  then
+    if same_scope
+    then
+      if same_key
+      then if revision > 0#i64
+           then ok (some revision)
+           else ok none
+      else ok none
+    else ok none
+  else ok none
+
+/-- [teloxide_utf16_verification::command_name::registration_name]:
+    Source: 'src/command_name.rs', lines 6:0-8:1 -/
+def command_name.registration_name
+  (_prefix : Str) («name» : String) : Result String := do
+  ok «name»
+
+/-- [teloxide_utf16_verification::command_route_policy::command_route_step]:
+    Source: 'src/command_route_policy.rs', lines 13:0-22:1
+    Visibility: public -/
+def command_route_policy.command_route_step
+  {T : Type _} (state : command_route_policy.CommandRoute T)
+  (matched : Option T) :
+  Result (command_route_policy.CommandRoute T)
+  := do
+  match state with
+  | command_route_policy.CommandRoute.Unknown =>
+    match matched with
+    | none => ok command_route_policy.CommandRoute.Unknown
+    | some route => ok (command_route_policy.CommandRoute.Unique route)
+  | command_route_policy.CommandRoute.Unique _ =>
+    match matched with
+    | none => ok state
+    | some _ => ok command_route_policy.CommandRoute.Ambiguous
+  | command_route_policy.CommandRoute.Ambiguous =>
+    ok command_route_policy.CommandRoute.Ambiguous
+  | command_route_policy.CommandRoute.Legacy _ => ok state
+  | command_route_policy.CommandRoute.LegacyError _ => ok state
+
+/-- [teloxide_utf16_verification::custom_emoji_policy::CUSTOM_EMOJI_OPEN_BYTES]
+    Source: 'src/custom_emoji_policy.rs', lines 2:0-2:59 -/
+@[global_simps, irreducible]
+def custom_emoji_policy.CUSTOM_EMOJI_OPEN_BYTES : Array Std.U8 2#usize :=
+  Array.make 2#usize [ 33#u8, 91#u8 ]
+
+/-- [teloxide_utf16_verification::dispatcher_worker_owner::release_worker]:
+    Source: 'src/dispatcher_worker_owner.rs', lines 14:0-20:1 -/
+def dispatcher_worker_owner.release_worker
+  {T : Type _} (slot : Option T) («end» : dispatcher_worker_owner.WorkerEnd)
+  :
+  Result ((Option T) × (Option T))
+  := do
+  let (_, slot1) := core.option.Option.take slot
+  match «end» with
+  | dispatcher_worker_owner.WorkerEnd.Joined => ok (none, slot1)
+  | dispatcher_worker_owner.WorkerEnd.Abandoned =>
+    ok (core.option.Option.take slot)
+
+/-- [teloxide_utf16_verification::drafter_preview_address_policy::classify_preview_address]:
+    Source: 'src/drafter_preview_address_policy.rs', lines 9:0-22:1 -/
+def drafter_preview_address_policy.classify_preview_address
+  (business : Bool) (modern_ephemeral : Bool) (legacy_receiver : Bool)
+  (legacy_callback : Bool) :
+  Result drafter_preview_address_policy.PreviewAddress
+  := do
+  if business
+  then ok drafter_preview_address_policy.PreviewAddress.Business
+  else
+    if modern_ephemeral
+    then ok drafter_preview_address_policy.PreviewAddress.Ephemeral
+    else
+      if legacy_receiver
+      then ok drafter_preview_address_policy.PreviewAddress.Ephemeral
+      else
+        if legacy_callback
+        then ok drafter_preview_address_policy.PreviewAddress.Ephemeral
+        else ok drafter_preview_address_policy.PreviewAddress.Ordinary
+
+/-- [teloxide_utf16_verification::drafter_timer_deadline_policy::admit_deadline]:
+    Source: 'src/drafter_timer_deadline_policy.rs', lines 3:0-9:1 -/
+def drafter_timer_deadline_policy.admit_deadline
+  {T : Type _} (candidate : Option T) (rounding_fits : Bool) :
+  Result (Option T)
+  := do
+  if rounding_fits
+  then ok candidate
+  else ok none
+
+/-- [teloxide_utf16_verification::drafter_timer_deadline_policy::enclosed_deadline]:
+    Source: 'src/drafter_timer_deadline_policy.rs', lines 13:0-18:1 -/
+def drafter_timer_deadline_policy.enclosed_deadline
+  {T : Type _} (request : Option T) (enclosing : T) : Result T := do
+  match request with
+  | none => ok enclosing
+  | some deadline => ok deadline
+
+/-- [teloxide_utf16_verification::ephemeral_address_policy::{teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode}::from_address]:
+    Source: 'src/ephemeral_address_policy.rs', lines 10:4-17:5 -/
+def ephemeral_address_policy.EphemeralSendMode.from_address
+  (address : Option (Bool × Bool)) :
+  Result ephemeral_address_policy.EphemeralSendMode
+  := do
+  match address with
+  | none => ok ephemeral_address_policy.EphemeralSendMode.Chat
+  | some p =>
+    let (b, b1) := p
+    if b
+    then ok ephemeral_address_policy.EphemeralSendMode.Receiver
+    else
+      if b1
+      then ok ephemeral_address_policy.EphemeralSendMode.CallbackReply
+      else ok ephemeral_address_policy.EphemeralSendMode.EmptyParameters
+
+/-- [teloxide_utf16_verification::game_score_policy::admissible_game_score]:
+    Source: 'src/game_score_policy.rs', lines 2:0-4:1 -/
+def game_score_policy.admissible_game_score
+  (score : Std.I32) : Result Bool := do
+  ok (0#i32 <= score)
+
+/-- [teloxide_utf16_verification::get_or_default::fresh_policy]:
+    Source: 'src/get_or_default.rs', lines 25:0-27:1
+    Visibility: public -/
+def get_or_default.fresh_policy
+  {D : Type _} (corecloneCloneInst : core.clone.Clone D) (default : D) :
+  Result (D × D)
+  := do
+  let t ← corecloneCloneInst.clone default
+  ok (t, default)
+
+/-- [teloxide_utf16_verification::help_username::replace_help_username]:
+    Source: 'src/help_username.rs', lines 5:0-7:1 -/
+def help_username.replace_help_username
+  {T : Type _} (_previous : Option T) (from_me : Option T) :
+  Result (Option T)
+  := do
+  ok from_me
+
+/-- [teloxide_utf16_verification::inaccessible_message_policy::INACCESSIBLE_DATE]
+    Source: 'src/inaccessible_message_policy.rs', lines 9:0-9:44 -/
+@[global_simps, irreducible]
+def inaccessible_message_policy.INACCESSIBLE_DATE : Std.I64 := 0#i64
+
+/-- [teloxide_utf16_verification::inaccessible_message_policy::is_inaccessible]:
+    Source: 'src/inaccessible_message_policy.rs', lines 13:0-15:1 -/
+def inaccessible_message_policy.is_inaccessible
+  (timestamp : Std.I64) : Result Bool := do
+  ok (timestamp = inaccessible_message_policy.INACCESSIBLE_DATE)
+
+/-- [teloxide_utf16_verification::inmem_lease_policy::admits_leases]:
+    Source: 'src/inmem_lease_policy.rs', lines 3:0-5:1 -/
+def inmem_lease_policy.admits_leases
+  (wasm_family : Bool) (unknown_os : Bool) : Result Bool := do
+  let unknown_os1 ← if wasm_family
+                      then ok unknown_os
+                      else ok false
+  ok (¬ unknown_os1)
+
 /-- [teloxide_utf16_verification::utf16_offset::byte_offset_in]: loop 0:
     Source: 'src/utf16_offset.rs', lines 7:4-19:1 -/
 @[rust_loop]
@@ -58,7 +265,7 @@ def utf16_offset.byte_offset_in
   utf16_offset.byte_offset_in_loop boundaries utf16 0#usize high
 
 /-- [teloxide_utf16_verification::model_byte_offset_in]:
-    Source: 'src/lib.rs', lines 27:0-32:1
+    Source: 'src/lib.rs', lines 100:0-102:1
     Visibility: public -/
 def model_byte_offset_in
   (boundaries : Slice (Std.Usize × Std.Usize)) (utf16 : Std.Usize) :
@@ -90,7 +297,7 @@ def utf16_offset.byte_range_in
         | some stop => ok (some (start, stop))
 
 /-- [teloxide_utf16_verification::model_byte_range_in]:
-    Source: 'src/lib.rs', lines 39:0-45:1
+    Source: 'src/lib.rs', lines 109:0-115:1
     Visibility: public -/
 def model_byte_range_in
   (boundaries : Slice (Std.Usize × Std.Usize)) (offset : Std.Usize)
@@ -98,5 +305,1751 @@ def model_byte_range_in
   Result (Option (Std.Usize × Std.Usize))
   := do
   utf16_offset.byte_range_in boundaries offset length
+
+/-- [teloxide_utf16_verification::model_fresh_policy_u64]:
+    Source: 'src/lib.rs', lines 143:0-145:1
+    Visibility: public -/
+def model_fresh_policy_u64
+  (default : Std.U64) : Result (Std.U64 × Std.U64) := do
+  get_or_default.fresh_policy core.clone.CloneU64 default
+
+/-- [teloxide_utf16_verification::wire_policy::select_actor_shape]:
+    Source: 'src/wire_policy.rs', lines 26:0-34:1 -/
+def wire_policy.select_actor_shape
+  (user_present : Bool) (chat_present : Bool) :
+  Result wire_policy.ActorShape
+  := do
+  if chat_present
+  then ok wire_policy.ActorShape.Chat
+  else
+    if user_present
+    then ok wire_policy.ActorShape.User
+    else ok wire_policy.ActorShape.Missing
+
+/-- [teloxide_utf16_verification::model_select_actor_shape]:
+    Source: 'src/lib.rs', lines 150:0-156:1
+    Visibility: public -/
+def model_select_actor_shape
+  (user_present : Bool) (chat_present : Bool) : Result Std.U8 := do
+  let «as» ← wire_policy.select_actor_shape user_present chat_present
+  match «as» with
+  | wire_policy.ActorShape.Missing => ok 0#u8
+  | wire_policy.ActorShape.User => ok 1#u8
+  | wire_policy.ActorShape.Chat => ok 2#u8
+
+/-- [teloxide_utf16_verification::wire_policy::actor_wire_key]:
+    Source: 'src/wire_policy.rs', lines 38:0-47:1 -/
+def wire_policy.actor_wire_key
+  (context : wire_policy.ActorContext) (is_chat : Bool) :
+  Result wire_policy.ActorWireKey
+  := do
+  if is_chat
+  then
+    match context with
+    | wire_policy.ActorContext.Poll => ok wire_policy.ActorWireKey.VoterChat
+    | wire_policy.ActorContext.Reaction =>
+      ok wire_policy.ActorWireKey.ActorChat
+  else ok wire_policy.ActorWireKey.User
+
+/-- [teloxide_utf16_verification::model_actor_wire_key]:
+    Source: 'src/lib.rs', lines 161:0-172:1
+    Visibility: public -/
+def model_actor_wire_key
+  (is_poll : Bool) (is_chat : Bool) : Result Std.U8 := do
+  let context ←
+    if is_poll
+    then ok wire_policy.ActorContext.Poll
+    else ok wire_policy.ActorContext.Reaction
+  let awk ← wire_policy.actor_wire_key context is_chat
+  match awk with
+  | wire_policy.ActorWireKey.User => ok 0#u8
+  | wire_policy.ActorWireKey.VoterChat => ok 1#u8
+  | wire_policy.ActorWireKey.ActorChat => ok 2#u8
+
+/-- [teloxide_utf16_verification::message_policy::LIVE_PHOTO]
+    Source: 'src/message_policy.rs', lines 21:0-21:37 -/
+@[global_simps, irreducible] def message_policy.LIVE_PHOTO : Std.U8 := 10#u8
+
+/-- [teloxide_utf16_verification::message_policy::PHOTO]
+    Source: 'src/message_policy.rs', lines 20:0-20:31 -/
+@[global_simps, irreducible] def message_policy.PHOTO : Std.U8 := 9#u8
+
+/-- [teloxide_utf16_verification::message_policy::LOCATION]
+    Source: 'src/message_policy.rs', lines 19:0-19:34 -/
+@[global_simps, irreducible] def message_policy.LOCATION : Std.U8 := 8#u8
+
+/-- [teloxide_utf16_verification::message_policy::VENUE]
+    Source: 'src/message_policy.rs', lines 18:0-18:31 -/
+@[global_simps, irreducible] def message_policy.VENUE : Std.U8 := 7#u8
+
+/-- [teloxide_utf16_verification::message_policy::DOCUMENT]
+    Source: 'src/message_policy.rs', lines 15:0-15:34 -/
+@[global_simps, irreducible] def message_policy.DOCUMENT : Std.U8 := 4#u8
+
+/-- [teloxide_utf16_verification::message_policy::ANIMATION]
+    Source: 'src/message_policy.rs', lines 12:0-12:35 -/
+@[global_simps, irreducible] def message_policy.ANIMATION : Std.U8 := 1#u8
+
+/-- [teloxide_utf16_verification::message_policy::NO_DISCRIMINATOR]
+    Source: 'src/message_policy.rs', lines 8:0-8:42 -/
+@[global_simps, irreducible]
+def message_policy.NO_DISCRIMINATOR : Std.U8 := 0#u8
+
+/-- [teloxide_utf16_verification::message_policy::classify_candidate]:
+    Source: 'src/message_policy.rs', lines 150:0-172:1 -/
+def message_policy.classify_candidate
+  (selected : Std.U8) (conflicting : Bool) (candidate : Std.U8) :
+  Result (Std.U8 × Bool)
+  := do
+  if selected = message_policy.NO_DISCRIMINATOR
+  then ok (candidate, conflicting)
+  else
+    if candidate = selected
+    then ok (selected, conflicting)
+    else
+      if selected = message_policy.ANIMATION
+      then
+        if candidate = message_policy.DOCUMENT
+        then ok (message_policy.ANIMATION, conflicting)
+        else
+          if selected = message_policy.DOCUMENT
+          then
+            if candidate = message_policy.ANIMATION
+            then ok (message_policy.ANIMATION, conflicting)
+            else
+              if selected = message_policy.VENUE
+              then
+                if candidate = message_policy.LOCATION
+                then ok (message_policy.VENUE, conflicting)
+                else
+                  if selected = message_policy.LOCATION
+                  then
+                    if candidate = message_policy.VENUE
+                    then ok (message_policy.VENUE, conflicting)
+                    else
+                      if selected = message_policy.PHOTO
+                      then
+                        if candidate = message_policy.LIVE_PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else
+                          if selected = message_policy.LIVE_PHOTO
+                          then
+                            if candidate = message_policy.PHOTO
+                            then ok (message_policy.LIVE_PHOTO, conflicting)
+                            else ok (selected, true)
+                          else ok (selected, true)
+                      else
+                        if selected = message_policy.LIVE_PHOTO
+                        then
+                          if candidate = message_policy.PHOTO
+                          then ok (message_policy.LIVE_PHOTO, conflicting)
+                          else ok (selected, true)
+                        else ok (selected, true)
+                  else
+                    if selected = message_policy.PHOTO
+                    then
+                      if candidate = message_policy.LIVE_PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else
+                        if selected = message_policy.LIVE_PHOTO
+                        then
+                          if candidate = message_policy.PHOTO
+                          then ok (message_policy.LIVE_PHOTO, conflicting)
+                          else ok (selected, true)
+                        else ok (selected, true)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+              else
+                if selected = message_policy.LOCATION
+                then
+                  if candidate = message_policy.VENUE
+                  then ok (message_policy.VENUE, conflicting)
+                  else
+                    if selected = message_policy.PHOTO
+                    then
+                      if candidate = message_policy.LIVE_PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else
+                        if selected = message_policy.LIVE_PHOTO
+                        then
+                          if candidate = message_policy.PHOTO
+                          then ok (message_policy.LIVE_PHOTO, conflicting)
+                          else ok (selected, true)
+                        else ok (selected, true)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                else
+                  if selected = message_policy.PHOTO
+                  then
+                    if candidate = message_policy.LIVE_PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+          else
+            if selected = message_policy.VENUE
+            then
+              if candidate = message_policy.LOCATION
+              then ok (message_policy.VENUE, conflicting)
+              else
+                if selected = message_policy.LOCATION
+                then
+                  if candidate = message_policy.VENUE
+                  then ok (message_policy.VENUE, conflicting)
+                  else
+                    if selected = message_policy.PHOTO
+                    then
+                      if candidate = message_policy.LIVE_PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else
+                        if selected = message_policy.LIVE_PHOTO
+                        then
+                          if candidate = message_policy.PHOTO
+                          then ok (message_policy.LIVE_PHOTO, conflicting)
+                          else ok (selected, true)
+                        else ok (selected, true)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                else
+                  if selected = message_policy.PHOTO
+                  then
+                    if candidate = message_policy.LIVE_PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+            else
+              if selected = message_policy.LOCATION
+              then
+                if candidate = message_policy.VENUE
+                then ok (message_policy.VENUE, conflicting)
+                else
+                  if selected = message_policy.PHOTO
+                  then
+                    if candidate = message_policy.LIVE_PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+              else
+                if selected = message_policy.PHOTO
+                then
+                  if candidate = message_policy.LIVE_PHOTO
+                  then ok (message_policy.LIVE_PHOTO, conflicting)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+                else
+                  if selected = message_policy.LIVE_PHOTO
+                  then
+                    if candidate = message_policy.PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else ok (selected, true)
+                  else ok (selected, true)
+      else
+        if selected = message_policy.DOCUMENT
+        then
+          if candidate = message_policy.ANIMATION
+          then ok (message_policy.ANIMATION, conflicting)
+          else
+            if selected = message_policy.VENUE
+            then
+              if candidate = message_policy.LOCATION
+              then ok (message_policy.VENUE, conflicting)
+              else
+                if selected = message_policy.LOCATION
+                then
+                  if candidate = message_policy.VENUE
+                  then ok (message_policy.VENUE, conflicting)
+                  else
+                    if selected = message_policy.PHOTO
+                    then
+                      if candidate = message_policy.LIVE_PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else
+                        if selected = message_policy.LIVE_PHOTO
+                        then
+                          if candidate = message_policy.PHOTO
+                          then ok (message_policy.LIVE_PHOTO, conflicting)
+                          else ok (selected, true)
+                        else ok (selected, true)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                else
+                  if selected = message_policy.PHOTO
+                  then
+                    if candidate = message_policy.LIVE_PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+            else
+              if selected = message_policy.LOCATION
+              then
+                if candidate = message_policy.VENUE
+                then ok (message_policy.VENUE, conflicting)
+                else
+                  if selected = message_policy.PHOTO
+                  then
+                    if candidate = message_policy.LIVE_PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+              else
+                if selected = message_policy.PHOTO
+                then
+                  if candidate = message_policy.LIVE_PHOTO
+                  then ok (message_policy.LIVE_PHOTO, conflicting)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+                else
+                  if selected = message_policy.LIVE_PHOTO
+                  then
+                    if candidate = message_policy.PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else ok (selected, true)
+                  else ok (selected, true)
+        else
+          if selected = message_policy.VENUE
+          then
+            if candidate = message_policy.LOCATION
+            then ok (message_policy.VENUE, conflicting)
+            else
+              if selected = message_policy.LOCATION
+              then
+                if candidate = message_policy.VENUE
+                then ok (message_policy.VENUE, conflicting)
+                else
+                  if selected = message_policy.PHOTO
+                  then
+                    if candidate = message_policy.LIVE_PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+              else
+                if selected = message_policy.PHOTO
+                then
+                  if candidate = message_policy.LIVE_PHOTO
+                  then ok (message_policy.LIVE_PHOTO, conflicting)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+                else
+                  if selected = message_policy.LIVE_PHOTO
+                  then
+                    if candidate = message_policy.PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else ok (selected, true)
+                  else ok (selected, true)
+          else
+            if selected = message_policy.LOCATION
+            then
+              if candidate = message_policy.VENUE
+              then ok (message_policy.VENUE, conflicting)
+              else
+                if selected = message_policy.PHOTO
+                then
+                  if candidate = message_policy.LIVE_PHOTO
+                  then ok (message_policy.LIVE_PHOTO, conflicting)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+                else
+                  if selected = message_policy.LIVE_PHOTO
+                  then
+                    if candidate = message_policy.PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else ok (selected, true)
+                  else ok (selected, true)
+            else
+              if selected = message_policy.PHOTO
+              then
+                if candidate = message_policy.LIVE_PHOTO
+                then ok (message_policy.LIVE_PHOTO, conflicting)
+                else
+                  if selected = message_policy.LIVE_PHOTO
+                  then
+                    if candidate = message_policy.PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else ok (selected, true)
+                  else ok (selected, true)
+              else
+                if selected = message_policy.LIVE_PHOTO
+                then
+                  if candidate = message_policy.PHOTO
+                  then ok (message_policy.LIVE_PHOTO, conflicting)
+                  else ok (selected, true)
+                else ok (selected, true)
+
+/-- [teloxide_utf16_verification::message_policy::CONFLICTING_DISCRIMINATORS]
+    Source: 'src/message_policy.rs', lines 10:0-10:58 -/
+@[global_simps, irreducible]
+def message_policy.CONFLICTING_DISCRIMINATORS : Std.U8 := core.num.U8.MAX
+
+/-- [teloxide_utf16_verification::message_policy::classify_discriminators]: loop 0:
+    Source: 'src/message_policy.rs', lines 137:4-141:5 -/
+@[rust_loop]
+def message_policy.classify_discriminators_loop
+  (discriminators : Slice Std.U8) (selected : Std.U8) (conflicting : Bool)
+  (index : Std.Usize) :
+  Result (Std.U8 × Bool)
+  := do
+  let i := Slice.len discriminators
+  if index < i
+  then
+    let candidate ← Slice.index_usize discriminators index
+    let (selected1, conflicting1) ←
+      message_policy.classify_candidate selected conflicting candidate
+    let index1 ← index + 1#usize
+    message_policy.classify_discriminators_loop discriminators selected1
+      conflicting1 index1
+  else ok (selected, conflicting)
+partial_fixpoint
+
+/-- [teloxide_utf16_verification::message_policy::classify_discriminators]:
+    Source: 'src/message_policy.rs', lines 132:0-148:1 -/
+def message_policy.classify_discriminators
+  (discriminators : Slice Std.U8) : Result Std.U8 := do
+  let (selected, conflicting) ←
+    message_policy.classify_discriminators_loop discriminators
+      message_policy.NO_DISCRIMINATOR false 0#usize
+  if conflicting
+  then ok message_policy.CONFLICTING_DISCRIMINATORS
+  else
+    if selected = message_policy.CONFLICTING_DISCRIMINATORS
+    then ok message_policy.CONFLICTING_DISCRIMINATORS
+    else ok selected
+
+/-- [teloxide_utf16_verification::model_classify_message_discriminators]:
+    Source: 'src/lib.rs', lines 177:0-179:1
+    Visibility: public -/
+def model_classify_message_discriminators
+  (discriminators : Slice Std.U8) : Result Std.U8 := do
+  message_policy.classify_discriminators discriminators
+
+/-- [teloxide_utf16_verification::message_policy::TEXT]
+    Source: 'src/message_policy.rs', lines 28:0-28:31 -/
+@[global_simps, irreducible] def message_policy.TEXT : Std.U8 := 17#u8
+
+/-- [teloxide_utf16_verification::message_policy::field_is_owned]:
+    Source: 'src/message_policy.rs', lines 180:0-220:1 -/
+def message_policy.field_is_owned
+  (selected : Std.U8) (field : Std.U8) : Result Bool := do
+  if selected = field
+  then ok true
+  else
+    let b ←
+      match selected with
+      | 1#uscalar => match field with
+                     | 4#uscalar => ok true
+                     | _ => ok false
+      | 4#uscalar => match field with
+                     | 1#uscalar => ok true
+                     | _ => ok false
+      | 7#uscalar => match field with
+                     | 8#uscalar => ok true
+                     | _ => ok false
+      | 8#uscalar => match field with
+                     | 7#uscalar => ok true
+                     | _ => ok false
+      | 9#uscalar => match field with
+                     | 10#uscalar => ok true
+                     | _ => ok false
+      | 10#uscalar => match field with
+                      | 9#uscalar => ok true
+                      | _ => ok false
+      | _ => ok false
+    if b
+    then ok true
+    else
+      match field with
+      | 100#uscalar =>
+        match selected with
+        | 1#uscalar => ok true
+        | 2#uscalar => ok true
+        | 4#uscalar => ok true
+        | 5#uscalar => ok true
+        | 9#uscalar => ok true
+        | 10#uscalar => ok true
+        | 12#uscalar => ok true
+        | 18#uscalar => ok true
+        | 20#uscalar => ok true
+        | _ => ok false
+      | 101#uscalar =>
+        match selected with
+        | 1#uscalar => ok true
+        | 2#uscalar => ok true
+        | 4#uscalar => ok true
+        | 5#uscalar => ok true
+        | 9#uscalar => ok true
+        | 10#uscalar => ok true
+        | 12#uscalar => ok true
+        | 18#uscalar => ok true
+        | 20#uscalar => ok true
+        | _ => ok false
+      | 102#uscalar => ok (selected = message_policy.TEXT)
+      | 103#uscalar => ok (selected = message_policy.TEXT)
+      | 104#uscalar =>
+        match selected with
+        | 2#uscalar => ok true
+        | 4#uscalar => ok true
+        | 9#uscalar => ok true
+        | 10#uscalar => ok true
+        | 18#uscalar => ok true
+        | _ => ok false
+      | 105#uscalar =>
+        match selected with
+        | 1#uscalar => ok true
+        | 5#uscalar => ok true
+        | 9#uscalar => ok true
+        | 10#uscalar => ok true
+        | 12#uscalar => ok true
+        | 18#uscalar => ok true
+        | _ => ok false
+      | 106#uscalar =>
+        match selected with
+        | 1#uscalar => ok true
+        | 9#uscalar => ok true
+        | 10#uscalar => ok true
+        | 18#uscalar => ok true
+        | _ => ok false
+      | _ => ok false
+
+/-- [teloxide_utf16_verification::model_message_field_is_owned]:
+    Source: 'src/lib.rs', lines 184:0-186:1
+    Visibility: public -/
+def model_message_field_is_owned
+  (selected : Std.U8) (field : Std.U8) : Result Bool := do
+  message_policy.field_is_owned selected field
+
+/-- [teloxide_utf16_verification::message_policy::select_input_content_shape]: loop 0:
+    Source: 'src/message_policy.rs', lines 57:4-77:1 -/
+@[rust_loop]
+def message_policy.select_input_content_shape_loop
+  (shapes : Slice Bool) (selected : Std.U8) (index : Std.Usize) :
+  Result Std.U8
+  := do
+  let i := Slice.len shapes
+  if index < i
+  then
+    let b ← Slice.index_usize shapes index
+    if b
+    then
+      if selected != message_policy.NO_DISCRIMINATOR
+      then ok message_policy.CONFLICTING_DISCRIMINATORS
+      else
+        let selected1 ←
+          match index.val with
+          | 0 => ok 1#u8
+          | 1 => ok 2#u8
+          | 2 => ok 3#u8
+          | 3 => ok 4#u8
+          | 4 => ok 5#u8
+          | 5 => ok 6#u8
+          | 6 => ok 7#u8
+          | 7 => ok 8#u8
+          | _ => ok message_policy.CONFLICTING_DISCRIMINATORS
+        let index1 ← index + 1#usize
+        message_policy.select_input_content_shape_loop shapes selected1 index1
+    else
+      let index1 ← index + 1#usize
+      message_policy.select_input_content_shape_loop shapes selected index1
+  else ok selected
+partial_fixpoint
+
+/-- [teloxide_utf16_verification::message_policy::select_input_content_shape]:
+    Source: 'src/message_policy.rs', lines 50:0-77:1 -/
+def message_policy.select_input_content_shape
+  (shapes : Slice Bool) : Result Std.U8 := do
+  let i := Slice.len shapes
+  if i != 8#usize
+  then ok message_policy.CONFLICTING_DISCRIMINATORS
+  else
+    message_policy.select_input_content_shape_loop shapes
+      message_policy.NO_DISCRIMINATOR 0#usize
+
+/-- [teloxide_utf16_verification::model_select_input_content_shape]:
+    Source: 'src/lib.rs', lines 191:0-193:1
+    Visibility: public -/
+def model_select_input_content_shape
+  (shapes : Slice Bool) : Result Std.U8 := do
+  message_policy.select_input_content_shape shapes
+
+/-- [teloxide_utf16_verification::message_policy::should_attempt_json_number_reconstruction]:
+    Source: 'src/message_policy.rs', lines 85:0-90:1 -/
+def message_policy.should_attempt_json_number_reconstruction
+  (human_readable : Bool) (member_count : Std.Usize) : Result Bool := do
+  if human_readable
+  then ok (member_count = 1#usize)
+  else ok false
+
+/-- [teloxide_utf16_verification::model_json_number_reconstruction]:
+    Source: 'src/lib.rs', lines 198:0-200:1
+    Visibility: public -/
+def model_json_number_reconstruction
+  (human_readable : Bool) (member_count : Std.Usize) : Result Bool := do
+  message_policy.should_attempt_json_number_reconstruction human_readable
+    member_count
+
+/-- [teloxide_utf16_verification::message_policy::discriminator_slot]:
+    Source: 'src/message_policy.rs', lines 103:0-109:1 -/
+def message_policy.discriminator_slot
+  (buffer_len : Std.Usize) (count : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  if count < buffer_len
+  then ok (some count)
+  else ok none
+
+/-- [teloxide_utf16_verification::model_discriminator_slot]:
+    Source: 'src/lib.rs', lines 205:0-207:1
+    Visibility: public -/
+def model_discriminator_slot
+  (buffer_len : Std.Usize) (count : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  message_policy.discriminator_slot buffer_len count
+
+/-- [teloxide_utf16_verification::update_id_state_from_code]:
+    Source: 'src/lib.rs', lines 212:0-220:1 -/
+def update_id_state_from_code
+  (code : Std.U8) (value : Std.U32) : Result update_policy.UpdateIdState := do
+  if code = 0#u8
+  then ok update_policy.UpdateIdState.Missing
+  else
+    if code = 1#u8
+    then ok (update_policy.UpdateIdState.Unique value)
+    else ok update_policy.UpdateIdState.Duplicate
+
+/-- [teloxide_utf16_verification::update_id_state_code]:
+    Source: 'src/lib.rs', lines 222:0-228:1 -/
+def update_id_state_code
+  (state : update_policy.UpdateIdState) : Result Std.U8 := do
+  match state with
+  | update_policy.UpdateIdState.Missing => ok 0#u8
+  | update_policy.UpdateIdState.Unique _ => ok 1#u8
+  | update_policy.UpdateIdState.Duplicate => ok 2#u8
+
+/-- [teloxide_utf16_verification::stored_update_kind_from_code]:
+    Source: 'src/lib.rs', lines 230:0-238:1 -/
+def stored_update_kind_from_code
+  (code : Std.U8) : Result update_policy.StoredUpdateWireKind := do
+  if code = 0#u8
+  then ok update_policy.StoredUpdateWireKind.Update
+  else
+    if code = 1#u8
+    then ok update_policy.StoredUpdateWireKind.Quarantined
+    else ok update_policy.StoredUpdateWireKind.Other
+
+/-- [teloxide_utf16_verification::stored_update_action_code]:
+    Source: 'src/lib.rs', lines 240:0-246:1 -/
+def stored_update_action_code
+  (action : update_policy.StoredUpdateAction) : Result Std.U8 := do
+  match action with
+  | update_policy.StoredUpdateAction.DecodeUpdate => ok 0#u8
+  | update_policy.StoredUpdateAction.DecodeQuarantined => ok 1#u8
+  | update_policy.StoredUpdateAction.Reject => ok 2#u8
+
+/-- [teloxide_utf16_verification::update_policy::update_id_may_be_set]:
+    Source: 'src/update_policy.rs', lines 15:0-17:1 -/
+def update_policy.update_id_may_be_set
+  (state : update_policy.UpdateIdState) : Result Bool := do
+  match state with
+  | update_policy.UpdateIdState.Missing => ok true
+  | update_policy.UpdateIdState.Unique _ => ok false
+  | update_policy.UpdateIdState.Duplicate => ok false
+
+/-- [teloxide_utf16_verification::model_update_id_may_be_set]:
+    Source: 'src/lib.rs', lines 251:0-253:1
+    Visibility: public -/
+def model_update_id_may_be_set (state : Std.U8) : Result Bool := do
+  let uis ← update_id_state_from_code state 0#u32
+  update_policy.update_id_may_be_set uis
+
+/-- [teloxide_utf16_verification::update_policy::observe_update_id]:
+    Source: 'src/update_policy.rs', lines 20:0-25:1 -/
+def update_policy.observe_update_id
+  (state : update_policy.UpdateIdState) (value : Std.U32) :
+  Result update_policy.UpdateIdState
+  := do
+  match state with
+  | update_policy.UpdateIdState.Missing =>
+    ok (update_policy.UpdateIdState.Unique value)
+  | update_policy.UpdateIdState.Unique _ =>
+    ok update_policy.UpdateIdState.Duplicate
+  | update_policy.UpdateIdState.Duplicate =>
+    ok update_policy.UpdateIdState.Duplicate
+
+/-- [teloxide_utf16_verification::model_observe_update_id]:
+    Source: 'src/lib.rs', lines 258:0-263:1
+    Visibility: public -/
+def model_observe_update_id
+  (state : Std.U8) (value : Std.U32) : Result Std.U8 := do
+  let uis ← update_id_state_from_code state value
+  let uis1 ← update_policy.observe_update_id uis value
+  update_id_state_code uis1
+
+/-- [teloxide_utf16_verification::update_policy::update_id_value]:
+    Source: 'src/update_policy.rs', lines 28:0-33:1 -/
+def update_policy.update_id_value
+  (state : update_policy.UpdateIdState) : Result (Option Std.U32) := do
+  match state with
+  | update_policy.UpdateIdState.Missing => ok none
+  | update_policy.UpdateIdState.Unique value => ok (some value)
+  | update_policy.UpdateIdState.Duplicate => ok none
+
+/-- [teloxide_utf16_verification::model_update_id_value]:
+    Source: 'src/lib.rs', lines 268:0-270:1
+    Visibility: public -/
+def model_update_id_value
+  (state : Std.U8) (value : Std.U32) : Result (Option Std.U32) := do
+  let uis ← update_id_state_from_code state value
+  update_policy.update_id_value uis
+
+/-- [teloxide_utf16_verification::update_policy::stored_update_action]:
+    Source: 'src/update_policy.rs', lines 57:0-79:1 -/
+def update_policy.stored_update_action
+  (header_valid : Bool) (kind : update_policy.StoredUpdateWireKind)
+  (has_update : Bool) (has_update_id : Bool) (has_raw : Bool) :
+  Result update_policy.StoredUpdateAction
+  := do
+  if header_valid
+  then
+    match kind with
+    | update_policy.StoredUpdateWireKind.Update =>
+      if has_update
+      then
+        if has_update_id
+        then ok update_policy.StoredUpdateAction.Reject
+        else
+          if has_raw
+          then ok update_policy.StoredUpdateAction.Reject
+          else ok update_policy.StoredUpdateAction.DecodeUpdate
+      else ok update_policy.StoredUpdateAction.Reject
+    | update_policy.StoredUpdateWireKind.Quarantined =>
+      if has_update
+      then ok update_policy.StoredUpdateAction.Reject
+      else
+        if has_update_id
+        then
+          if has_raw
+          then ok update_policy.StoredUpdateAction.DecodeQuarantined
+          else ok update_policy.StoredUpdateAction.Reject
+        else ok update_policy.StoredUpdateAction.Reject
+    | update_policy.StoredUpdateWireKind.Other =>
+      ok update_policy.StoredUpdateAction.Reject
+  else ok update_policy.StoredUpdateAction.Reject
+
+/-- [teloxide_utf16_verification::model_stored_update_action]:
+    Source: 'src/lib.rs', lines 275:0-289:1
+    Visibility: public -/
+def model_stored_update_action
+  (header_valid : Bool) (kind : Std.U8) (has_update : Bool)
+  (has_update_id : Bool) (has_raw : Bool) :
+  Result Std.U8
+  := do
+  let suwk ← stored_update_kind_from_code kind
+  let sua ←
+    update_policy.stored_update_action header_valid suwk has_update
+      has_update_id has_raw
+  stored_update_action_code sua
+
+/-- [teloxide_utf16_verification::update_policy::quarantine_ids_match]:
+    Source: 'src/update_policy.rs', lines 82:0-84:1 -/
+def update_policy.quarantine_ids_match
+  (stored_id : Std.U32) (payload_id : Std.U32) : Result Bool := do
+  ok (stored_id = payload_id)
+
+/-- [teloxide_utf16_verification::model_quarantine_ids_match]:
+    Source: 'src/lib.rs', lines 294:0-296:1
+    Visibility: public -/
+def model_quarantine_ids_match
+  (stored_id : Std.U32) (payload_id : Std.U32) : Result Bool := do
+  update_policy.quarantine_ids_match stored_id payload_id
+
+/-- [teloxide_utf16_verification::markdown_link_policy::link_url_escape]:
+    Source: 'src/markdown_link_policy.rs', lines 2:0-4:1 -/
+def markdown_link_policy.link_url_escape (byte : Std.U8) : Result Bool := do
+  match byte with
+  | 96#uscalar => ok true
+  | 41#uscalar => ok true
+  | 92#uscalar => ok true
+  | _ => ok false
+
+/-- [teloxide_utf16_verification::model_link_url_escape]:
+    Source: 'src/lib.rs', lines 313:0-315:1
+    Visibility: public -/
+def model_link_url_escape (byte : Std.U8) : Result Bool := do
+  markdown_link_policy.link_url_escape byte
+
+/-- [teloxide_utf16_verification::renderer_tag_order::shared_edge_order]:
+    Source: 'src/renderer_tag_order.rs', lines 5:0-27:1 -/
+def renderer_tag_order.shared_edge_order
+  (left_extent : Std.Usize) (right_extent : Std.Usize) (left_index : Std.Usize)
+  (right_index : Std.Usize) (closing : Bool) :
+  Result Ordering
+  := do
+  if left_extent > right_extent
+  then ok Ordering.lt
+  else
+    if left_extent < right_extent
+    then ok Ordering.gt
+    else
+      let (left, right) ←
+        if closing
+        then ok (right_index, left_index)
+        else ok (left_index, right_index)
+      if left < right
+      then ok Ordering.lt
+      else if left > right
+           then ok Ordering.gt
+           else ok Ordering.eq
+
+/-- [teloxide_utf16_verification::model_renderer_shared_edge_precedes]:
+    Source: 'src/lib.rs', lines 333:0-350:1
+    Visibility: public -/
+def model_renderer_shared_edge_precedes
+  (left_extent : Std.Usize) (right_extent : Std.Usize) (left_index : Std.Usize)
+  (right_index : Std.Usize) (closing : Bool) :
+  Result Bool
+  := do
+  let o ←
+    renderer_tag_order.shared_edge_order left_extent right_extent left_index
+      right_index closing
+  match o with
+  | Ordering.lt => ok true
+  | Ordering.eq => ok false
+  | Ordering.gt => ok false
+
+/-- [teloxide_utf16_verification::parse_mode_policy::should_apply_default]:
+    Source: 'src/parse_mode_policy.rs', lines 4:0-6:1 -/
+def parse_mode_policy.should_apply_default
+  (has_entities : Bool) (has_mode : Bool) : Result Bool := do
+  if has_entities
+  then ok false
+  else ok (¬ has_mode)
+
+/-- [teloxide_utf16_verification::model_should_apply_default]:
+    Source: 'src/lib.rs', lines 366:0-368:1
+    Visibility: public -/
+def model_should_apply_default
+  (has_entities : Bool) (has_mode : Bool) : Result Bool := do
+  parse_mode_policy.should_apply_default has_entities has_mode
+
+/-- [teloxide_utf16_verification::multipart_policy::EMPTY_JSON_OBJECT]
+    Source: 'src/multipart_policy.rs', lines 2:0-2:53 -/
+@[global_simps, irreducible]
+def multipart_policy.EMPTY_JSON_OBJECT : Array Std.U8 2#usize :=
+  Array.make 2#usize [ 123#u8, 125#u8 ]
+
+/-- [teloxide_utf16_verification::model_empty_json_object]:
+    Source: 'src/lib.rs', lines 387:0-389:1
+    Visibility: public -/
+def model_empty_json_object : Result (Array Std.U8 2#usize) := do
+  ok multipart_policy.EMPTY_JSON_OBJECT
+
+/-- [teloxide_utf16_verification::multipart_policy::keep_attachment_name]:
+    Source: 'src/multipart_policy.rs', lines 18:0-20:1 -/
+def multipart_policy.keep_attachment_name
+  (has_capacity : Bool) (already_seen : Bool) : Result Bool := do
+  if has_capacity
+  then ok (¬ already_seen)
+  else ok false
+
+/-- [teloxide_utf16_verification::model_keep_attachment_name]:
+    Source: 'src/lib.rs', lines 402:0-404:1
+    Visibility: public -/
+def model_keep_attachment_name
+  (has_capacity : Bool) (already_seen : Bool) : Result Bool := do
+  multipart_policy.keep_attachment_name has_capacity already_seen
+
+/-- [teloxide_utf16_verification::model_ephemeral_address]:
+    Source: 'src/lib.rs', lines 421:0-429:1
+    Visibility: public -/
+def model_ephemeral_address
+  (address : Option (Bool × Bool)) : Result Std.U8 := do
+  let esm ← ephemeral_address_policy.EphemeralSendMode.from_address address
+  match esm with
+  | ephemeral_address_policy.EphemeralSendMode.Chat => ok 0#u8
+  | ephemeral_address_policy.EphemeralSendMode.EmptyParameters => ok 1#u8
+  | ephemeral_address_policy.EphemeralSendMode.CallbackReply => ok 2#u8
+  | ephemeral_address_policy.EphemeralSendMode.Receiver => ok 3#u8
+
+/-- [teloxide_utf16_verification::sqlite_path_policy::classify_sqlite_path]:
+    Source: 'src/sqlite_path_policy.rs', lines 8:0-31:1 -/
+def sqlite_path_policy.classify_sqlite_path
+  (path : Slice Std.U8) : Result sqlite_path_policy.SqlitePathKind := do
+  let i := Slice.len path
+  if i = 8#usize
+  then
+    let i1 ← Slice.index_usize path 0#usize
+    if i1 = 58#u8
+    then
+      let i2 ← Slice.index_usize path 1#usize
+      if i2 = 109#u8
+      then
+        let i3 ← Slice.index_usize path 2#usize
+        if i3 = 101#u8
+        then
+          let i4 ← Slice.index_usize path 3#usize
+          if i4 = 109#u8
+          then
+            let i5 ← Slice.index_usize path 4#usize
+            if i5 = 111#u8
+            then
+              let i6 ← Slice.index_usize path 5#usize
+              if i6 = 114#u8
+              then
+                let i7 ← Slice.index_usize path 6#usize
+                if i7 = 121#u8
+                then
+                  let i8 ← Slice.index_usize path 7#usize
+                  if i8 = 58#u8
+                  then ok sqlite_path_policy.SqlitePathKind.Memory
+                  else
+                    let i9 := Slice.len path
+                    if i9 >= 5#usize
+                    then
+                      if i1 = 102#u8
+                      then
+                        if i2 = 105#u8
+                        then
+                          if i3 = 108#u8
+                          then
+                            if i4 = 101#u8
+                            then
+                              if i5 = 58#u8
+                              then
+                                ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                              else ok sqlite_path_policy.SqlitePathKind.Literal
+                            else ok sqlite_path_policy.SqlitePathKind.Literal
+                          else ok sqlite_path_policy.SqlitePathKind.Literal
+                        else ok sqlite_path_policy.SqlitePathKind.Literal
+                      else ok sqlite_path_policy.SqlitePathKind.Literal
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                else
+                  let i8 := Slice.len path
+                  if i8 >= 5#usize
+                  then
+                    if i1 = 102#u8
+                    then
+                      if i2 = 105#u8
+                      then
+                        if i3 = 108#u8
+                        then
+                          if i4 = 101#u8
+                          then
+                            if i5 = 58#u8
+                            then
+                              ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                            else ok sqlite_path_policy.SqlitePathKind.Literal
+                          else ok sqlite_path_policy.SqlitePathKind.Literal
+                        else ok sqlite_path_policy.SqlitePathKind.Literal
+                      else ok sqlite_path_policy.SqlitePathKind.Literal
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+              else
+                let i7 := Slice.len path
+                if i7 >= 5#usize
+                then
+                  if i1 = 102#u8
+                  then
+                    if i2 = 105#u8
+                    then
+                      if i3 = 108#u8
+                      then
+                        if i4 = 101#u8
+                        then
+                          if i5 = 58#u8
+                          then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                          else ok sqlite_path_policy.SqlitePathKind.Literal
+                        else ok sqlite_path_policy.SqlitePathKind.Literal
+                      else ok sqlite_path_policy.SqlitePathKind.Literal
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+            else
+              let i6 := Slice.len path
+              if i6 >= 5#usize
+              then
+                if i1 = 102#u8
+                then
+                  if i2 = 105#u8
+                  then
+                    if i3 = 108#u8
+                    then
+                      if i4 = 101#u8
+                      then
+                        if i5 = 58#u8
+                        then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                        else ok sqlite_path_policy.SqlitePathKind.Literal
+                      else ok sqlite_path_policy.SqlitePathKind.Literal
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+          else
+            let i5 := Slice.len path
+            if i5 >= 5#usize
+            then
+              if i1 = 102#u8
+              then
+                if i2 = 105#u8
+                then
+                  if i3 = 108#u8
+                  then
+                    if i4 = 101#u8
+                    then
+                      let i6 ← Slice.index_usize path 4#usize
+                      if i6 = 58#u8
+                      then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                      else ok sqlite_path_policy.SqlitePathKind.Literal
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+            else ok sqlite_path_policy.SqlitePathKind.Literal
+        else
+          let i4 := Slice.len path
+          if i4 >= 5#usize
+          then
+            if i1 = 102#u8
+            then
+              if i2 = 105#u8
+              then
+                if i3 = 108#u8
+                then
+                  let i5 ← Slice.index_usize path 3#usize
+                  if i5 = 101#u8
+                  then
+                    let i6 ← Slice.index_usize path 4#usize
+                    if i6 = 58#u8
+                    then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+            else ok sqlite_path_policy.SqlitePathKind.Literal
+          else ok sqlite_path_policy.SqlitePathKind.Literal
+      else
+        let i3 := Slice.len path
+        if i3 >= 5#usize
+        then
+          if i1 = 102#u8
+          then
+            if i2 = 105#u8
+            then
+              let i4 ← Slice.index_usize path 2#usize
+              if i4 = 108#u8
+              then
+                let i5 ← Slice.index_usize path 3#usize
+                if i5 = 101#u8
+                then
+                  let i6 ← Slice.index_usize path 4#usize
+                  if i6 = 58#u8
+                  then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+            else ok sqlite_path_policy.SqlitePathKind.Literal
+          else ok sqlite_path_policy.SqlitePathKind.Literal
+        else ok sqlite_path_policy.SqlitePathKind.Literal
+    else
+      let i2 := Slice.len path
+      if i2 >= 5#usize
+      then
+        if i1 = 102#u8
+        then
+          let i3 ← Slice.index_usize path 1#usize
+          if i3 = 105#u8
+          then
+            let i4 ← Slice.index_usize path 2#usize
+            if i4 = 108#u8
+            then
+              let i5 ← Slice.index_usize path 3#usize
+              if i5 = 101#u8
+              then
+                let i6 ← Slice.index_usize path 4#usize
+                if i6 = 58#u8
+                then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+            else ok sqlite_path_policy.SqlitePathKind.Literal
+          else ok sqlite_path_policy.SqlitePathKind.Literal
+        else ok sqlite_path_policy.SqlitePathKind.Literal
+      else ok sqlite_path_policy.SqlitePathKind.Literal
+  else
+    let i1 := Slice.len path
+    if i1 >= 5#usize
+    then
+      let i2 ← Slice.index_usize path 0#usize
+      if i2 = 102#u8
+      then
+        let i3 ← Slice.index_usize path 1#usize
+        if i3 = 105#u8
+        then
+          let i4 ← Slice.index_usize path 2#usize
+          if i4 = 108#u8
+          then
+            let i5 ← Slice.index_usize path 3#usize
+            if i5 = 101#u8
+            then
+              let i6 ← Slice.index_usize path 4#usize
+              if i6 = 58#u8
+              then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+            else ok sqlite_path_policy.SqlitePathKind.Literal
+          else ok sqlite_path_policy.SqlitePathKind.Literal
+        else ok sqlite_path_policy.SqlitePathKind.Literal
+      else ok sqlite_path_policy.SqlitePathKind.Literal
+    else ok sqlite_path_policy.SqlitePathKind.Literal
+
+/-- [teloxide_utf16_verification::model_sqlite_path]:
+    Source: 'src/lib.rs', lines 450:0-457:1
+    Visibility: public -/
+def model_sqlite_path (path : Slice Std.U8) : Result Std.U8 := do
+  let spk ← sqlite_path_policy.classify_sqlite_path path
+  match spk with
+  | sqlite_path_policy.SqlitePathKind.Memory => ok 0#u8
+  | sqlite_path_policy.SqlitePathKind.FilePrefix => ok 1#u8
+  | sqlite_path_policy.SqlitePathKind.Literal => ok 2#u8
+
+/-- [teloxide_utf16_verification::message_link_policy::ordinary_link_markers]:
+    Source: 'src/message_link_policy.rs', lines 5:0-7:1 -/
+def message_link_policy.ordinary_link_markers
+  (has_ephemeral_id : Bool) (has_receiver : Bool) : Result Bool := do
+  if has_ephemeral_id
+  then ok false
+  else ok (¬ has_receiver)
+
+/-- [teloxide_utf16_verification::message_link_policy::positive_link_id]:
+    Source: 'src/message_link_policy.rs', lines 1:0-3:1 -/
+def message_link_policy.positive_link_id (id : Std.I32) : Result Bool := do
+  ok (id > 0#i32)
+
+/-- [teloxide_utf16_verification::model_message_link]:
+    Source: 'src/lib.rs', lines 476:0-479:1
+    Visibility: public -/
+def model_message_link
+  (id : Std.I32) (ephemeral : Bool) (receiver : Bool) : Result Bool := do
+  let b ← message_link_policy.ordinary_link_markers ephemeral receiver
+  if b
+  then message_link_policy.positive_link_id id
+  else ok false
+
+/-- [teloxide_utf16_verification::pre_fence::pre_close_bytes]:
+    Source: 'src/pre_fence.rs', lines 2:0-5:1 -/
+def pre_fence.pre_close_bytes : Result (Array Std.U8 3#usize) := do
+  ok (Array.make 3#usize [ 96#u8, 96#u8, 96#u8 ])
+
+/-- [teloxide_utf16_verification::model_pre_close]:
+    Source: 'src/lib.rs', lines 497:0-499:1
+    Visibility: public -/
+def model_pre_close : Result (Array Std.U8 3#usize) := do
+  pre_fence.pre_close_bytes
+
+/-- [teloxide_utf16_verification::model_custom_emoji_open]:
+    Source: 'src/lib.rs', lines 517:0-519:1
+    Visibility: public -/
+def model_custom_emoji_open : Result (Array Std.U8 2#usize) := do
+  ok custom_emoji_policy.CUSTOM_EMOJI_OPEN_BYTES
+
+/-- [teloxide_utf16_verification::markdown_separator_policy::italic_needs_separator]:
+    Source: 'src/markdown_separator_policy.rs', lines 1:0-3:1 -/
+def markdown_separator_policy.italic_needs_separator
+  (bytes : Slice Std.U8) : Result Bool := do
+  let i := Slice.len bytes
+  if i >= 2#usize
+  then
+    let i1 ← Slice.index_usize bytes 0#usize
+    if i1 = 95#u8
+    then let i2 ← Slice.index_usize bytes 1#usize
+         ok (i2 = 95#u8)
+    else ok false
+  else ok false
+
+/-- [teloxide_utf16_verification::model_markdown_italic_needs_separator]:
+    Source: 'src/lib.rs', lines 538:0-540:1
+    Visibility: public -/
+def model_markdown_italic_needs_separator
+  (input : Slice Std.U8) : Result Bool := do
+  markdown_separator_policy.italic_needs_separator input
+
+/-- [teloxide_utf16_verification::markdown_separator_policy::underline_needs_separator]: loop 0:
+    Source: 'src/markdown_separator_policy.rs', lines 13:4-16:5 -/
+@[rust_loop]
+def markdown_separator_policy.underline_needs_separator_loop
+  (bytes : Slice Std.U8) (slash_odd : Bool) (remaining : Std.Usize) :
+  Result Bool
+  := do
+  if remaining > 0#usize
+  then
+    let i ← remaining - 1#usize
+    let i1 ← Slice.index_usize bytes i
+    if i1 = 92#u8
+    then
+      markdown_separator_policy.underline_needs_separator_loop bytes (¬
+        slash_odd) i
+    else ok slash_odd
+  else ok slash_odd
+partial_fixpoint
+
+/-- [teloxide_utf16_verification::markdown_separator_policy::underline_needs_separator]:
+    Source: 'src/markdown_separator_policy.rs', lines 5:0-18:1 -/
+def markdown_separator_policy.underline_needs_separator
+  (bytes : Slice Std.U8) : Result Bool := do
+  let len := Slice.len bytes
+  if len = 0#usize
+  then ok false
+  else
+    let i ← len - 1#usize
+    let i1 ← Slice.index_usize bytes i
+    if i1 != 95#u8
+    then ok false
+    else
+      let slash_odd ←
+        markdown_separator_policy.underline_needs_separator_loop bytes false i
+      ok (¬ slash_odd)
+
+/-- [teloxide_utf16_verification::model_markdown_underline_needs_separator]:
+    Source: 'src/lib.rs', lines 543:0-545:1
+    Visibility: public -/
+def model_markdown_underline_needs_separator
+  (input : Slice Std.U8) : Result Bool := do
+  markdown_separator_policy.underline_needs_separator input
+
+/-- [teloxide_utf16_verification::model_registration_name]:
+    Source: 'src/lib.rs', lines 563:0-565:1
+    Visibility: public -/
+def model_registration_name (pfx : Str) (nm : String) : Result String := do
+  command_name.registration_name pfx nm
+
+/-- [teloxide_utf16_verification::star_offset::advance_star_transaction_offset]:
+    Source: 'src/star_offset.rs', lines 1:0-6:1 -/
+def star_offset.advance_star_transaction_offset
+  (offset : Std.U32) (page_len : Std.Usize) : Result (Option Std.U32) := do
+  let r ←
+    core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from page_len
+  match r with
+  | core.result.Result.Ok page_len1 => ok (U32.checked_add offset page_len1)
+  | core.result.Result.Err _ => ok none
+
+/-- [teloxide_utf16_verification::model_star_offset]:
+    Source: 'src/lib.rs', lines 586:0-588:1
+    Visibility: public -/
+def model_star_offset
+  (offset : Std.U32) (page_len : Std.Usize) : Result (Option Std.U32) := do
+  star_offset.advance_star_transaction_offset offset page_len
+
+/-- [teloxide_utf16_verification::model_chat_permissions]:
+    Source: 'src/lib.rs', lines 603:0-613:1
+    Visibility: public -/
+def model_chat_permissions
+  (pin : Bool) (send : Bool) (topics : Option Bool) (reactions : Option Bool)
+  (edit_tag : Option Bool) :
+  Result (Bool × (Bool × Bool))
+  := do
+  let (topics1, reactions1, edit_tag1) ←
+    chat_permissions_inheritance.inherit_permissions pin send topics reactions
+      edit_tag
+  ok (topics1, (reactions1, edit_tag1))
+
+/-- [teloxide_utf16_verification::model_replace_help_username]:
+    Source: 'src/lib.rs', lines 630:0-635:1
+    Visibility: public -/
+def model_replace_help_username
+  (previous : Option String) (from_me : Option String) :
+  Result (Option String)
+  := do
+  help_username.replace_help_username previous from_me
+
+/-- [teloxide_utf16_verification::polling_subscription::after_response]:
+    Source: 'src/polling_subscription.rs', lines 4:0-10:1 -/
+def polling_subscription.after_response
+  {T : Type _} (pending : Option T) (succeeded : Bool) (stopping : Bool) :
+  Result (Option T)
+  := do
+  if stopping
+  then ok pending
+  else if succeeded
+       then ok none
+       else ok pending
+
+/-- [teloxide_utf16_verification::model_polling_subscription]:
+    Source: 'src/lib.rs', lines 655:0-661:1
+    Visibility: public -/
+def model_polling_subscription
+  (pending : Option Std.U64) (succeeded : Bool) (stopping : Bool) :
+  Result (Option Std.U64)
+  := do
+  polling_subscription.after_response pending succeeded stopping
+
+/-- [teloxide_utf16_verification::polling_subscription::after_drop_attempt]:
+    Source: 'src/polling_subscription.rs', lines 17:0-27:1 -/
+def polling_subscription.after_drop_attempt
+  (consumed : Bool) (initial_drop : Bool) (explicitly_rejected : Bool) :
+  Result Bool
+  := do
+  if initial_drop
+  then ok (¬ explicitly_rejected)
+  else ok consumed
+
+/-- [teloxide_utf16_verification::model_polling_drop_attempt]:
+    Source: 'src/lib.rs', lines 664:0-670:1
+    Visibility: public -/
+def model_polling_drop_attempt
+  (consumed : Bool) (initial_drop : Bool) (explicitly_rejected : Bool) :
+  Result Bool
+  := do
+  polling_subscription.after_drop_attempt consumed initial_drop
+    explicitly_rejected
+
+/-- [teloxide_utf16_verification::renderer_literal_policy::markdown_reserved]:
+    Source: 'src/renderer_literal_policy.rs', lines 3:0-25:1 -/
+def renderer_literal_policy.markdown_reserved
+  (scalar : Std.U32) : Result Bool := do
+  match scalar with
+  | 33#uscalar => ok true
+  | 35#uscalar => ok true
+  | 40#uscalar => ok true
+  | 41#uscalar => ok true
+  | 42#uscalar => ok true
+  | 43#uscalar => ok true
+  | 45#uscalar => ok true
+  | 46#uscalar => ok true
+  | 61#uscalar => ok true
+  | 62#uscalar => ok true
+  | 91#uscalar => ok true
+  | 92#uscalar => ok true
+  | 93#uscalar => ok true
+  | 95#uscalar => ok true
+  | 96#uscalar => ok true
+  | 123#uscalar => ok true
+  | 124#uscalar => ok true
+  | 125#uscalar => ok true
+  | 126#uscalar => ok true
+  | _ => ok false
+
+/-- [teloxide_utf16_verification::model_renderer_markdown_reserved]:
+    Source: 'src/lib.rs', lines 694:0-696:1
+    Visibility: public -/
+def model_renderer_markdown_reserved (scalar : Std.U32) : Result Bool := do
+  renderer_literal_policy.markdown_reserved scalar
+
+/-- [teloxide_utf16_verification::renderer_literal_policy::html_escape_kind]:
+    Source: 'src/renderer_literal_policy.rs', lines 30:0-37:1 -/
+def renderer_literal_policy.html_escape_kind
+  (scalar : Std.U32) : Result Std.U8 := do
+  match scalar with
+  | 38#uscalar => ok 38#u8
+  | 60#uscalar => ok 60#u8
+  | 62#uscalar => ok 62#u8
+  | _ => ok 0#u8
+
+/-- [teloxide_utf16_verification::model_renderer_html_escape_kind]:
+    Source: 'src/lib.rs', lines 699:0-701:1
+    Visibility: public -/
+def model_renderer_html_escape_kind (scalar : Std.U32) : Result Std.U8 := do
+  renderer_literal_policy.html_escape_kind scalar
+
+/-- [teloxide_utf16_verification::percentage_policy::is_valid]:
+    Source: 'src/percentage_policy.rs', lines 2:0-4:1 -/
+def percentage_policy.is_valid (value : Std.U8) : Result Bool := do
+  ok (value <= 100#u8)
+
+/-- [teloxide_utf16_verification::percentage_policy::checked_value]:
+    Source: 'src/percentage_policy.rs', lines 7:0-13:1 -/
+def percentage_policy.checked_value
+  (value : Std.U8) : Result (Option Std.U8) := do
+  let b ← percentage_policy.is_valid value
+  if b
+  then ok (some value)
+  else ok none
+
+/-- [teloxide_utf16_verification::model_percentage_checked_value]:
+    Source: 'src/lib.rs', lines 719:0-721:1
+    Visibility: public -/
+def model_percentage_checked_value
+  (value : Std.U8) : Result (Option Std.U8) := do
+  percentage_policy.checked_value value
+
+/-- [teloxide_utf16_verification::model_inaccessible_message]:
+    Source: 'src/lib.rs', lines 738:0-740:1
+    Visibility: public -/
+def model_inaccessible_message (timestamp : Std.I64) : Result Bool := do
+  inaccessible_message_policy.is_inaccessible timestamp
+
+/-- [teloxide_utf16_verification::model_invalidates_cache]:
+    Source: 'src/lib.rs', lines 766:0-775:1
+    Visibility: public -/
+def model_invalidates_cache (disposition : Std.U8) : Result Bool := do
+  let md ←
+    if disposition = 0#u8
+    then ok cache_policy.MutationDisposition.Applied
+    else
+      if disposition = 1#u8
+      then ok cache_policy.MutationDisposition.NotApplied
+      else ok cache_policy.MutationDisposition.Indeterminate
+  cache_policy.invalidates_cache md
+
+/-- [teloxide_utf16_verification::model_drop_disposition]:
+    Source: 'src/lib.rs', lines 780:0-786:1
+    Visibility: public -/
+def model_drop_disposition
+  (started : Bool) (resolved : Bool) : Result Std.U8 := do
+  let md ← cache_policy.drop_disposition started resolved
+  match md with
+  | cache_policy.MutationDisposition.Applied => ok 0#u8
+  | cache_policy.MutationDisposition.NotApplied => ok 1#u8
+  | cache_policy.MutationDisposition.Indeterminate => ok 2#u8
+
+/-- [teloxide_utf16_verification::model_inmem_lease_admission]:
+    Source: 'src/lib.rs', lines 803:0-805:1
+    Visibility: public -/
+def model_inmem_lease_admission
+  (wasm_family : Bool) (unknown_os : Bool) : Result Bool := do
+  inmem_lease_policy.admits_leases wasm_family unknown_os
+
+/-- [teloxide_utf16_verification::model_dispatcher_worker_release]:
+    Source: 'src/lib.rs', lines 822:0-834:1
+    Visibility: public -/
+def model_dispatcher_worker_release
+  (owned : Option Std.U64) (joined : Bool) :
+  Result ((Option Std.U64) × (Option Std.U64))
+  := do
+  let «end» ←
+    if joined
+    then ok dispatcher_worker_owner.WorkerEnd.Joined
+    else ok dispatcher_worker_owner.WorkerEnd.Abandoned
+  let (grant, owned1) ← dispatcher_worker_owner.release_worker owned «end»
+  ok (owned1, grant)
+
+/-- [teloxide_utf16_verification::model_durable_object_admitted_revision]:
+    Source: 'src/lib.rs', lines 854:0-861:1
+    Visibility: public -/
+def model_durable_object_admitted_revision
+  (same_handle : Bool) (same_scope : Bool) (same_key : Bool)
+  (revision : Std.I64) :
+  Result (Option Std.I64)
+  := do
+  cloudflare_sqlite_cas_policy.admitted_revision same_handle same_scope
+    same_key revision
+
+/-- [teloxide_utf16_verification::outbound_scheduler_policy::shifted_sequence]:
+    Source: 'src/outbound_scheduler_policy.rs', lines 6:0-8:1 -/
+def outbound_scheduler_policy.shifted_sequence
+  (sequence : Std.U64) (minimum : Std.U64) : Result (Option Std.U64) := do
+  ok (U64.checked_sub sequence minimum)
+
+/-- [teloxide_utf16_verification::model_outbound_shifted_sequence]:
+    Source: 'src/lib.rs', lines 888:0-890:1
+    Visibility: public -/
+def model_outbound_shifted_sequence
+  (sequence : Std.U64) (minimum : Std.U64) : Result (Option Std.U64) := do
+  outbound_scheduler_policy.shifted_sequence sequence minimum
+
+/-- [teloxide_utf16_verification::outbound_scheduler_policy::retire_lane]:
+    Source: 'src/outbound_scheduler_policy.rs', lines 10:0-12:1 -/
+def outbound_scheduler_policy.retire_lane
+  (pending_empty : Bool) (active_permits : Std.Usize) : Result Bool := do
+  if pending_empty
+  then ok (active_permits = 0#usize)
+  else ok false
+
+/-- [teloxide_utf16_verification::model_outbound_retire_lane]:
+    Source: 'src/lib.rs', lines 893:0-895:1
+    Visibility: public -/
+def model_outbound_retire_lane
+  (pending_empty : Bool) (active_permits : Std.Usize) : Result Bool := do
+  outbound_scheduler_policy.retire_lane pending_empty active_permits
+
+/-- [teloxide_utf16_verification::outbound_scheduler_policy::retire_window]:
+    Source: 'src/outbound_scheduler_policy.rs', lines 14:0-16:1 -/
+def outbound_scheduler_policy.retire_window
+  (remaining_debits : Std.Usize) : Result Bool := do
+  ok (remaining_debits = 0#usize)
+
+/-- [teloxide_utf16_verification::model_outbound_retire_window]:
+    Source: 'src/lib.rs', lines 898:0-900:1
+    Visibility: public -/
+def model_outbound_retire_window
+  (remaining_debits : Std.Usize) : Result Bool := do
+  outbound_scheduler_policy.retire_window remaining_debits
+
+/-- [teloxide_utf16_verification::model_drafter_preview_address]:
+    Source: 'src/lib.rs', lines 920:0-932:1
+    Visibility: public -/
+def model_drafter_preview_address
+  (business : Bool) (modern : Bool) (receiver : Bool) (callback : Bool) :
+  Result Std.U8
+  := do
+  let pa ←
+    drafter_preview_address_policy.classify_preview_address business modern
+      receiver callback
+  match pa with
+  | drafter_preview_address_policy.PreviewAddress.Ordinary => ok 0#u8
+  | drafter_preview_address_policy.PreviewAddress.Business => ok 1#u8
+  | drafter_preview_address_policy.PreviewAddress.Ephemeral => ok 2#u8
+
+/-- [teloxide_utf16_verification::model_command_route_step]:
+    Source: 'src/lib.rs', lines 965:0-987:1
+    Visibility: public -/
+def model_command_route_step
+  (legacy : Option (Bool × (Std.U64 × Std.U64)))
+  (counted : Option (Option (Std.U64 × Std.U64)))
+  (hit : Option (Std.U64 × Std.U64)) :
+  Result (Std.U8 × (Option (Std.U64 × Std.U64)))
+  := do
+  let state ←
+    match legacy with
+    | none =>
+      match counted with
+      | none => ok command_route_policy.CommandRoute.Unknown
+      | some o =>
+        match o with
+        | none => ok command_route_policy.CommandRoute.Ambiguous
+        | some value => ok (command_route_policy.CommandRoute.Unique value)
+    | some p =>
+      let (b, value) := p
+      if b
+      then ok (command_route_policy.CommandRoute.Legacy value)
+      else ok (command_route_policy.CommandRoute.LegacyError value)
+  let cr ← command_route_policy.command_route_step state hit
+  match cr with
+  | command_route_policy.CommandRoute.Unknown => ok (0#u8, none)
+  | command_route_policy.CommandRoute.Unique value => ok (1#u8, some value)
+  | command_route_policy.CommandRoute.Ambiguous => ok (2#u8, none)
+  | command_route_policy.CommandRoute.Legacy value => ok (3#u8, some value)
+  | command_route_policy.CommandRoute.LegacyError err => ok (4#u8, some err)
+
+/-- [teloxide_utf16_verification::model_game_score_admission]:
+    Source: 'src/lib.rs', lines 1007:0-1009:1
+    Visibility: public -/
+def model_game_score_admission (score : Std.I32) : Result Bool := do
+  game_score_policy.admissible_game_score score
+
+/-- [teloxide_utf16_verification::outbox_heartbeat_policy::admit_timer_deadline]:
+    Source: 'src/outbox_heartbeat_policy.rs', lines 4:0-10:1 -/
+def outbox_heartbeat_policy.admit_timer_deadline
+  {T : Type _} (candidate : Option T) (rounding_fits : Bool) :
+  Result (Option T)
+  := do
+  if rounding_fits
+  then ok candidate
+  else ok none
+
+/-- [teloxide_utf16_verification::model_outbox_heartbeat]:
+    Source: 'src/lib.rs', lines 1027:0-1029:1
+    Visibility: public -/
+def model_outbox_heartbeat
+  (candidate : Option Std.U64) (rounding_fits : Bool) :
+  Result (Option Std.U64)
+  := do
+  outbox_heartbeat_policy.admit_timer_deadline candidate rounding_fits
+
+/-- [teloxide_utf16_verification::model_drafter_timer_deadline]:
+    Source: 'src/lib.rs', lines 1048:0-1056:1
+    Visibility: public -/
+def model_drafter_timer_deadline
+  (candidate : Option Std.U64) (rounding_fits : Bool) (enclosing : Std.U64) :
+  Result ((Option Std.U64) × Std.U64)
+  := do
+  let admitted ←
+    drafter_timer_deadline_policy.admit_deadline candidate rounding_fits
+  let i ← drafter_timer_deadline_policy.enclosed_deadline admitted enclosing
+  ok (admitted, i)
+
+/-- [teloxide_utf16_verification::url_prefix_policy::leading_scheme_colon]:
+    Source: 'src/url_prefix_policy.rs', lines 2:0-4:1 -/
+def url_prefix_policy.leading_scheme_colon
+  (colon : Std.Usize) (first_delimiter : Std.Usize) : Result Bool := do
+  if 0#usize < colon
+  then ok (colon < first_delimiter)
+  else ok false
+
+/-- [teloxide_utf16_verification::model_url_leading_scheme_colon]:
+    Source: 'src/lib.rs', lines 1076:0-1078:1
+    Visibility: public -/
+def model_url_leading_scheme_colon
+  (colon : Std.Usize) (first_delimiter : Std.Usize) : Result Bool := do
+  url_prefix_policy.leading_scheme_colon colon first_delimiter
+
+/-- [teloxide_utf16_verification::server_failure_policy::server_failure_code]:
+    Source: 'src/server_failure_policy.rs', lines 4:0-12:1 -/
+def server_failure_policy.server_failure_code
+  (http : Std.U16) (envelope : Std.U16) : Result Std.U16 := do
+  if 500#u16 <= http
+  then
+    if http <= 599#u16
+    then ok http
+    else
+      if 500#u16 <= envelope
+      then if envelope <= 599#u16
+           then ok envelope
+           else ok 0#u16
+      else ok 0#u16
+  else
+    if 500#u16 <= envelope
+    then if envelope <= 599#u16
+         then ok envelope
+         else ok 0#u16
+    else ok 0#u16
+
+/-- [teloxide_utf16_verification::model_server_failure_code]:
+    Source: 'src/lib.rs', lines 1099:0-1101:1
+    Visibility: public -/
+def model_server_failure_code
+  (http : Std.U16) (envelope : Std.U16) : Result Std.U16 := do
+  server_failure_policy.server_failure_code http envelope
+
+/-- [teloxide_utf16_verification::version_admission_policy::admit_version]:
+    Source: 'src/version_admission_policy.rs', lines 5:0-13:1 -/
+def version_admission_policy.admit_version
+  (instance_matches : Bool) (key_matches : Bool) (provisional : Bool)
+  (owner_matches : Bool) (commit_acknowledged : Bool) :
+  Result Bool
+  := do
+  if instance_matches
+  then
+    if key_matches
+    then
+      if provisional
+      then if owner_matches
+           then ok true
+           else ok commit_acknowledged
+      else ok true
+    else ok false
+  else ok false
+
+/-- [teloxide_utf16_verification::model_storage_version_admission]:
+    Source: 'src/lib.rs', lines 1118:0-1132:1
+    Visibility: public -/
+def model_storage_version_admission
+  (instance_matches : Bool) (key_matches : Bool) (provisional : Bool)
+  (owner_matches : Bool) (commit_acknowledged : Bool) :
+  Result Bool
+  := do
+  version_admission_policy.admit_version instance_matches key_matches
+    provisional owner_matches commit_acknowledged
+
+/-- [teloxide_utf16_verification::timestamp_floor_policy::floor_seconds]:
+    Source: 'src/timestamp_floor_policy.rs', lines 3:0-9:1 -/
+def timestamp_floor_policy.floor_seconds
+  (seconds : Std.I64) (nanos : Std.I32) : Result Std.I64 := do
+  if nanos < 0#i32
+  then seconds - 1#i64
+  else ok seconds
+
+/-- [teloxide_utf16_verification::model_timestamp_floor]:
+    Source: 'src/lib.rs', lines 1155:0-1157:1
+    Visibility: public -/
+def model_timestamp_floor
+  (seconds : Std.I64) (nanos : Std.I32) : Result Std.I64 := do
+  timestamp_floor_policy.floor_seconds seconds nanos
 
 end teloxide_utf16_verification

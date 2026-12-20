@@ -18,8 +18,12 @@ concurrency:
 
 jobs:
   property-and-features:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
+    env:
+      # Keep debug assertions and the test matrix; only omit linker debug symbols.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -34,19 +38,19 @@ jobs:
           cargo +stable install cargo-hack --locked
       - name: Property tests and offline API contracts
         run: |
-          cargo +stable nextest run -p teloxide-core --features full --test bot_api_10_5_properties --test bot_api_10_5_mock --test bot_api_10_5_integration
+          cargo +stable nextest run -p telorite-core --features full --test bot_api_10_5_properties --test bot_api_10_5_mock --test bot_api_10_5_integration
       - name: UTF-16 boundary and checked-range properties (10,000 cases)
         env:
           TELOXIDE_DEEP_TESTING: "1"
         run: |
-          cargo +stable test -p teloxide-core --features full --lib \
+          cargo +stable test -p telorite-core --features full --lib \
             types::message_entity::tests::offset_map_and_parsers_match_independent_oracle
       - name: Cargo feature matrix (excluding intentionally nightly-only feature)
         run: |
-          cargo +stable hack check -p teloxide-core --each-feature --exclude-features nightly --no-dev-deps
+          cargo +stable hack check -p telorite-core --each-feature --exclude-features nightly --no-dev-deps
 
   coverage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -68,7 +72,7 @@ jobs:
       - name: Measure core coverage
         run: |
           mkdir -p coverage
-          cargo +stable llvm-cov -p teloxide-core --features full --lcov --output-path coverage/core.lcov
+          cargo +stable llvm-cov -p telorite-core --features full --lcov --output-path coverage/core.lcov
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -82,8 +86,8 @@ jobs:
     # on non-PR events. Ordinary next-targeting PRs skip them. Keep the
     # suites separate so each full mutation set has its own timeout budget.
     if: github.event_name != 'pull_request' || github.base_ref == 'master'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -105,7 +109,7 @@ jobs:
         run: cargo +stable install cargo-mutants --locked
       - name: Mutate new capability self checks
         run: |
-          cargo +stable mutants -p teloxide-core --file crates/teloxide-core/src/self_check.rs --timeout 180 -- --lib --features full self_check::tests::
+          cargo +stable mutants -p telorite-core --file crates/teloxide-core/src/self_check.rs --timeout 180 -- --lib --features full self_check::tests::
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -121,7 +125,7 @@ jobs:
     # most of that budget. Keep the complete mutant set, but give it its own
     # runner and enough time to finish.
     if: github.event_name != 'pull_request' || github.base_ref == 'master'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -142,7 +146,7 @@ jobs:
         run: cargo +stable install cargo-mutants --locked
       - name: Mutate UTF-16 entity range handling
         run: |
-          cargo +stable mutants -p teloxide-core --file crates/teloxide-core/src/types/message_entity.rs --timeout 180 -- --lib --features full types::message_entity::tests::
+          cargo +stable mutants -p telorite-core --file crates/teloxide-core/src/types/message_entity.rs --timeout 180 -- --lib --features full types::message_entity::tests::
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -154,7 +158,7 @@ jobs:
 
   mutants-offset-helpers:
     if: github.event_name != 'pull_request' || github.base_ref == 'master'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # A prior full run completed in 52m52; another hit the 60-minute cap after
     # 22/26 outcomes. Keep the full mutant set and allow for runner variance.
     timeout-minutes: 90
@@ -177,7 +181,7 @@ jobs:
         run: cargo +stable install cargo-mutants --locked
       - name: Mutate UTF-16 offset and range helpers
         run: |
-          cargo +stable mutants -p teloxide-core --file crates/teloxide-core/src/types/utf16_offset.rs --timeout 240 -- --lib --features full types::utf16_offset_tests::helpers_match_sorted_table_contract
+          cargo +stable mutants -p telorite-core --file crates/teloxide-core/src/types/utf16_offset.rs --timeout 240 -- --lib --features full types::utf16_offset_tests::helpers_match_sorted_table_contract
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -187,8 +191,51 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  mutants-teloxide-url:
+    name: mutants-teloxide-url (${{ matrix.source }})
+    if: github.event_name != 'pull_request' || github.base_ref == 'master'
+    runs-on: ubuntu-26.04
+    # Leaf mutation run is report-oriented until the missed set is burned
+    # down (see crates/teloxide-url/SPEC.md). Keep a result per source.
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [telegram, extract]
+    timeout-minutes: 120
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: stable
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2025-06-12
+          components: rustfmt
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - name: Select pinned rustfmt for mutation baseline
+        run: echo "RUSTFMT=$(rustup which --toolchain nightly-2025-06-12 rustfmt)" >> "$GITHUB_ENV"
+      - name: Install mutation runner
+        run: cargo +stable install cargo-mutants --locked
+      - name: Mutate teloxide-url ${{ matrix.source }}.rs
+        env:
+          MUTATION_FILE: crates/teloxide-url/src/${{ matrix.source }}.rs
+        run: |
+          cargo +stable mutants -p telorite-url --file "$MUTATION_FILE" --timeout 120 -- --lib --tests
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: mutation-results-teloxide-url-${{ matrix.source }}
+          path: mutants.out/
+          if-no-files-found: ignore
+          retention-days: 14
+
   fuzz:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -214,6 +261,24 @@ jobs:
       - name: Fuzz UTF-16 message entities
         working-directory: fuzz
         run: cargo +nightly fuzz run message_entity_utf16 target/message_entity_utf16-inputs -- -max_total_time=60 -max_len=16384
+      - name: Fuzz Telegram reply and forward semantics
+        working-directory: fuzz
+        run: |
+          mkdir -p target/telegram-context-inputs
+          cp -a seeds/telegram_context/. target/telegram-context-inputs/
+          cargo +nightly fuzz run telegram_context target/telegram-context-inputs -- -max_total_time=40 -max_len=512
+      - name: Fuzz teloxide-url parsing and extraction (bounded CI leg)
+        working-directory: fuzz
+        run: |
+          mkdir -p target/teloxide-url-inputs
+          cp -a seeds/teloxide_url/. target/teloxide-url-inputs/
+          cargo +nightly fuzz run teloxide_url target/teloxide-url-inputs -- -max_total_time=45 -max_len=4096
+      - name: Fuzz quote rendering with UTF-16 spans
+        working-directory: fuzz
+        run: |
+          mkdir -p target/renderer_blockquote-inputs
+          cp -a seeds/renderer_blockquote/. target/renderer_blockquote-inputs/
+          cargo +nightly fuzz run renderer_blockquote target/renderer_blockquote-inputs --features renderer -- -max_total_time=30 -max_len=512
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:

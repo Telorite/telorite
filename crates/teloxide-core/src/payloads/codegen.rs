@@ -1512,7 +1512,7 @@ fn uses(method: &Method) -> String {
             Type::Option(inner) | Type::ArrayOf(inner) => ty_use(inner),
             Type::RawTy(raw) => Use::Crate(["use crate::types::", raw, ";"].concat()),
             Type::Url => Use::External(String::from("use url::Url;")),
-            Type::DateTime => Use::External(String::from("use chrono::{DateTime, Utc};")),
+            Type::DateTime => Use::External(String::from("use jiff::Timestamp;")),
         }
     }
 
@@ -1578,6 +1578,7 @@ fn partial_eq_suitable(method: &Method) -> bool {
                     | "InputProfilePhoto"
                     | "InputStoryContent"
                     | "InputMedia"
+                    | "InputMediaGroupItem"
                     | "InputPaidMedia"
                     | "InputPollMedia"
                     | "InputPollOption"

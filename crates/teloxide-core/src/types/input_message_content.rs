@@ -1,9 +1,10 @@
 use reqwest::Url;
-use serde::{Deserialize, Serialize};
+use serde::{de, Deserialize, Deserializer, Serialize};
+use serde_json::{value::RawValue, Value};
 
 use crate::types::{
-    InputFile, InputFileLike, InputRichMessageContent, LabeledPrice, LinkPreviewOptions,
-    LivePeriod, MessageEntity, ParseMode,
+    InputFile, InputFileLike, InputRichMessage, InputRichMessageContent, LabeledPrice,
+    LinkPreviewOptions, LivePeriod, MessageEntity, ParseMode,
 };
 
 /// This object represents the content of a message to be sent as a result of an
@@ -27,63 +28,657 @@ pub enum InputMessageContent {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum LegacyInputMessageContent {
-    Text(InputMessageContentText),
+    Text(Box<InputMessageContentText>),
     Location(InputMessageContentLocation),
-    Venue(InputMessageContentVenue),
-    Contact(InputMessageContentContact),
-    Invoice(InputMessageContentInvoice),
+    Venue(Box<InputMessageContentVenue>),
+    Contact(Box<InputMessageContentContact>),
+    Invoice(Box<InputMessageContentInvoice>),
 }
 
 impl From<LegacyInputMessageContent> for InputMessageContent {
     fn from(value: LegacyInputMessageContent) -> Self {
         match value {
-            LegacyInputMessageContent::Text(value) => Self::Text(value),
+            LegacyInputMessageContent::Text(value) => Self::Text(*value),
             LegacyInputMessageContent::Location(value) => Self::Location(value),
-            LegacyInputMessageContent::Venue(value) => Self::Venue(value),
-            LegacyInputMessageContent::Contact(value) => Self::Contact(value),
-            LegacyInputMessageContent::Invoice(value) => Self::Invoice(value),
+            LegacyInputMessageContent::Venue(value) => Self::Venue(*value),
+            LegacyInputMessageContent::Contact(value) => Self::Contact(*value),
+            LegacyInputMessageContent::Invoice(value) => Self::Invoice(*value),
         }
     }
+}
+
+// The Rich wire voice-note DTO is internal to the generated module.
+// Both inline reference lists and blocks use the same typed buffered form.
+#[derive(Deserialize)]
+struct BufferedVoiceNote {
+    media: super::input_media::WireFileReference,
+    caption: Option<String>,
+    parse_mode: Option<ParseMode>,
+    caption_entities: Option<Vec<MessageEntity>>,
+    duration: Option<u32>,
+}
+
+impl From<BufferedVoiceNote> for crate::types::InputMediaVoiceNote {
+    fn from(item: BufferedVoiceNote) -> Self {
+        Self {
+            media: item.media.into(),
+            caption: item.caption,
+            parse_mode: item.parse_mode,
+            caption_entities: item.caption_entities,
+            duration: item.duration,
+        }
+    }
+}
+
+fn media_from_inline_value(
+    value: serde_json::Value,
+) -> serde_json::Result<Vec<crate::types::InputRichMessageMedia>> {
+    use crate::types::{InputRichMessageMedia, InputRichMessageMediaContent};
+
+    // These six DTOs have only integral numeric leaves. Unlike Rich
+    // blocks, they need neither raw floating-point token provenance nor
+    // a generic arbitrary-precision number reconstruction.
+    #[derive(Deserialize)]
+    struct Media {
+        id: String,
+        media: MediaKind,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum MediaKind {
+        Animation(super::input_media::WireInputMediaAnimation),
+        Audio(super::input_media::WireInputMediaAudio),
+        Document(super::input_media::WireInputMediaDocument),
+        Photo(super::input_media::WireInputMediaPhoto),
+        Video(super::input_media::WireInputMediaVideo),
+        VoiceNote(BufferedVoiceNote),
+    }
+
+    serde_json::from_value::<Vec<Media>>(value).map(|media| {
+        media
+            .into_iter()
+            .map(|item| {
+                use InputRichMessageMediaContent as Output;
+                let media = match item.media {
+                    MediaKind::Animation(x) => Output::Animation(x.into()),
+                    MediaKind::Audio(x) => Output::Audio(x.into()),
+                    MediaKind::Document(x) => Output::Document(x.into()),
+                    MediaKind::Photo(x) => Output::Photo(x.into()),
+                    MediaKind::Video(x) => Output::Video(x.into()),
+                    MediaKind::VoiceNote(x) => Output::VoiceNote(x.into()),
+                };
+                InputRichMessageMedia::new(item.id, media)
+            })
+            .collect()
+    })
+}
+
+fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types::InputRichBlock>> {
+    use super::input_media::{
+        WireInputMediaAnimation, WireInputMediaAudio, WireInputMediaDocument, WireInputMediaPhoto,
+        WireInputMediaVideo,
+    };
+    use crate::types::{
+        InputRichBlock, InputRichBlockAnchor, InputRichBlockAnimation, InputRichBlockAudio,
+        InputRichBlockBlockQuotation, InputRichBlockButtons, InputRichBlockCollage,
+        InputRichBlockDetails, InputRichBlockDivider, InputRichBlockDocument,
+        InputRichBlockExpandableBlockQuotation, InputRichBlockFooter, InputRichBlockList,
+        InputRichBlockListItem, InputRichBlockMap, InputRichBlockMathematicalExpression,
+        InputRichBlockParagraph, InputRichBlockPhoto, InputRichBlockPreformatted,
+        InputRichBlockPullQuotation, InputRichBlockSectionHeading, InputRichBlockSlideshow,
+        InputRichBlockTable, InputRichBlockVideo, InputRichBlockVoiceNote, Location,
+        RichBlockCaption, RichBlockTableCell, RichMessageButton, RichText,
+    };
+
+    // Only known text leaves enter this replay. Their typed fields may
+    // contain integers, never float coordinates or unknown text extensions.
+    fn supported(value: &Value) -> bool {
+        match value {
+            Value::String(_) => true,
+            Value::Array(values) => values.iter().all(supported),
+            Value::Object(object) => match object.get("type").and_then(Value::as_str) {
+                Some(
+                    "bold" | "italic" | "underline" | "strikethrough" | "spoiler" | "subscript"
+                    | "superscript" | "marked" | "code" | "url" | "email_address" | "phone_number"
+                    | "bank_card_number" | "ton_address" | "mention" | "hashtag" | "cashtag"
+                    | "bot_command" | "anchor_link" | "reference" | "reference_link" | "date_time"
+                    | "text_mention",
+                ) => object.get("text").is_some_and(supported),
+                Some("custom_emoji" | "mathematical_expression" | "anchor") => true,
+                Some("button") => object.get("button").is_some_and(supported_button_text),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn supported_button_text(value: &Value) -> bool {
+        value.get("text").is_some_and(supported)
+    }
+
+    struct StyledText(RichText);
+    impl<'de> Deserialize<'de> for StyledText {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            // The outer block reader already captured/checked duplicates
+            // without arbitrary-precision number reconstruction.
+            let value = Value::deserialize(deserializer)?;
+            if !supported(&value) {
+                return Err(de::Error::custom("unsupported buffered Rich text form"));
+            }
+            serde_json::from_value(value).map(Self).map_err(de::Error::custom)
+        }
+    }
+
+    struct BufferedButton(RichMessageButton);
+    impl<'de> Deserialize<'de> for BufferedButton {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            let value = Value::deserialize(deserializer)?;
+            if !supported_button_text(&value) {
+                return Err(de::Error::custom("unsupported buffered Rich button text form"));
+            }
+            serde_json::from_value(value).map(Self).map_err(de::Error::custom)
+        }
+    }
+
+    #[derive(Deserialize)]
+    struct Caption {
+        text: StyledText,
+        credit: Option<StyledText>,
+    }
+
+    impl From<Caption> for RichBlockCaption {
+        fn from(value: Caption) -> Self {
+            Self { text: value.text.0, credit: value.credit.map(|text| text.0) }
+        }
+    }
+
+    #[derive(Deserialize)]
+    struct ListItem {
+        blocks: Vec<Block>,
+        has_checkbox: Option<bool>,
+        is_checked: Option<bool>,
+        value: Option<i64>,
+        #[serde(rename = "type")]
+        type_field: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct TableCell {
+        text: Option<StyledText>,
+        is_header: Option<bool>,
+        colspan: Option<u32>,
+        rowspan: Option<u32>,
+        align: String,
+        valign: String,
+    }
+
+    impl From<TableCell> for RichBlockTableCell {
+        fn from(cell: TableCell) -> Self {
+            Self {
+                text: cell.text.map(|text| text.0),
+                is_header: cell.is_header,
+                colspan: cell.colspan,
+                rowspan: cell.rowspan,
+                align: cell.align,
+                valign: cell.valign,
+            }
+        }
+    }
+
+    #[derive(Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum Block {
+        Paragraph {
+            text: StyledText,
+        },
+        Footer {
+            text: StyledText,
+        },
+        Heading {
+            text: StyledText,
+            size: u8,
+        },
+        Pre {
+            text: StyledText,
+            language: Option<String>,
+        },
+        Blockquote {
+            blocks: Vec<Block>,
+            credit: Option<StyledText>,
+        },
+        ExpandableBlockquote {
+            blocks: Vec<Block>,
+            credit: Option<StyledText>,
+        },
+        Pullquote {
+            text: StyledText,
+            credit: Option<StyledText>,
+        },
+        Details {
+            summary: StyledText,
+            blocks: Vec<Block>,
+            is_open: Option<bool>,
+        },
+        Collage {
+            blocks: Vec<Block>,
+            caption: Option<Caption>,
+        },
+        Slideshow {
+            blocks: Vec<Block>,
+            caption: Option<Caption>,
+        },
+        List {
+            items: Vec<ListItem>,
+        },
+        Table {
+            cells: Vec<Vec<TableCell>>,
+            is_bordered: Option<bool>,
+            is_striped: Option<bool>,
+            is_compact: Option<bool>,
+            caption: Option<StyledText>,
+        },
+        Buttons {
+            buttons: Vec<BufferedButton>,
+            align: Option<String>,
+        },
+        Map {
+            location: Location,
+            zoom: Option<u8>,
+            width: Option<u32>,
+            height: Option<u32>,
+            caption: Option<Caption>,
+        },
+        Animation {
+            animation: WireInputMediaAnimation,
+            caption: Option<Caption>,
+        },
+        Audio {
+            audio: WireInputMediaAudio,
+            caption: Option<Caption>,
+        },
+        Document {
+            document: WireInputMediaDocument,
+            caption: Option<Caption>,
+        },
+        Photo {
+            photo: WireInputMediaPhoto,
+            caption: Option<Caption>,
+        },
+        Video {
+            video: WireInputMediaVideo,
+            caption: Option<Caption>,
+        },
+        VoiceNote {
+            voice_note: BufferedVoiceNote,
+            caption: Option<Caption>,
+        },
+        Anchor {
+            name: String,
+        },
+        Divider {},
+        MathematicalExpression {
+            expression: String,
+        },
+    }
+
+    fn into_public(block: Block) -> InputRichBlock {
+        match block {
+            Block::Paragraph { text } => {
+                InputRichBlock::Paragraph(InputRichBlockParagraph { text: text.0 })
+            }
+            Block::Footer { text } => InputRichBlock::Footer(InputRichBlockFooter { text: text.0 }),
+            Block::Heading { text, size } => {
+                InputRichBlock::Heading(InputRichBlockSectionHeading { text: text.0, size })
+            }
+            Block::Pre { text, language } => {
+                InputRichBlock::Pre(InputRichBlockPreformatted { text: text.0, language })
+            }
+            Block::Blockquote { blocks, credit } => {
+                InputRichBlock::Blockquote(InputRichBlockBlockQuotation {
+                    blocks: blocks.into_iter().map(into_public).collect(),
+                    credit: credit.map(|text| text.0),
+                })
+            }
+            Block::ExpandableBlockquote { blocks, credit } => {
+                InputRichBlock::ExpandableBlockquote(InputRichBlockExpandableBlockQuotation {
+                    blocks: blocks.into_iter().map(into_public).collect(),
+                    credit: credit.map(|text| text.0),
+                })
+            }
+            Block::Pullquote { text, credit } => {
+                InputRichBlock::Pullquote(InputRichBlockPullQuotation {
+                    text: text.0,
+                    credit: credit.map(|text| text.0),
+                })
+            }
+            Block::Details { summary, blocks, is_open } => {
+                InputRichBlock::Details(InputRichBlockDetails {
+                    summary: summary.0,
+                    blocks: blocks.into_iter().map(into_public).collect(),
+                    is_open,
+                })
+            }
+            Block::Collage { blocks, caption } => InputRichBlock::Collage(InputRichBlockCollage {
+                blocks: blocks.into_iter().map(into_public).collect(),
+                caption: caption.map(Into::into),
+            }),
+            Block::Slideshow { blocks, caption } => {
+                InputRichBlock::Slideshow(InputRichBlockSlideshow {
+                    blocks: blocks.into_iter().map(into_public).collect(),
+                    caption: caption.map(Into::into),
+                })
+            }
+            Block::List { items } => InputRichBlock::List(InputRichBlockList {
+                items: items
+                    .into_iter()
+                    .map(|item| InputRichBlockListItem {
+                        blocks: item.blocks.into_iter().map(into_public).collect(),
+                        has_checkbox: item.has_checkbox,
+                        is_checked: item.is_checked,
+                        value: item.value,
+                        type_field: item.type_field,
+                    })
+                    .collect(),
+            }),
+            Block::Table { cells, is_bordered, is_striped, is_compact, caption } => {
+                InputRichBlock::Table(InputRichBlockTable {
+                    cells: cells
+                        .into_iter()
+                        .map(|row| row.into_iter().map(Into::into).collect())
+                        .collect(),
+                    is_bordered,
+                    is_striped,
+                    is_compact,
+                    caption: caption.map(|text| text.0),
+                })
+            }
+            Block::Buttons { buttons, align } => InputRichBlock::Buttons(InputRichBlockButtons {
+                buttons: buttons.into_iter().map(|button| button.0).collect(),
+                align,
+            }),
+            Block::Animation { animation, caption } => {
+                InputRichBlock::Animation(InputRichBlockAnimation {
+                    animation: animation.into(),
+                    caption: caption.map(Into::into),
+                })
+            }
+            Block::Audio { audio, caption } => InputRichBlock::Audio(InputRichBlockAudio {
+                audio: audio.into(),
+                caption: caption.map(Into::into),
+            }),
+            Block::Document { document, caption } => {
+                InputRichBlock::Document(InputRichBlockDocument {
+                    document: document.into(),
+                    caption: caption.map(Into::into),
+                })
+            }
+            Block::Map { location, zoom, width, height, caption } => {
+                InputRichBlock::Map(InputRichBlockMap {
+                    location,
+                    zoom,
+                    width,
+                    height,
+                    caption: caption.map(Into::into),
+                })
+            }
+            Block::Photo { photo, caption } => InputRichBlock::Photo(InputRichBlockPhoto {
+                photo: photo.into(),
+                caption: caption.map(Into::into),
+            }),
+            Block::Video { video, caption } => InputRichBlock::Video(InputRichBlockVideo {
+                video: video.into(),
+                caption: caption.map(Into::into),
+            }),
+            Block::VoiceNote { voice_note, caption } => {
+                InputRichBlock::VoiceNote(InputRichBlockVoiceNote {
+                    voice_note: voice_note.into(),
+                    caption: caption.map(Into::into),
+                })
+            }
+            Block::Anchor { name } => InputRichBlock::Anchor(InputRichBlockAnchor { name }),
+            Block::Divider {} => InputRichBlock::Divider(InputRichBlockDivider::default()),
+            Block::MathematicalExpression { expression } => {
+                InputRichBlock::MathematicalExpression(InputRichBlockMathematicalExpression {
+                    expression,
+                })
+            }
+        }
+    }
+
+    serde_json::from_value::<Vec<Block>>(value)
+        .map(|blocks| blocks.into_iter().map(into_public).collect())
 }
 
 impl<'de> Deserialize<'de> for InputMessageContent {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
-        D: serde::Deserializer<'de>,
+        D: Deserializer<'de>,
     {
-        use serde::de::Error;
-        let value = serde_json::Value::deserialize(deserializer)?;
-        let html = value.get("html").is_some();
-        let shared = value.get("widget_id").is_some();
-        let legacy =
-            ["message_text", "latitude", "longitude", "phone_number", "prices", "rich_message"]
-                .iter()
-                .any(|key| value.get(key).is_some());
-        if (html && shared) || ((html || shared) && legacy) {
-            return Err(D::Error::custom("widget content must select exactly one message shape"));
+        Self::decode_with_mode(
+            deserializer,
+            super::inline_query_result::is_buffered_inline_result(),
+        )
+    }
+}
+
+impl InputMessageContent {
+    fn decode_with_mode<'de, D>(deserializer: D, buffered_inline: bool) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        // Tagged Serde replay cannot recover original JSON tokens. A
+        // text-source Rich message does not need numeric token provenance.
+        #[derive(Deserialize)]
+        struct RichTextSource {
+            html: Option<String>,
+            markdown: Option<String>,
+            is_rtl: Option<bool>,
+            skip_entity_detection: Option<bool>,
+            blocks: Option<super::unique_json_value::UniqueBinaryJsonValue>,
+            media: Option<super::unique_json_value::UniqueBinaryJsonValue>,
         }
-        if html {
-            return serde_json::from_value(value).map(Self::Widget).map_err(D::Error::custom);
+
+        struct ContentVisitor {
+            human_readable: bool,
+            buffered_inline: bool,
         }
-        if shared {
-            return serde_json::from_value(value).map(Self::SharedWidget).map_err(D::Error::custom);
+
+        enum RichInput {
+            Raw(Box<RawValue>),
+            Binary(Value),
+            Text(RichTextSource),
         }
-        serde_json::from_value::<LegacyInputMessageContent>(value)
-            .map(Into::into)
-            .map_err(D::Error::custom)
+
+        impl<'de> de::Visitor<'de> for ContentVisitor {
+            type Value = InputMessageContent;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an input message content object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::MapAccess<'de>,
+            {
+                use super::{unique_json_value::UniqueBinaryJsonValue, wire_decode::Key};
+
+                let mut fields = serde_json::Map::new();
+                let mut rich = None;
+                while let Some(key) = map.next_key::<Key<'de>>()? {
+                    if key.as_str() != "rich_message" {
+                        // The existing seven forms still use the same Value
+                        // and legacy decoder; only Rich requires raw capture.
+                        match fields.entry(key.into_owned()) {
+                            serde_json::map::Entry::Vacant(slot) => {
+                                slot.insert(map.next_value()?);
+                            }
+                            serde_json::map::Entry::Occupied(slot) => {
+                                return Err(de::Error::custom(format_args!(
+                                    "duplicate field `{}`",
+                                    slot.key()
+                                )));
+                            }
+                        }
+                        continue;
+                    }
+                    if rich.is_some() {
+                        return Err(de::Error::duplicate_field("rich_message"));
+                    }
+                    rich = Some(if self.buffered_inline && self.human_readable {
+                        RichInput::Text(map.next_value()?)
+                    } else if self.human_readable {
+                        RichInput::Raw(map.next_value()?)
+                    } else {
+                        let UniqueBinaryJsonValue(value) = map.next_value()?;
+                        RichInput::Binary(value)
+                    });
+                }
+
+                let Some(rich) = rich else {
+                    return InputMessageContent::decode_existing(Value::Object(fields));
+                };
+
+                let has = |key| fields.contains_key(key);
+                let shapes = [
+                    has("message_text"),
+                    has("latitude") || has("longitude"),
+                    has("address"),
+                    has("phone_number") || has("first_name"),
+                    ["prices", "payload", "currency", "provider_token"].into_iter().any(has),
+                    has("html"),
+                    has("widget_id"),
+                    true,
+                ];
+                if super::message_policy::select_input_content_shape(&shapes) != 8 {
+                    return Err(de::Error::custom("input message content has conflicting shapes"));
+                }
+                match rich {
+                    RichInput::Raw(raw) => InputRichMessage::from_wire(raw.get()),
+                    RichInput::Binary(value) => InputRichMessage::from_buffered_value(value),
+                    RichInput::Text(source) => {
+                        let mut message = match (source.blocks, source.html, source.markdown) {
+                            (Some(blocks), None, None) => InputRichMessage::blocks(
+                                blocks_from_inline_value(blocks.0).map_err(de::Error::custom)?,
+                            ),
+                            (None, Some(html), None) => InputRichMessage::html(html),
+                            (None, None, Some(markdown)) => InputRichMessage::markdown(markdown),
+                            _ => {
+                                return Err(de::Error::custom(
+                                    "expected exactly one of blocks, html, or markdown",
+                                ));
+                            }
+                        };
+                        message.media = source
+                            .media
+                            .map(|media| media_from_inline_value(media.0))
+                            .transpose()
+                            .map_err(de::Error::custom)?;
+                        message.is_rtl = source.is_rtl;
+                        message.skip_entity_detection = source.skip_entity_detection;
+                        Ok(message)
+                    }
+                }
+                .map(InputRichMessageContent::new)
+                .map(InputMessageContent::Rich)
+                .map_err(de::Error::custom)
+            }
+        }
+
+        let human_readable = deserializer.is_human_readable();
+        deserializer.deserialize_any(ContentVisitor { human_readable, buffered_inline })
+    }
+}
+
+impl InputMessageContent {
+    fn decode_existing<E>(value: Value) -> Result<Self, E>
+    where
+        E: de::Error,
+    {
+        // Eight-shape exclusivity on the legacy path too (audit
+        // B1-D07): the rich branch above already enforces it via the
+        // shared selector; without this, untagged decoding silently
+        // picks the first matching legacy shape and ignores the rest.
+        // `rich_message` cannot occur here (handled by the caller).
+        let has = |key: &str| value.get(key).is_some();
+        let coordinates = has("latitude") || has("longitude");
+        // Coordinates with Venue-only Foursquare or Google metadata cannot
+        // fall back to Location: that would silently discard the metadata.
+        // Leave the required title and address checks to the Venue DTO.
+        let venue = has("address")
+            || (coordinates
+                && ["foursquare_id", "foursquare_type", "google_place_id", "google_place_type"]
+                    .into_iter()
+                    .any(has));
+        let shapes = [
+            has("message_text"),
+            coordinates && !venue,
+            venue,
+            has("phone_number") || has("first_name"),
+            ["prices", "payload", "currency", "provider_token"].into_iter().any(has),
+            has("html"),
+            has("widget_id"),
+            false,
+        ];
+        let selected = super::message_policy::select_input_content_shape(&shapes);
+        if selected == super::message_policy::CONFLICTING_DISCRIMINATORS {
+            return Err(E::custom("input message content has conflicting shapes"));
+        }
+        // Dispatch explicitly by the selected shape: untagged fallback
+        // would re-introduce first-match-wins for complete shapes
+        // (e.g. an incomplete Venue payload decoding as Location and
+        // silently dropping `address`). No discriminator falls through
+        // to the legacy untagged decoder for its error.
+        match selected {
+            1 => serde_json::from_value::<InputMessageContentText>(value)
+                .map(Self::Text)
+                .map_err(E::custom),
+            2 => serde_json::from_value::<InputMessageContentLocation>(value)
+                .map(Self::Location)
+                .map_err(E::custom),
+            3 => serde_json::from_value::<InputMessageContentVenue>(value)
+                .map(Self::Venue)
+                .map_err(E::custom),
+            4 => serde_json::from_value::<InputMessageContentContact>(value)
+                .map(Self::Contact)
+                .map_err(E::custom),
+            5 => serde_json::from_value::<InputMessageContentInvoice>(value)
+                .map(Self::Invoice)
+                .map_err(E::custom),
+            6 => serde_json::from_value(value).map(Self::Widget).map_err(E::custom),
+            7 => serde_json::from_value(value).map(Self::SharedWidget).map_err(E::custom),
+            _ => serde_json::from_value::<LegacyInputMessageContent>(value)
+                .map(Into::into)
+                .map_err(E::custom),
+        }
     }
 }
 
 impl InputFileLike for InputMessageContent {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        if let Self::Rich(value) = self {
-            value.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.visit_file_refs(&mut |file| file.copy_into(only_attachments, into));
+    }
+
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.visit_files_mut(&mut |file| file.move_into(only_attachments, into));
+    }
+
+    fn visit_file_refs<'a>(&'a self, visit: &mut dyn FnMut(&'a InputFile)) -> bool {
+        match self {
+            Self::Rich(value) => value.visit_file_refs(visit),
+            Self::Text(_)
+            | Self::Location(_)
+            | Self::Venue(_)
+            | Self::Contact(_)
+            | Self::Invoice(_)
+            | Self::Widget(_)
+            | Self::SharedWidget(_) => true,
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn visit_files_mut(&mut self, visit: &mut dyn FnMut(&mut InputFile)) {
         if let Self::Rich(value) = self {
-            value.move_into(into);
+            value.visit_files_mut(visit);
         }
     }
 }
@@ -423,14 +1018,15 @@ pub struct InputMessageContentInvoice {
     /// currency (integer, not float/double). For example, for a maximum tip of
     /// US$ 1.45 pass max_tip_amount = 145. See the exp parameter in
     /// currencies.json, it shows the number of digits past the decimal point
-    /// for each currency (2 for the majority of currencies). Defaults to 0
-    pub max_tip_amount: Option<u32>,
+    /// for each currency (2 for the majority of currencies). Defaults to 0.
+    /// Not supported for payments in Telegram Stars.
+    pub max_tip_amount: Option<u64>,
 
     /// List of suggested amounts of tip in the smallest units of the currency
     /// (integer, not float/double). At most 4 suggested tip amounts can be
     /// specified. The suggested tip amounts must be positive, passed in a
     /// strictly increased order and must not exceed max_tip_amount.
-    pub suggested_tip_amounts: Option<Vec<u32>>,
+    pub suggested_tip_amounts: Option<Vec<u64>>,
 
     /// ----A JSON-serialized object for data about the invoice, which will be
     /// shared with the payment provider. A detailed description of the required
@@ -571,14 +1167,14 @@ impl InputMessageContentInvoice {
     }
 
     #[must_use]
-    pub fn max_tip_amount(mut self, val: u32) -> Self {
+    pub fn max_tip_amount(mut self, val: u64) -> Self {
         self.max_tip_amount = Some(val);
         self
     }
 
     pub fn suggested_tip_amounts<T>(mut self, val: T) -> Self
     where
-        T: IntoIterator<Item = u32>,
+        T: IntoIterator<Item = u64>,
     {
         self.suggested_tip_amounts = Some(val.into_iter().collect());
         self
@@ -666,6 +1262,63 @@ mod tests {
     use crate::types::{InputMediaPhoto, InputRichBlock, InputRichBlockPhoto, InputRichMessage};
 
     #[test]
+    fn conflicting_legacy_shapes_are_rejected() {
+        // Audit B1-D07: the legacy (non-rich) path must enforce the same
+        // eight-shape exclusivity as the rich path. Previously untagged
+        // order silently picked Text and ignored location fields.
+        let conflicts = [
+            // text + location
+            r#"{"message_text":"hi","latitude":1.0,"longitude":2.0}"#,
+            // text + contact
+            r#"{"message_text":"hi","phone_number":"+123","first_name":"n"}"#,
+            // contact + invoice
+            r#"{"phone_number":"+123","prices":[{"label":"x","amount":1}],"payload":"p","currency":"XTR"}"#,
+            // text + invoice
+            r#"{"message_text":"hi","prices":[{"label":"x","amount":1}],"payload":"p","currency":"XTR"}"#,
+        ];
+        for payload in conflicts {
+            let err = serde_json::from_str::<InputMessageContent>(payload)
+                .expect_err(&format!("conflicting payload must fail: {payload}"));
+            assert!(
+                err.to_string().contains("conflicting shapes"),
+                "unexpected error for {payload}: {err}"
+            );
+        }
+
+        // Single shapes still decode.
+        assert!(matches!(
+            serde_json::from_str::<InputMessageContent>(r#"{"message_text":"hi"}"#).unwrap(),
+            InputMessageContent::Text(_)
+        ));
+        assert!(matches!(
+            serde_json::from_str::<InputMessageContent>(r#"{"latitude":1.0,"longitude":2.0}"#)
+                .unwrap(),
+            InputMessageContent::Location(_)
+        ));
+        // Venue is the complete shape: lat/long + address + title must
+        // select Venue, not a location/venue "conflict" (B1F review).
+        assert!(matches!(
+            serde_json::from_str::<InputMessageContent>(
+                r#"{"latitude":1.0,"longitude":2.0,"title":"t","address":"a"}"#
+            )
+            .unwrap(),
+            InputMessageContent::Venue(_)
+        ));
+        // Incomplete Venue (address but no title) must not silently
+        // decode as Location dropping the address.
+        assert!(serde_json::from_str::<InputMessageContent>(
+            r#"{"latitude":1.0,"longitude":2.0,"address":"somewhere"}"#
+        )
+        .is_err());
+        // Address combined with another shape still conflicts.
+        let err = serde_json::from_str::<InputMessageContent>(
+            r#"{"latitude":1.0,"longitude":2.0,"title":"t","address":"a","message_text":"hi"}"#,
+        )
+        .expect_err("venue+text must fail");
+        assert!(err.to_string().contains("conflicting shapes"), "{err}");
+    }
+
+    #[test]
     fn cloned_rich_content_with_upload_is_equal() {
         let content =
             InputMessageContent::Rich(InputRichMessageContent::new(InputRichMessage::blocks([
@@ -676,6 +1329,63 @@ mod tests {
             ])));
 
         assert_eq!(content, content.clone());
+    }
+
+    #[test]
+    fn variants_without_uploads_leave_file_visitors_empty() {
+        let invoice = serde_json::from_value(serde_json::json!({
+            "title": "Title", "description": "Description", "payload": "payload",
+            "currency": "XTR", "prices": [{"label": "item", "amount": 1}],
+            "photo_url": "https://example.invalid/photo"
+        }))
+        .unwrap();
+        let cases = [
+            InputMessageContent::Text(InputMessageContentText::new("text")),
+            InputMessageContent::Location(InputMessageContentLocation::new(1.25, 2.5)),
+            InputMessageContent::Venue(InputMessageContentVenue::new(
+                1.25, 2.5, "title", "address",
+            )),
+            InputMessageContent::Contact(InputMessageContentContact::new("+123", "name")),
+            InputMessageContent::Invoice(invoice),
+            InputMessageContent::Widget(crate::types::InputWidgetMessageContent::new(
+                "<p>Widget</p>",
+            )),
+            InputMessageContent::SharedWidget(crate::types::InputSharedWidgetMessageContent::new(
+                "id",
+            )),
+        ];
+        for mut content in cases {
+            let before = serde_json::to_value(&content).unwrap();
+            content.copy_into(false, &mut |_| panic!("unexpected upload while copying"));
+            content.move_into(false, &mut |_| panic!("unexpected upload while moving"));
+            assert_eq!(serde_json::to_value(&content).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn rich_file_visitors_match_direct_delegation() {
+        let blocks = ["first", "second"].map(|contents| {
+            InputRichBlock::Photo(InputRichBlockPhoto {
+                photo: InputMediaPhoto::new(InputFile::memory(contents)),
+                caption: None,
+            })
+        });
+        let mut direct = InputRichMessageContent::new(InputRichMessage::blocks(blocks));
+        let mut wrapped = InputMessageContent::Rich(direct.clone());
+        let mut expected = Vec::new();
+        let mut actual = Vec::new();
+        direct.copy_into(false, &mut |file| expected.push(file));
+        wrapped.copy_into(false, &mut |file| actual.push(file));
+        assert_eq!(expected.len(), 2);
+        assert_eq!(actual, expected);
+
+        expected.clear();
+        actual.clear();
+        direct.move_into(false, &mut |file| expected.push(file));
+        wrapped.move_into(false, &mut |file| actual.push(file));
+        assert_eq!(expected.len(), 2);
+        assert_eq!(actual, expected);
+        assert_eq!(wrapped, InputMessageContent::Rich(direct));
     }
 
     #[test]

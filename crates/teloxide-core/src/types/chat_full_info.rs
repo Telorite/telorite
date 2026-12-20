@@ -1,5 +1,5 @@
-use chrono::{DateTime, Utc};
 use derive_more::derive::From;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
@@ -106,7 +106,7 @@ pub struct ChatFullInfo {
     /// private chat, in Unix time, if any
     #[serde(default, with = "crate::types::serde_opt_date_from_unix_timestamp")]
     #[cfg_attr(test, schemars(with = "Option<i64>"))]
-    pub emoji_status_expiration_date: Option<DateTime<Utc>>,
+    pub emoji_status_expiration_date: Option<Timestamp>,
 
     /// True, if new chat members will have access to old messages; available
     /// only to chat administrators.
@@ -189,6 +189,10 @@ pub struct ChatFullInfoPrivate {
     /// user.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_private_forwards: bool,
+
+    /// `true`, if messages from the chat can't be forwarded to other chats.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_protected_content: bool,
 
     /// `true`, if the privacy settings of the other party restrict sending
     /// voice and video note messages in the private chat.
@@ -598,7 +602,7 @@ impl ChatFullInfo {
     pub fn has_protected_content(&self) -> bool {
         match &self.kind {
             ChatFullInfoKind::Public(this) => this.has_protected_content,
-            _ => false,
+            ChatFullInfoKind::Private(this) => this.has_protected_content,
         }
     }
 
@@ -650,14 +654,14 @@ impl ChatFullInfo {
         }
     }
 
-    /// Returns all users that are "contained" in this `Chat`
-    /// structure.
+    /// Yields users from the pinned message, then `guard_bot`, when present.
     ///
-    /// This might be useful to track information about users.
-    ///
-    /// Note that this function can return duplicate users.
+    /// The pinned message uses
+    /// [`Message::mentioned_users`](crate::types::Message::mentioned_users)
+    /// and duplicate users are retained. Other chat fields are not traversed.
     pub fn mentioned_users(&self) -> impl Iterator<Item = &User> {
         crate::util::flatten(self.pinned_message.as_ref().map(|m| m.mentioned_users()))
+            .chain(self.guard_bot.as_ref())
     }
 }
 
@@ -690,6 +694,8 @@ mod serde_helper {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         has_private_forwards: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        has_protected_content: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         has_restricted_voice_and_video_messages: bool,
         personal_chat: Option<Box<Chat>>,
         rating: Option<UserRating>,
@@ -710,6 +716,7 @@ mod serde_helper {
                 last_name,
                 bio,
                 has_private_forwards,
+                has_protected_content,
                 has_restricted_voice_and_video_messages,
                 personal_chat,
                 rating,
@@ -727,6 +734,7 @@ mod serde_helper {
                 last_name,
                 bio,
                 has_private_forwards,
+                has_protected_content,
                 has_restricted_voice_and_video_messages,
                 personal_chat,
                 rating,
@@ -748,6 +756,7 @@ mod serde_helper {
                 last_name,
                 bio,
                 has_private_forwards,
+                has_protected_content,
                 has_restricted_voice_and_video_messages,
                 personal_chat,
                 birthdate,
@@ -766,6 +775,7 @@ mod serde_helper {
                 last_name,
                 bio,
                 has_private_forwards,
+                has_protected_content,
                 has_restricted_voice_and_video_messages,
                 personal_chat,
                 rating,
@@ -824,7 +834,7 @@ mod tests {
             profile_accent_color_id: None,
             profile_background_custom_emoji_id: None,
             emoji_status_custom_emoji_id: None,
-            emoji_status_expiration_date: DateTime::from_timestamp(1720708004, 0),
+            emoji_status_expiration_date: Timestamp::from_second(1720708004).ok(),
             has_visible_history: false,
             max_reaction_count: 0,
             paid_message_star_count: None,
@@ -867,6 +877,7 @@ mod tests {
                 last_name: None,
                 bio: None,
                 has_private_forwards: false,
+                has_protected_content: false,
                 has_restricted_voice_and_video_messages: false,
                 personal_chat: None,
                 rating: None,
@@ -898,7 +909,7 @@ mod tests {
             profile_accent_color_id: None,
             profile_background_custom_emoji_id: None,
             emoji_status_custom_emoji_id: None,
-            emoji_status_expiration_date: DateTime::from_timestamp(1720708004, 0),
+            emoji_status_expiration_date: Timestamp::from_second(1720708004).ok(),
             has_visible_history: false,
             max_reaction_count: 0,
             paid_message_star_count: None,
@@ -939,6 +950,7 @@ mod tests {
                 last_name: None,
                 bio: None,
                 has_private_forwards: false,
+                has_protected_content: false,
                 has_restricted_voice_and_video_messages: false,
                 personal_chat: None,
                 rating: None,
@@ -985,5 +997,50 @@ mod tests {
     #[test]
     fn private_chat_de_wrong_type_field() {
         assert!(from_str::<ChatFullInfo>(r#"{"id":0,"type":"WRONG"}"#).is_err());
+    }
+    #[test]
+    fn mentioned_users_includes_guard_bot_after_pinned_message() {
+        use crate::types::UserId;
+        use serde_json::json;
+
+        let guard = json!({ "id": 9, "is_bot": true, "first_name": "Guard" });
+        let sender = json!({ "id": 8, "is_bot": false, "first_name": "Pinned" });
+        let pin = |from: &serde_json::Value| {
+            json!({
+                "message_id": 1,
+                "date": 123,
+                "chat": { "id": 0, "type": "private", "first_name": "Anon" },
+                "from": from,
+                "text": "hi"
+            })
+        };
+        let cases = [
+            (Some(pin(&sender)), Some(&guard), vec![8, 9]),
+            (Some(pin(&sender)), None, vec![8]),
+            (None, Some(&guard), vec![9]),
+            (None, None, vec![]),
+            (Some(pin(&guard)), Some(&guard), vec![9, 9]),
+        ];
+        for (pinned, guard, expected) in cases {
+            let mut input = json!({
+                "id": 0,
+                "type": "private",
+                "first_name": "Anon",
+                "max_reaction_count": 0,
+                "accepted_gift_types": {
+                    "unlimited_gifts": true, "limited_gifts": true,
+                    "unique_gifts": true, "premium_subscription": true
+                }
+            });
+            if let Some(pinned) = pinned {
+                input["pinned_message"] = pinned;
+            }
+            if let Some(guard) = guard {
+                input["guard_bot"] = guard.clone();
+            }
+            let chat: ChatFullInfo = serde_json::from_value(input).unwrap();
+            let ids: Vec<_> = chat.mentioned_users().map(|user| user.id).collect();
+            assert_eq!(ids, expected.into_iter().map(UserId).collect::<Vec<_>>());
+        }
     }
 }

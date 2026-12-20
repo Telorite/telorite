@@ -1,5 +1,7 @@
 //! Telegram API types.
 
+mod wire_decode;
+
 pub use paid_messages_waived::*;
 mod paid_messages_waived;
 
@@ -117,6 +119,7 @@ pub use inline_query_result_voice::*;
 pub use inline_query_results_button::*;
 pub use input_file::*;
 pub use input_media::*;
+pub use input_media_group_item::InputMediaGroupItem;
 pub use input_message_content::*;
 pub use input_paid_media::*;
 pub use input_poll_option::*;
@@ -206,9 +209,11 @@ pub use thread_id::*;
 pub use transaction_partner::*;
 pub use unique_gift::*;
 pub use unique_gift_info::*;
+pub(crate) use unique_json_value::UniqueJsonValue;
 pub use unit_false::*;
 pub use unit_true::*;
 pub use update::*;
+pub use url_extraction::{extract_from_message, extract_text_entities};
 pub use user::*;
 pub use user_chat_boosts::*;
 pub use user_profile_photos::*;
@@ -302,11 +307,13 @@ mod giveaway_completed;
 mod giveaway_created;
 mod giveaway_winners;
 mod inaccessible_message;
+mod inaccessible_message_policy;
 mod inline_keyboard_button;
 mod inline_keyboard_markup;
 mod inline_query_results_button;
 mod input_file;
 mod input_media;
+mod input_media_group_item;
 mod input_message_content;
 mod input_paid_media;
 mod input_poll_option;
@@ -336,6 +343,7 @@ mod message_entity;
 mod message_generation_stopped;
 mod message_id;
 mod message_origin;
+mod message_policy;
 mod message_reaction_count_updated;
 mod message_reaction_updated;
 mod order_info;
@@ -392,9 +400,12 @@ mod thread_id;
 mod transaction_partner;
 mod unique_gift;
 mod unique_gift_info;
+mod unique_json_value;
 mod unit_false;
 mod unit_true;
 mod update;
+mod update_policy;
+mod url_extraction;
 mod user;
 mod user_chat_boosts;
 mod user_profile_photos;
@@ -415,6 +426,7 @@ mod voice;
 mod web_app_data;
 mod web_app_info;
 mod webhook_info;
+mod wire_policy;
 mod write_access_allowed;
 
 mod chat_boost_added;
@@ -471,31 +483,78 @@ use serde_with::with_prefix;
 // and ChatBoostSourceGiveaway
 with_prefix!(prefix_giveaway_message_id "giveaway_");
 
-/// Converts an `i64` timestamp to a `choro::DateTime`, producing serde error
-/// for invalid timestamps
-pub(crate) fn serde_timestamp<E: serde::de::Error>(
-    timestamp: i64,
-) -> Result<chrono::DateTime<chrono::Utc>, E> {
-    chrono::DateTime::from_timestamp(timestamp, 0).ok_or_else(|| E::custom("invalid timestump"))
+/// Wire codec for nonnegative inbound invoice/payment totals in the TDLib int53
+/// range.
+mod payment_total_wire {
+    use serde::{de::Error as _, ser::Error as _, Deserialize, Deserializer, Serializer};
+
+    // This is the representation ceiling, not the limit for any particular
+    // currency.
+    const MAX: u64 = (1 << 53) - 1;
+
+    pub(super) fn serialize<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+        if *value > MAX {
+            return Err(S::Error::custom("payment total exceeds the int53 wire range"));
+        }
+        serializer.serialize_u64(*value)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        let value = u64::deserialize(deserializer)?;
+        if value > MAX {
+            return Err(D::Error::custom("payment total exceeds the int53 wire range"));
+        }
+        Ok(value)
+    }
+
+    #[test]
+    fn payment_total_schemas_declare_nonnegative_int53_bounds() {
+        use crate::types::{Invoice, PreCheckoutQuery, RefundedPayment, SuccessfulPayment};
+
+        for schema in [
+            schemars::schema_for!(Invoice),
+            schemars::schema_for!(PreCheckoutQuery),
+            schemars::schema_for!(RefundedPayment),
+            schemars::schema_for!(SuccessfulPayment),
+        ] {
+            let field = &schema.as_value()["properties"]["total_amount"];
+            assert_eq!(field["type"], "integer");
+            assert_eq!(field["minimum"].as_f64(), Some(0.0));
+            assert_eq!(field["maximum"].as_u64(), Some((1 << 53) - 1));
+        }
+    }
 }
 
+/// Converts whole Unix seconds to a Jiff timestamp, producing a Serde error
+/// for invalid timestamps
+pub(crate) fn serde_timestamp<E: serde::de::Error>(timestamp: i64) -> Result<jiff::Timestamp, E> {
+    Timestamp::from_second(timestamp)
+        .map_err(|error| E::custom(format_args!("invalid timestamp: {error}")))
+}
+
+/// Preserve Unix whole seconds as chrono exposed them, including floor rounding
+/// for negative fractional instants. Jiff's as_second truncates toward zero.
+pub(crate) fn unix_seconds(timestamp: jiff::Timestamp) -> i64 {
+    timestamp_floor_policy::floor_seconds(timestamp.as_second(), timestamp.subsec_nanosecond())
+}
+
+/// An instant used by the Bot API timestamp fields.
+pub use jiff::Timestamp;
+
 pub(crate) mod serde_opt_date_from_unix_timestamp {
-    use chrono::{DateTime, Utc};
+    use jiff::Timestamp;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     use crate::types::serde_timestamp;
 
-    pub(crate) fn serialize<S>(
-        this: &Option<DateTime<Utc>>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error>
+    pub(crate) fn serialize<S>(this: &Option<Timestamp>, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        this.map(|dt| dt.timestamp()).serialize(serializer)
+        this.map(super::unix_seconds).serialize(serializer)
     }
 
-    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Option<DateTime<Utc>>, D::Error>
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Option<Timestamp>, D::Error>
     where
         D: Deserializer<'de>,
     {
@@ -507,12 +566,12 @@ pub(crate) mod serde_opt_date_from_unix_timestamp {
         #[derive(Serialize, Deserialize)]
         struct Struct {
             #[serde(default, with = "crate::types::serde_opt_date_from_unix_timestamp")]
-            date: Option<DateTime<Utc>>,
+            date: Option<Timestamp>,
         }
 
         {
             let json = r#"{"date":1}"#;
-            let expected = DateTime::from_timestamp(1, 0).unwrap();
+            let expected = Timestamp::from_second(1).unwrap();
 
             let Struct { date } = serde_json::from_str(json).unwrap();
             assert_eq!(date, Some(expected));
@@ -528,19 +587,19 @@ pub(crate) mod serde_opt_date_from_unix_timestamp {
 }
 
 pub(crate) mod serde_date_from_unix_timestamp {
-    use chrono::{DateTime, Utc};
+    use jiff::Timestamp;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     use crate::types::serde_timestamp;
 
-    pub(crate) fn serialize<S>(this: &DateTime<Utc>, serializer: S) -> Result<S::Ok, S::Error>
+    pub(crate) fn serialize<S>(this: &Timestamp, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        this.timestamp().serialize(serializer)
+        super::unix_seconds(*this).serialize(serializer)
     }
 
-    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<DateTime<Utc>, D::Error>
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Timestamp, D::Error>
     where
         D: Deserializer<'de>,
     {
@@ -550,7 +609,7 @@ pub(crate) mod serde_date_from_unix_timestamp {
 
 pub(crate) mod option_url_from_string {
     use reqwest::Url;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
     pub(crate) fn serialize<S>(this: &Option<Url>, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -566,7 +625,11 @@ pub(crate) mod option_url_from_string {
     where
         D: Deserializer<'de>,
     {
-        Ok(reqwest::Url::deserialize(deserializer).ok())
+        match Option::<String>::deserialize(deserializer)? {
+            None => Ok(None),
+            Some(raw) if raw.is_empty() => Ok(None),
+            Some(raw) => teloxide_url::parse_whatwg_url(&raw).map(Some).map_err(de::Error::custom),
+        }
     }
 
     #[test]
@@ -584,10 +647,22 @@ pub(crate) mod option_url_from_string {
             assert_eq!(url.url, None);
             assert_eq!(serde_json::to_string(&url).unwrap(), json.to_owned());
 
+            let url: Struct = serde_json::from_str(r#"{"url":null}"#).unwrap();
+            assert_eq!(url.url, None);
+        }
+
+        {
             let json = r#"{"url":"https://github.com/token"}"#;
             let url: Struct = serde_json::from_str(json).unwrap();
             assert_eq!(url.url, Some(Url::from_str("https://github.com/token").unwrap()));
             assert_eq!(serde_json::to_string(&url).unwrap(), json.to_owned());
+        }
+
+        for malformed in [r#"{"url":"not a url"}"#, r#"{"url":17}"#] {
+            assert!(
+                serde_json::from_str::<Struct>(malformed).is_err(),
+                "malformed URL must remain an error: {malformed}"
+            );
         }
     }
 }
@@ -697,3 +772,4 @@ pub(crate) mod vec_msg_id_as_vec_int {
         }
     }
 }
+mod timestamp_floor_policy;

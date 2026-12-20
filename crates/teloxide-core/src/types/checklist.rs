@@ -1,5 +1,5 @@
-use crate::types::{Message, MessageEntity, ParseMode, User};
-use chrono::{DateTime, Utc};
+use crate::types::{Chat, Message, MessageEntity, ParseMode, User};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 // Yes, it's really an i32. See: https://t.me/teloxide_dev/78461
@@ -13,6 +13,39 @@ use serde::{Deserialize, Serialize};
 pub struct ChecklistTaskId(pub i32);
 
 /// Describes a task in a checklist.
+///
+/// # Migrating struct literals
+///
+/// Initialize [`completed_by_chat`](Self::completed_by_chat) to `None` if no
+/// chat completed the task. JSON objects can still omit the field.
+///
+/// ```
+/// use teloxide_core::types::{ChecklistTask, ChecklistTaskId};
+///
+/// let task = ChecklistTask {
+///     id: ChecklistTaskId(1),
+///     text: "Check the logs".into(),
+///     text_entities: None,
+///     completed_by_user: None,
+///     completed_by_chat: None,
+///     completion_date: None,
+/// };
+/// assert!(!task.is_completed());
+/// ```
+///
+/// Omitting the new field from a Rust struct literal is a compile-time error:
+///
+/// ```compile_fail,E0063
+/// use teloxide_core::types::{ChecklistTask, ChecklistTaskId};
+///
+/// let _ = ChecklistTask {
+///     id: ChecklistTaskId(1),
+///     text: "Check the logs".into(),
+///     text_entities: None,
+///     completed_by_user: None,
+///     completion_date: None,
+/// };
+/// ```
 #[serde_with::skip_serializing_none]
 #[derive(Clone, Debug)]
 #[derive(PartialEq, Eq, Hash)]
@@ -28,20 +61,25 @@ pub struct ChecklistTask {
     /// Special entities that appear in the task text
     pub text_entities: Option<Vec<MessageEntity>>,
 
-    /// User that completed the task; omitted if the task wasn't completed
+    /// User that completed the task; omitted if the task wasn't completed by a
+    /// user
     pub completed_by_user: Option<User>,
+
+    /// Chat that completed the task; omitted if the task wasn't completed by a
+    /// chat
+    pub completed_by_chat: Option<Chat>,
 
     /// Point in time (Unix timestamp) when the task was completed; 0 if the
     /// task wasn't completed
     #[serde(default, with = "crate::types::serde_opt_date_from_unix_timestamp")]
     #[cfg_attr(test, schemars(with = "Option<i64>"))]
-    pub completion_date: Option<DateTime<Utc>>,
+    pub completion_date: Option<Timestamp>,
 }
 
 impl ChecklistTask {
     pub fn is_completed(&self) -> bool {
         match self.completion_date {
-            Some(completion_date) => completion_date.timestamp() > 0,
+            Some(completion_date) => crate::types::unix_seconds(completion_date) > 0,
             None => false,
         }
     }
@@ -167,4 +205,60 @@ pub struct ChecklistTasksAdded {
 
     /// List of tasks added to the checklist
     pub tasks: Vec<ChecklistTask>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(wire: &str) -> ChecklistTask {
+        serde_json::from_str(wire).unwrap()
+    }
+
+    #[test]
+    fn completed_by_chat_survives_json_round_trip() {
+        let wire = r#"{"id":1,"text":"t","completed_by_chat":{"id":-100123,"title":"chan","type":"channel"},"completion_date":1700000000}"#;
+        let task = task(wire);
+        let chat = task.completed_by_chat.as_ref().expect("chat actor preserved");
+        assert_eq!(chat.id.0, -100123);
+        assert!(task.is_completed());
+        assert_eq!(serde_json::to_string(&task).unwrap(), wire);
+    }
+
+    #[test]
+    fn completion_actors_and_date() {
+        let none = task(r#"{"id":1,"text":"t"}"#);
+        assert!(none.completed_by_user.is_none());
+        assert!(none.completed_by_chat.is_none());
+        assert!(!none.is_completed());
+        assert_eq!(serde_json::to_string(&none).unwrap(), r#"{"id":1,"text":"t"}"#);
+
+        let by_user = task(
+            r#"{"id":1,"text":"t","completed_by_user":{"id":7,"is_bot":false,"first_name":"Ann"},"completion_date":1700000000}"#,
+        );
+        assert!(by_user.completed_by_user.is_some());
+        assert!(by_user.completed_by_chat.is_none());
+        assert!(by_user.is_completed());
+
+        let zero_date = task(
+            r#"{"id":1,"text":"t","completed_by_chat":{"id":-100123,"type":"channel","title":"chan"},"completion_date":0}"#,
+        );
+        assert!(zero_date.completed_by_chat.is_some());
+        assert!(!zero_date.is_completed());
+    }
+
+    #[test]
+    fn nested_checklist_and_tasks_added_preserve_completed_by_chat() {
+        let checklist: Checklist = serde_json::from_str(
+            r#"{"title":"list","tasks":[{"id":1,"text":"t","completed_by_chat":{"id":-100123,"type":"channel","title":"chan"},"completion_date":1700000000}]}"#,
+        )
+        .unwrap();
+        assert!(checklist.tasks[0].completed_by_chat.is_some());
+
+        let added: ChecklistTasksAdded = serde_json::from_str(
+            r#"{"tasks":[{"id":2,"text":"u","completed_by_chat":{"id":-100123,"type":"channel","title":"chan"}}]}"#,
+        )
+        .unwrap();
+        assert!(added.tasks[0].completed_by_chat.is_some());
+    }
 }

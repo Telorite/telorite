@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
-use chrono::Duration;
-use teloxide::{prelude::*, types::ChatPermissions, utils::command::BotCommands};
+use jiff::{SignedDuration, Timestamp};
+use telorite::{prelude::*, types::ChatPermissions, utils::command::BotCommands};
 
 // Derive BotCommands to parse text with a command into this enumeration.
 //
@@ -56,19 +56,33 @@ async fn main() {
     pretty_env_logger::init();
     log::info!("Starting admin bot...");
 
-    let bot = teloxide::Bot::from_env();
+    let bot = telorite::Bot::from_env();
 
     Command::repl(bot, action).await;
 }
 
 async fn action(bot: Bot, msg: Message, cmd: Command) -> ResponseResult<()> {
+    let ban = matches!(cmd, Command::Ban { .. });
     match cmd {
         Command::Help => {
             bot.send_message(Command::descriptions().to_string()).chat_id(msg.chat.id).await?;
         }
         Command::Kick => kick_user(bot, msg).await?,
-        Command::Ban { time, unit } => ban_user(bot, msg, calc_restrict_time(time, unit)).await?,
-        Command::Mute { time, unit } => mute_user(bot, msg, calc_restrict_time(time, unit)).await?,
+        Command::Ban { time, unit } | Command::Mute { time, unit } => {
+            let until = calc_restrict_time(time, unit)
+                .and_then(|duration| msg.date.checked_add(duration).ok());
+            let Some(until) = until else {
+                bot.send_message("Restriction duration is out of range.")
+                    .chat_id(msg.chat.id)
+                    .await?;
+                return Ok(());
+            };
+            if ban {
+                ban_user(bot, msg, until).await?;
+            } else {
+                mute_user(bot, msg, until).await?;
+            }
+        }
     };
 
     Ok(())
@@ -91,14 +105,14 @@ async fn kick_user(bot: Bot, msg: Message) -> ResponseResult<()> {
 }
 
 // Ban a user with replied message.
-async fn ban_user(bot: Bot, msg: Message, time: Duration) -> ResponseResult<()> {
+async fn ban_user(bot: Bot, msg: Message, until: Timestamp) -> ResponseResult<()> {
     match msg.reply_to_message() {
         Some(replied) => {
             bot.kick_chat_member(
                 msg.chat.id,
                 replied.from.as_ref().expect("Must be MessageKind::Common").id,
             )
-            .until_date(msg.date + time)
+            .until_date(until)
             .await?;
         }
         None => {
@@ -111,7 +125,7 @@ async fn ban_user(bot: Bot, msg: Message, time: Duration) -> ResponseResult<()> 
 }
 
 // Mute a user with a replied message.
-async fn mute_user(bot: Bot, msg: Message, time: Duration) -> ResponseResult<()> {
+async fn mute_user(bot: Bot, msg: Message, until: Timestamp) -> ResponseResult<()> {
     match msg.reply_to_message() {
         Some(replied) => {
             bot.restrict_chat_member(
@@ -119,7 +133,7 @@ async fn mute_user(bot: Bot, msg: Message, time: Duration) -> ResponseResult<()>
                 replied.from.as_ref().expect("Must be MessageKind::Common").id,
                 ChatPermissions::empty(),
             )
-            .until_date(msg.date + time)
+            .until_date(until)
             .await?;
         }
         None => {
@@ -131,13 +145,12 @@ async fn mute_user(bot: Bot, msg: Message, time: Duration) -> ResponseResult<()>
     Ok(())
 }
 
-// Calculates time of user restriction.
-fn calc_restrict_time(time: u64, unit: UnitOfTime) -> Duration {
-    // FIXME: actually handle the case of too big integers correctly, instead of
-    // unwrapping
-    match unit {
-        UnitOfTime::Hours => Duration::try_hours(time as i64).unwrap(),
-        UnitOfTime::Minutes => Duration::try_minutes(time as i64).unwrap(),
-        UnitOfTime::Seconds => Duration::try_seconds(time as i64).unwrap(),
-    }
+// Convert the user's duration without wrapping its integer representation.
+fn calc_restrict_time(time: u64, unit: UnitOfTime) -> Option<SignedDuration> {
+    let factor = match unit {
+        UnitOfTime::Seconds => 1,
+        UnitOfTime::Minutes => 60,
+        UnitOfTime::Hours => 3600,
+    };
+    Some(SignedDuration::from_secs(i64::try_from(time.checked_mul(factor)?).ok()?))
 }

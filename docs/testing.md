@@ -1,4 +1,4 @@
-# Teloxide Bot API 10.5 quality testing
+# Telorite Bot API 10.5 quality testing
 
 ## Regular checks
 
@@ -12,14 +12,18 @@ tri-state optional settings and independent self-capability flags. Proptest's
 regression files should be committed when a new shrinking counterexample is
 found, so future runs reproduce the exact issue.
 
+The feature-unification limitations and baseline comparison for
+`serde_json/arbitrary_precision` are documented in
+[`serde-json-limitations.md`](serde-json-limitations.md).
+
 ## Generator
 
 The code generator is intentionally **check-only by default**: stale files
 fail with a message and do not modify the source tree. To regenerate:
 
 ```sh
-TELOXIDE_CODEGEN_WRITE=1 cargo test -p teloxide-core --features full codegen_
-cargo test -p teloxide-core --features full codegen_
+TELOXIDE_CODEGEN_WRITE=1 cargo test -p telorite-core --features full codegen_
+cargo test -p telorite-core --features full codegen_
 git diff --check
 ```
 
@@ -28,16 +32,19 @@ git diff --check
 The repo still pins nightly for **byte-for-byte reproducible historical
 formatting**, because `rustfmt.toml` uses nightly-only options. Stable
 rustfmt can run with reduced formatting features but may generate a diff.
-The user-facing compile path remains stable, including the 1.85 MSRV.
+The user-facing compile path remains stable, including the 1.94 MSRV.
 
 ## Deep quality
 
-`.github/workflows/deep-testing.yml` runs on pull requests, pushes to `next`,
-weekly, and on explicit dispatch. Mutation tests are reserved for non-PR runs:
+`.github/workflows/deep-testing.yml` runs on pull requests targeting `next`
+or `master`, pushes to `next`, weekly, and on explicit dispatch.
 
 - `cargo-nextest` / `cargo-hack`: focused test suite and feature matrix;
 - `cargo-llvm-cov`: line coverage artifact (not a quality target by itself);
-- `cargo-mutants`: mutants in the typed self-check implementation;
+- `cargo-mutants`: three jobs for typed self-checks, UTF-16 entity ranges,
+  and UTF-16 offset and range helpers. These jobs run on PRs targeting
+  `master` and on non-PR events listed above, but skip PRs targeting `next`.
+  On a release PR they analyze its head commit, not the synthetic merge commit;
 - `cargo-fuzz`: short libFuzzer sessions on incoming updates and rich
   identity payloads. Long fuzz campaigns can run locally using the same
   targets. Avoid real bot tokens and use only sanitized fixtures.
@@ -45,11 +52,26 @@ weekly, and on explicit dispatch. Mutation tests are reserved for non-PR runs:
 Run locally:
 
 ```sh
-cargo +stable nextest run -p teloxide-core --features full
-cargo +stable hack check -p teloxide-core --each-feature --exclude-features nightly --no-dev-deps
-cargo +stable llvm-cov -p teloxide-core --features full --lcov --output-path coverage.lcov
-cargo +stable mutants -p teloxide-core --file crates/teloxide-core/src/self_check.rs --timeout 180 -- --lib --features full self_check::tests::
+cargo +stable nextest run -p telorite-core --features full
+cargo +stable hack check -p telorite-core --each-feature --exclude-features nightly --no-dev-deps
+cargo +stable llvm-cov -p telorite-core --features full --lcov --output-path coverage.lcov
+cargo +stable mutants -p telorite-core --file crates/teloxide-core/src/self_check.rs --timeout 180 -- --lib --features full self_check::tests::
 cargo +nightly fuzz run updates -- -max_total_time=60
+```
+
+The update corpus also contains sanitized P0 message regressions for missing
+MIME, opaque unknown content, common extras, decoded duplicate keys, conflicting
+media discriminators, and a missing reaction actor. To run a bounded smoke test
+without letting libFuzzer modify the tracked corpus, copy it to a disposable
+directory:
+
+```sh
+cd fuzz
+mkdir -p target/tmp target/test-tmp/nedobot-unblock-updates
+cp -a corpus/updates/. target/test-tmp/nedobot-unblock-updates/
+TMPDIR="$PWD/target/tmp" \
+  cargo fuzz run updates target/test-tmp/nedobot-unblock-updates \
+  -- -max_total_time=20 -max_len=8192
 ```
 
 ### UTF-16 message-entity verification
@@ -69,7 +91,7 @@ and compares both parsers against an independent
 ```sh
 mkdir -p target/tmp
 TELOXIDE_DEEP_TESTING=1 TMPDIR="$PWD/target/tmp" \
-  cargo test -p teloxide-core --features full --lib \
+  cargo test -p telorite-core --features full --lib \
   types::message_entity::tests::offset_map_and_parsers_match_independent_oracle
 
 cd fuzz
@@ -115,11 +137,11 @@ TELOXIDE_DEEP_TESTING=1 \
 TELOXIDE_UTF16_SEEDS=0x55544631365f4c4e,0x0123456789abcdef,0xfeedfacecafebeef \
 TELOXIDE_UTF16_LEAN_ORACLE="$PWD/verification/utf16/oracle/.lake/build/bin/utf16Oracle" \
 TMPDIR="$PWD/target/tmp" \
-  cargo +nightly-2025-06-12 test --locked -p teloxide-core --features full \
+  cargo +nightly-2025-06-12 test --locked -p telorite-core --features full \
     --test utf16_lean_differential -- --ignored
 
 TMPDIR="$PWD/target/tmp" \
-  cargo +nightly-2025-06-12 test --locked -p teloxide-core --features full --lib \
+  cargo +nightly-2025-06-12 test --locked -p telorite-core --features full --lib \
     -- --ignored types::message_entity::tests::exhaustive_unicode_scalar_space_lengths_boundaries_and_ranges
 ```
 
@@ -135,15 +157,41 @@ treated as a shrunk counterexample. The formal verification workflow uploads
 these JSON records for 14 days when a job fails, so runner cleanup does not
 erase a minimized mismatch.
 
+The standalone Rich input decoder is exercised through
+`InputMessageContent` in JSON (including `arbitrary_precision`) and native
+CBOR. Tests cover late tagged blocks, conflicting envelope shapes, numeric
+fields, and the unchanged legacy RON and nested inline-location paths. Local
+uploads and multipart `attach://` references cannot be reconstituted from a
+standalone input object. Buffered `InlineQueryResult` also supports ordinary
+Rich map blocks with typed coordinates and captions in default JSON, RON and
+CBOR. Raw JSON with unified `serde_json/arbitrary_precision` remains separate
+(#913): Serde buffers tagged fields before it knows the variant, and the
+decimal's original token form is not available at replay. Do not interpret
+buffered maps as numbers to recover it. The standalone concrete Article and
+`InputMessageContent` JSON paths are unaffected.
+
 The Aeneas extraction harness is an isolated Cargo workspace. It imports the
-production lookup helper through a source symlink and keeps Lean/Charon/Aeneas
-dependencies out of normal Teloxide builds:
+production UTF-16 lookup, actor-wire, and message-dispatch policy helpers
+through source symlinks and keeps Lean/Charon/Aeneas dependencies out of normal
+Teloxide builds. The [reviewed obligation inventory](../verification/utf16/expected-obligations.toml)
+lists the source-linked refinements, including UTF-16 offset/range lookup,
+actor-shape and wire-key selection, discriminator classification, and message
+field ownership. The Serde/parser boundary itself remains outside the proof:
+the source-linked C04 proof covers the pure message-policy helpers (including
+discriminator selection and variant field ownership), but not `Update`/`Message`
+deserialization, `UpdateId`, duplicate-key rejection, or quarantine persistence.
+The existing Aeneas extraction workflow does not model Serde's generic
+`MapAccess` visitors or serde_json/CBOR format behavior. Proving those would
+require extracting or duplicating a format parser rather than proving the
+production pure helpers, so this pass stops at that boundary. JSON text versus
+`serde_json::Value` property tests, JSON/CBOR contract fixtures, duplicate-key
+regressions, and the `updates` fuzz target exercise the external boundary.
 
 ```sh
 cd verification/utf16
 cargo lean-rust extract
-python3 ../../scripts/normalize_utf16_lean_generated.py
 cargo lean-rust check
+python3 ../../scripts/normalize_utf16_lean_generated.py
 python3 ../../scripts/check_utf16_obligations.py lean-rust.lock
 python3 ../../scripts/check_utf16_source_link.py ../..
 LEAN_RUST_REQUIRE=proved cargo build --locked
@@ -173,10 +221,10 @@ cd verification/utf16/oracle
 lake build utf16Oracle
 cd ../../..
 TELOXIDE_UTF16_LEAN_ORACLE="$PWD/verification/utf16/oracle/.lake/build/bin/utf16Oracle" \
-  cargo test -p teloxide-core --features full --test utf16_lean_differential -- --ignored
+  cargo test -p telorite-core --features full --test utf16_lean_differential -- --ignored
 TELOXIDE_DEEP_TESTING=1 \
   TELOXIDE_UTF16_LEAN_ORACLE="$PWD/verification/utf16/oracle/.lake/build/bin/utf16Oracle" \
-  cargo test -p teloxide-core --features full --test utf16_lean_differential -- --ignored
+  cargo test -p telorite-core --features full --test utf16_lean_differential -- --ignored
 ```
 
 The end-to-end UTF-16 parser benchmark checks full output equivalence before
@@ -195,7 +243,7 @@ Set `UTF16_BENCH_RUNS` or `UTF16_BENCH_CPU` to change the default 15 runs or
 CPU 2 pin. An optional output-directory argument selects a new destination;
 the runner refuses to overwrite an existing directory. The recorded raw CSV
 and metadata are checked in under
-[`benchmarks/utf16-entity-parse/2026-11-29-ab-final`](benchmarks/utf16-entity-parse/2026-11-29-ab-final).
+[`benchmarks/utf16-entity-parse/2026-11-29-ab-final`](../benchmarks/utf16-entity-parse/2026-11-29-ab-final).
 
 The crate package preflight verifies both `cargo package --list` and the
 generated `.crate` archive, ensures the production helper, benches and Unicode
@@ -241,11 +289,11 @@ reported as a failing mutant instead of stalling the whole mutation run.
   `RepresentsTextBoundaries` predicate composes lookup with the mathematical
   graph. `CheckedRange` has an exact success characterization and the
   empty/overflow classifications are proved at the natural-number
-  specification level. The kernel audit covers 34 public UTF-16 theorems and
-  four private helpers used transitively by the Aeneas refinements; the
-  reviewed standard-kernel axiom set is exactly `Classical.choice`,
-  `Quot.sound`, and `propext`. The extraction lock records the Aeneas
-  refinement theorem dependencies.
+  specification level. The [axiom audit manifest](../verification/utf16/expected-lean-axioms.toml)
+  lists the public theorems and the private helpers audited transitively.
+  The reviewed standard-kernel axiom set is exactly `Classical.choice`,
+  `Quot.sound`, and `propext`. The [extraction lock](../verification/utf16/lean-rust.lock)
+  records the dependencies of each source-linked refinement.
 - **TESTED:** the Rust offset map and both entity parsers are compared with an
   independent scalar-encoding oracle and the compiled Lean oracle. The pinned
   Unicode 17 corpus contains 5,968 unique source sequences and 31 separate

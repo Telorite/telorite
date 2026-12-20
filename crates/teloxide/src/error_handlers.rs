@@ -8,7 +8,7 @@ use std::{convert::Infallible, fmt::Debug, future::Future, sync::Arc};
 /// See [the module-level documentation for the design
 /// overview](crate::dispatching).
 pub trait ErrorHandler<E> {
-    #[must_use]
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn handle_error(self: Arc<Self>, error: E) -> BoxFuture<'static, ()>;
 }
 
@@ -27,7 +27,7 @@ where
 ///
 /// ## Examples
 /// ```
-/// use teloxide::error_handlers::OnError;
+/// use telorite::error_handlers::OnError;
 ///
 /// # #[tokio::main]
 /// # async fn main_() {
@@ -43,7 +43,7 @@ where
 ///
 /// Use an arbitrary error handler:
 /// ```
-/// use teloxide::error_handlers::{IgnoringErrorHandler, OnError};
+/// use telorite::error_handlers::{IgnoringErrorHandler, OnError};
 ///
 /// # #[tokio::main]
 /// # async fn main_() {
@@ -52,21 +52,40 @@ where
 /// # }
 /// ```
 pub trait OnError<E> {
-    #[must_use]
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn on_error<'a, Eh>(self, eh: Arc<Eh>) -> BoxFuture<'a, ()>
     where
         Self: 'a,
         Eh: ErrorHandler<E> + Send + Sync,
         Arc<Eh>: 'a;
 
+    /// Handles errors with an erased handler, including one shared with a
+    /// dispatcher.
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
+    fn on_error_dyn<'a>(self, eh: Arc<dyn ErrorHandler<E> + Send + Sync + 'a>) -> BoxFuture<'a, ()>
+    where
+        Self: Sized + 'a,
+        E: 'a,
+    {
+        self.on_error(Arc::new(SharedErrorHandler(eh)))
+    }
+
     /// A shortcut for `.on_error(LoggingErrorHandler::new())`.
-    #[must_use]
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn log_on_error<'a>(self) -> BoxFuture<'a, ()>
     where
         Self: Sized + 'a,
         E: Debug,
     {
         self.on_error(LoggingErrorHandler::new())
+    }
+}
+
+struct SharedErrorHandler<'a, E>(Arc<dyn ErrorHandler<E> + Send + Sync + 'a>);
+
+impl<E> ErrorHandler<E> for SharedErrorHandler<'_, E> {
+    fn handle_error(self: Arc<Self>, error: E) -> BoxFuture<'static, ()> {
+        Arc::clone(&self.0).handle_error(error)
     }
 }
 
@@ -95,7 +114,7 @@ where
 /// ```
 /// # #[tokio::main]
 /// # async fn main_() {
-/// use teloxide::error_handlers::{ErrorHandler, IgnoringErrorHandler};
+/// use telorite::error_handlers::{ErrorHandler, IgnoringErrorHandler};
 ///
 /// IgnoringErrorHandler::new().handle_error(()).await;
 /// IgnoringErrorHandler::new().handle_error(404).await;
@@ -127,7 +146,7 @@ impl<E> ErrorHandler<E> for IgnoringErrorHandler {
 /// # async fn main_() {
 /// use std::convert::{Infallible, TryInto};
 ///
-/// use teloxide::error_handlers::{ErrorHandler, IgnoringErrorHandlerSafe};
+/// use telorite::error_handlers::{ErrorHandler, IgnoringErrorHandlerSafe};
 ///
 /// let result: Result<String, Infallible> = "str".try_into();
 /// match result {
@@ -139,10 +158,12 @@ impl<E> ErrorHandler<E> for IgnoringErrorHandler {
 /// # }
 /// ```
 ///
-/// ```compile_fail
-/// use teloxide::dispatching::{ErrorHandler, IgnoringErrorHandlerSafe};
+/// An ordinary error cannot be passed to this handler:
 ///
-/// IgnoringErrorHandlerSafe.handle_error(0);
+/// ```compile_fail
+/// use telorite::error_handlers::{ErrorHandler, IgnoringErrorHandlerSafe};
+///
+/// let _future = IgnoringErrorHandlerSafe::new().handle_error(0_u8);
 /// ```
 ///
 /// [`!`]: https://doc.rust-lang.org/std/primitive.never.html
@@ -170,7 +191,7 @@ impl ErrorHandler<Infallible> for IgnoringErrorHandlerSafe {
 /// ```
 /// # #[tokio::main]
 /// # async fn main_() {
-/// use teloxide::error_handlers::{ErrorHandler, LoggingErrorHandler};
+/// use telorite::error_handlers::{ErrorHandler, LoggingErrorHandler};
 ///
 /// LoggingErrorHandler::new().handle_error(()).await;
 /// LoggingErrorHandler::with_custom_text("Omg1").handle_error(404).await;

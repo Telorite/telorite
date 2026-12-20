@@ -32,9 +32,42 @@ impl fmt::Display for DraftPushError {
 impl std::error::Error for DraftPushError {}
 
 /// Errors found before a worker is spawned.
+///
+/// Exhaustive matches must handle an active timer horizon that the clock cannot
+/// represent, without treating it as a zero duration or a protocol TTL limit.
+///
+/// ```compile_fail,E0004
+/// use telorite::drafter::DraftConfigError;
+/// fn field(error: DraftConfigError) -> Option<&'static str> {
+///     match error {
+///         DraftConfigError::ZeroDuration(field) => Some(field),
+///         DraftConfigError::RetryRange | DraftConfigError::RequestTimeoutNotBelowRefresh
+///         | DraftConfigError::RefreshIntervalTooLong => None,
+///     }
+/// }
+/// ```
+///
+/// ```
+/// use telorite::drafter::DraftConfigError;
+/// fn field(error: DraftConfigError) -> Option<&'static str> {
+///     match error {
+///         DraftConfigError::ZeroDuration(field)
+///         | DraftConfigError::UnrepresentableDeadline(field) => Some(field),
+///         DraftConfigError::RetryRange
+///         | DraftConfigError::RequestTimeoutNotBelowRefresh
+///         | DraftConfigError::RefreshIntervalTooLong => None,
+///     }
+/// }
+/// assert_eq!(
+///     field(DraftConfigError::UnrepresentableDeadline("request_timeout")),
+///     Some("request_timeout")
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DraftConfigError {
     ZeroDuration(&'static str),
+    /// An active timer deadline cannot be represented on this clock.
+    UnrepresentableDeadline(&'static str),
     RetryRange,
     RequestTimeoutNotBelowRefresh,
     RefreshIntervalTooLong,
@@ -44,6 +77,9 @@ impl fmt::Display for DraftConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ZeroDuration(name) => write!(f, "{name} must be greater than zero"),
+            Self::UnrepresentableDeadline(name) => {
+                write!(f, "{name} cannot be represented as a timer deadline")
+            }
             Self::RetryRange => f.write_str("retry_initial must not exceed retry_max"),
             Self::RequestTimeoutNotBelowRefresh => {
                 f.write_str("request_timeout must be below refresh_interval for expiring backends")
@@ -109,6 +145,10 @@ pub struct DrafterErrorDisposition {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum DraftFlushError {
+    /// The preview send was acknowledged without an addressable message.
+    AcceptedWithoutId {
+        accepted_revision: DraftRevision,
+    },
     WorkerStopped,
     PreviewDisabled,
     RateLimiter(DrafterAcquireError),
@@ -117,6 +157,11 @@ pub enum DraftFlushError {
 impl fmt::Display for DraftFlushError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::AcceptedWithoutId { accepted_revision } => write!(
+                f,
+                "preview revision {} was accepted without a message identifier",
+                accepted_revision.get()
+            ),
             Self::WorkerStopped => f.write_str("drafter worker stopped"),
             Self::PreviewDisabled => f.write_str("preview delivery is disabled"),
             Self::RateLimiter(error) => write!(f, "drafter rate limiter failed: {error}"),
@@ -130,17 +175,32 @@ impl std::error::Error for DraftFlushError {}
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum DraftCommitError<E> {
+    /// No terminal request was sent after a preview was accepted without an ID.
+    AcceptedWithoutId,
     WorkerStoppedBeforeCommand,
     RateLimiter(DrafterAcquireError),
-    WorkerStoppedAfterCommand { delivery: DeliveryCertainty },
-    RequestTimeout { delivery: DeliveryCertainty },
-    DeadlineExceeded { delivery: DeliveryCertainty },
-    Backend { source: E, class: DrafterErrorClass, delivery: DeliveryCertainty },
+    WorkerStoppedAfterCommand {
+        delivery: DeliveryCertainty,
+    },
+    RequestTimeout {
+        delivery: DeliveryCertainty,
+    },
+    DeadlineExceeded {
+        delivery: DeliveryCertainty,
+    },
+    Backend {
+        source: E,
+        class: DrafterErrorClass,
+        delivery: DeliveryCertainty,
+    },
 }
 
 impl<E: fmt::Display> fmt::Display for DraftCommitError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::AcceptedWithoutId => f.write_str(
+                "segment not sent: an earlier preview was accepted without a message identifier",
+            ),
             Self::WorkerStoppedBeforeCommand => {
                 f.write_str("drafter worker stopped before segment commit command")
             }
@@ -167,17 +227,33 @@ impl<E: std::error::Error + 'static> std::error::Error for DraftCommitError<E> {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum DraftFinishError<E> {
+    /// No terminal request was sent after a preview was accepted without an ID.
+    AcceptedWithoutId,
     WorkerStoppedBeforeCommand,
     RateLimiter(DrafterAcquireError),
-    WorkerStoppedAfterCommand { delivery: DeliveryCertainty },
-    RequestTimeout { delivery: DeliveryCertainty },
-    DeadlineExceeded { delivery: DeliveryCertainty },
-    Backend { source: E, class: DrafterErrorClass, delivery: DeliveryCertainty },
+    WorkerStoppedAfterCommand {
+        delivery: DeliveryCertainty,
+    },
+    RequestTimeout {
+        delivery: DeliveryCertainty,
+    },
+    DeadlineExceeded {
+        delivery: DeliveryCertainty,
+    },
+    Backend {
+        source: E,
+        class: DrafterErrorClass,
+        delivery: DeliveryCertainty,
+    },
 }
 
 impl<E: fmt::Display> fmt::Display for DraftFinishError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::AcceptedWithoutId => f.write_str(
+                "final payload not sent: an earlier preview was accepted without a message \
+                 identifier",
+            ),
             Self::WorkerStoppedBeforeCommand => {
                 f.write_str("drafter worker stopped before final command")
             }

@@ -1,4 +1,4 @@
-# Как внести вклад в форк Teloxide
+# Как внести вклад в Telorite
 
 [English](CONTRIBUTING.md) · **Русский**
 

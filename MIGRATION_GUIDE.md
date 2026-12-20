@@ -1,4 +1,4 @@
-This document describes breaking changes of `teloxide` crate, as well as the ways to update code.
+This document describes breaking changes in Telorite and its historical Teloxide releases, as well as the ways to update code.
 Note that the list of required changes is not fully exhaustive and it may lack something in rare cases.
 
 ## Unreleased
@@ -103,7 +103,7 @@ the fork's construction-time composition limit. Do not rely on the
 iteration order of maps keyed by dptree `Type`: it now follows `TypeId`
 instead of display labels.
 
-### teloxide-core — administrator direct-message permission
+### telorite-core — administrator direct-message permission
 
 `Administrator.can_manage_direct_messages` is now `Option<bool>`, matching
 the channel-only wire field and distinguishing omission from explicit false.
@@ -112,7 +112,7 @@ granted, or `Some(value)` for a new struct literal. Saved story and welcome
 flags that were omitted still decode as false; no historical permissions
 are inferred.
 
-### teloxide-core — checked UserId conversion
+### telorite-core — checked UserId conversion
 
 Replace `let chat: ChatId = user_id.into()` with
 `let chat = ChatId::try_from(user_id)?`. Instead of passing a `UserId`
@@ -144,7 +144,7 @@ and the URL crate; different sources may resolve different Rust types.
 `teloxide` feature. If you kept the old Cargo alias, use `teloxide::types`
 for these imports.
 
-### teloxide-core — external reply content
+### telorite-core — external reply content
 
 `ExternalReplyInfo::kind` is now `Option<ExternalReplyInfoKind>`. Match
 `Some(kind)` when the reply contains recognized content, and handle `None`
@@ -156,7 +156,7 @@ decode error; it is not treated as absent content. Legacy venue/location
 and animation/document pairs are accepted only when the companion matches
 the specific object, and serialization emits the specific object only.
 
-### teloxide-core — request media dimensions and durations
+### telorite-core — request media dimensions and durations
 
 The affected fields and builder setters now use `u32` rather than `u16`.
 For a typed `u16`, replace `video.width(old_width)` with
@@ -170,7 +170,7 @@ Paid video duration remains `Seconds`. Values in the old range still
 serialize as the same integers. Widening the Rust type does not promise
 Telegram accepts every dimension or duration.
 
-### teloxide-core — poll response types can be unfamiliar
+### telorite-core — poll response types can be unfamiliar
 
 `Poll.poll_type` is now `ReportedPollType`. Match its `Quiz`, `Regular`,
 and `Unknown(tag)` variants, or use `poll.poll_type.known()` to explicitly
@@ -182,7 +182,7 @@ strings verbatim. Saved RON **responses** must migrate bare unit tags
 such as `type: quiz` to string tags such as `type: "quiz"`. The RON
 representation of the outgoing enum is unchanged. See [#657](https://github.com/Telorite/telorite/pull/657).
 
-### teloxide-core — webhook update tags are response-specific
+### telorite-core — webhook update tags are response-specific
 
 `WebhookInfo.allowed_updates` now holds `Option<Vec<ReportedUpdate>>`.
 A report keeps unfamiliar tags verbatim for storage. `AllowedUpdate` is
@@ -199,7 +199,7 @@ use `ron::extensions::Extensions::IMPLICIT_SOME` for the pre-existing
 bare URL representation. RON representations of outgoing
 `AllowedUpdate` values are unchanged. See [#666](https://github.com/Telorite/telorite/pull/666).
 
-### teloxide-core — optional file size and path
+### telorite-core — optional file size and path
 
 `FileMeta.size` is now `Option<u64>`. Replace a typed assignment such as
 `let size: u32 = file.size;` with `let size: Option<u64> = file.size;`
@@ -227,7 +227,7 @@ optional values in saved RON, wrap them with `Some(...)` or use RON's
 See [#94](https://github.com/Telorite/telorite/pull/94)
 and [#98](https://github.com/Telorite/telorite/pull/98).
 
-### teloxide-core — ratings, administrator rights and sticker variants
+### telorite-core — ratings, administrator rights and sticker variants
 
 - **UserRating (#688):** the three numeric rating fields now use `i64` or
   `Option<i64>`. Replace `rating: old_u32` with `rating: i64::from(old_u32)`,
@@ -252,7 +252,7 @@ wrap the fields that became optional (channel direct-message right, mask
 position and custom emoji ID). JSON and CBOR keep the same scalar/object
 shape for populated fields; the presence rules above still apply.
 
-### teloxide-core — suggested-post TON payout validation
+### telorite-core — suggested-post TON payout validation
 
 Serializing `SuggestedPostPaid { amount: Some(negative), .. }` now returns
 an error rather than emitting data that the decoder rejects. There is no
@@ -266,7 +266,7 @@ Pinned TDLib constructs a payout with
 does not represent a negative payout on that path. This patch does not change
 currency rules or introduce a new maximum. See [#648](https://github.com/Telorite/telorite/pull/648).
 
-### teloxide-core — StarAmount collection keys
+### telorite-core — StarAmount collection keys
 
 `StarAmount` equality, ordering and hashing now compare exact nanostars.
 An absent fraction and an explicit zero identify the same numeric key in
@@ -279,7 +279,7 @@ If a key needs to distinguish representation, use the stored tuple
 CBOR still preserve the fields as stored. The change does not widen or validate
 the serialized fields. See [#699](https://github.com/Telorite/telorite/pull/699).
 
-### teloxide-core — signed price components
+### telorite-core — signed price components
 
 Before: `LabeledPrice::new("Product", cents)` for `cents: u32`.
 After: `LabeledPrice::new("Product", i64::from(cents))`. The amount field
@@ -290,7 +290,7 @@ and the [pinned TDLib schema](https://github.com/tdlib/td/blob/f10611ee1f03f91dd
 The Rust representation does not expand the server's amount limits.
 See [#698](https://github.com/Telorite/telorite/pull/698).
 
-### teloxide-core — wider inbound payment totals
+### telorite-core — wider inbound payment totals
 
 `Invoice`, `PreCheckoutQuery`, `SuccessfulPayment` and `RefundedPayment` now
 expose `total_amount: u64` instead of `u32`. If you already have
@@ -303,7 +303,7 @@ JSON and RON still use numbers. The wire range is `0..=9_007_199_254_740_991`
 out-of-range values are rejected, without clamping. See [BC-021-04](docs/releases/0.21-api-decisions.md#bc-021-04-invoice-and-payment-totals-sendinvoicecreateinvoicelink-tips-input-invoice-requester-adaptors)
 and the [pinned TDLib schema](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/generate/scheme/td_api.tl).
 
-### teloxide-core — wider invoice tip amounts
+### telorite-core — wider invoice tip amounts
 
 `SendInvoice`, `CreateInvoiceLink`, and `InputMessageContentInvoice`
 use `u64` for `max_tip_amount` and for elements of `suggested_tip_amounts`.
@@ -322,7 +322,7 @@ and settings, widen the values, and rewrite into a new or versioned store
 before switching. Do not assume compatibility for an entire archive from
 matching bytes under one varint configuration.
 
-### teloxide-core — private chat content protection
+### telorite-core — private chat content protection
 
 `ChatFullInfo::has_protected_content()` now reports the Bot API value for
 private chats as well as public chats. An omitted or false value still means
@@ -361,7 +361,7 @@ let private = ChatFullInfoPrivate {
 assert!(!private.has_protected_content);
 ```
 
-### teloxide-core — optional order details
+### telorite-core — optional order details
 
 Before: `let info: OrderInfo = payment.order_info;`
 After: `let info: Option<OrderInfo> = payment.order_info;` or borrow with
@@ -375,14 +375,14 @@ A historical empty object written by the old default cannot identify whether
 Telegram originally sent it. Preserve it as present rather than guessing.
 See [#710](https://github.com/Telorite/telorite/pull/710).
 
-### teloxide-core — inline result setters
+### telorite-core — inline result setters
 
 Use `result.horizontal_accuracy(10.5)` instead of
 `result.horizontal_accuracy::<()>(10.5)`. Remove the explicit type argument
 from `thumbnail_url` the same way. The call now infers normally and the wire
 format is unchanged. See [#712](https://github.com/Telorite/telorite/pull/712).
 
-### teloxide-core — webhook connections on a local Bot API server
+### telorite-core — webhook connections on a local Bot API server
 
 `SetWebhook.max_connections` stays `u8` in 0.21. The
 [hosted Bot API](https://core.telegram.org/bots/api#setwebhook) accepts
@@ -399,7 +399,7 @@ through the typed setter. Teloxide can still read back the configured value
 with `get_webhook_info()`: the response field is `Option<u32>`. Receiving
 updates is unchanged. See [BC-021-26](docs/releases/0.21-api-decisions.md#bc-021-26-setwebhookmax_connections-and-webhook-options).
 
-### teloxide — cancelling a Dispatcher task
+### telorite — cancelling a Dispatcher task
 
 Dropping an active dispatch future releases already admitted shutdown waiters.
 In this case a resolved waiter records the end of the dispatch cycle, not a
@@ -407,14 +407,14 @@ graceful drain. Drop the cancelled dispatcher to abort any outstanding workers
 and construct a new one; a completed graceful cycle can still be restarted.
 See [#781](https://github.com/Telorite/telorite/pull/781).
 
-### teloxide-core — replacing a sticker
+### telorite-core — replacing a sticker
 
 `Bot::replace_sticker_in_set` now uses multipart even when the file is remote.
 Inferred call sites keep working. If an annotation names `JsonRequest<ReplaceStickerInSet>`,
 use `MultipartRequest<ReplaceStickerInSet>` instead, or `B::ReplaceStickerInSet`
 for a requester type parameter `B`.
 
-### teloxide — command attributes and unit parsers
+### telorite — command attributes and unit parsers
 
 `BotCommands` derivation rejects routes with the same effective prefixed name
 across variants, unreachable names/aliases, empty `command()` and field-level
@@ -425,7 +425,7 @@ An explicitly configured (incl. inherited) parser now runs for unit variants;
 use `parse_with = "default"` on an individual unit variant to keep lenient
 argument handling there. An already working explicit empty field still parses.
 
-### teloxide-core — direct-message `TopicId` width
+### telorite-core — direct-message `TopicId` width
 
 The tuple field of `TopicId` is now `i64`, matching the documented 52-bit
 Bot API identifier domain. Untyped integer literals and existing valid JSON
@@ -470,7 +470,7 @@ number and the existing Bincode serializer are not changed by this migration.
    for rollback; reconcile any writes made after cutover before rolling back.
    Never point the old writer at the new store.
 
-### teloxide-core — Telegram Passport element dispatch and unspecified-error type
+### telorite-core — Telegram Passport element dispatch and unspecified-error type
 
 `EncryptedPassportElement` is now dispatched by its wire `type`
 discriminator instead of untagged first-match. Serialization emits
@@ -498,7 +498,7 @@ aliased. See [#234](https://github.com/Telorite/telorite/issues/234)
 and [#241](https://github.com/Telorite/telorite/issues/241)
 (BC-021-30, BC-021-31).
 
-### teloxide-core — exhaustive chat actions
+### telorite-core — exhaustive chat actions
 
 `ChatAction::ChooseSticker` represents the Telegram Bot API action
 `choose_sticker`. Add an explicit `ChooseSticker` arm wherever you exhaustively
@@ -506,7 +506,7 @@ match `ChatAction`, with the same handling you use for other action values if
 your application does not distinguish it. Existing variants keep their wire
 names. See [#296](https://github.com/Telorite/telorite/pull/296).
 
-### teloxide — addressing ordinary Drafter previews
+### telorite — addressing ordinary Drafter previews
 
 Status and edit-in-place backends use ordinary edit/delete requests for
 temporary messages. Their preview configuration now rejects business and
@@ -526,7 +526,7 @@ For direct backend use, `update_outcome`, `commit_segment_outcome` and
 `finish_outcome` expose the same distinction. Existing custom backend
 implementations need not change.
 
-### teloxide — command headers and renderer equality
+### telorite — command headers and renderer equality
 
 - Send a non-empty command and at most one non-empty `@botname` suffix.
   Both the plain helper and derived `BotCommands` reject empty or repeated
@@ -541,7 +541,7 @@ implementations need not change.
   in the parse mode you actually send instead. See
   [#153](https://github.com/Telorite/telorite/pull/153).
 
-### teloxide — explicit entities and reply keyboard styles
+### telorite — explicit entities and reply keyboard styles
 
 - `DefaultParseMode` no longer adds a default parse mode alongside an
   explicitly supplied entity list, even if the list is empty. Omit the list
@@ -554,7 +554,7 @@ implementations need not change.
   deserialization or change Rich buttons. See
   [#97](https://github.com/Telorite/telorite/pull/97).
 
-### teloxide-core — persisted numbers and webhook metadata
+### telorite-core — persisted numbers and webhook metadata
 
 - `Percentage` accepts only `0..=100` on decode.
 - An unsigned `UntilDate` timestamp above `i64::MAX` is rejected rather than
@@ -576,7 +576,7 @@ stored JSON or snapshots, update the expected wire object rather than
 requiring field absence. See
 [#298](https://github.com/Telorite/telorite/pull/298).
 
-### teloxide-core — TON payment amounts
+### telorite-core — TON payment amounts
 
 `SuggestedPostPaid::amount` is now `Option<i64>` so valid nanotoncoin payments
 larger than `u32::MAX` can be decoded. Convert an existing `Option<u32>` using
@@ -584,7 +584,7 @@ larger than `u32::MAX` can be decoded. Convert an existing `Option<u32>` using
 amounts remain distinct from zero, and negative values still fail decoding.
 See [#419](https://github.com/Telorite/telorite/pull/419).
 
-### teloxide — webhook acknowledgement
+### telorite — webhook acknowledgement
 
 The axum webhook handler returns HTTP 200 only after the in-memory listener
 queue accepts the update. A body with valid JSON and one trustworthy
@@ -593,7 +593,7 @@ a body that cannot be quarantined returns 422. Telegram may retry non-2xx
 responses. Do not treat 200 as proof of processing or persistence. See
 [#335](https://github.com/Telorite/telorite/pull/335).
 
-### teloxide-core — mentioned users
+### telorite-core — mentioned users
 
 `mentioned_users()` may yield users it previously skipped, including poll
 option authors, business senders, ephemeral recipients, direct-message topic
@@ -603,14 +603,14 @@ keep their relative order, and nested service payloads are not newly traversed
 by these changes. See [#421](https://github.com/Telorite/telorite/pull/421)
 and [#422](https://github.com/Telorite/telorite/pull/422).
 
-### teloxide-core (next integration) — checklist task completion
+### telorite-core (next integration) — checklist task completion
 
 `ChecklistTask` now preserves the optional chat that completed a task.
 Add `completed_by_chat: None` to existing struct literals if there is no chat
 to record. Existing JSON without that field remains valid. The completion
 date still determines `is_completed()`.
 
-### teloxide-core (next integration) — persisted chat permissions
+### telorite-core (next integration) — persisted chat permissions
 
 In Telegram objects, omitted `can_manage_topics` and `can_edit_tag` now inherit
 `can_pin_messages`, and omitted `can_react_to_messages` inherits
@@ -625,7 +625,7 @@ with explicit booleans only when trusted provenance or the old effective
 permissions are available. Do not blanket-convert missing fields to `false`
 in data that may have come directly from Telegram.
 
-### teloxide-core (next integration) — forward-compatible message decoding
+### telorite-core (next integration) — forward-compatible message decoding
 
 `MessageKind` now has an `Unknown` variant for unrecognized message content.
 Exhaustive matches must handle it. The variant preserves the content object as
@@ -666,7 +666,7 @@ roundtrips only, not byte-for-byte preservation.
 `show_caption_above_media`. Struct literals must initialize them; use `None`,
 `Vec::new()`, and `false` for paid media without a caption.
 
-### teloxide-core (next integration) — update quarantine, persistence and wire decoding
+### telorite-core (next integration) — update quarantine, persistence and wire decoding
 
 `UpdateKind` now has a `Malformed` variant for polling updates whose body is
 invalid but whose `update_id` is unique and valid. Exhaustive matches must

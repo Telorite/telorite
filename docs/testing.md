@@ -1,4 +1,4 @@
-# Teloxide Bot API 10.5 quality testing
+# Telorite Bot API 10.5 quality testing
 
 ## Regular checks
 

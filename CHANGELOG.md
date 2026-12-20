@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 0.21.0
+
 - [**BC**] Public timestamps and expiry ports now use Jiff 1 `Timestamp`,
   and `Seconds::signed_duration()` replaces `chrono_duration()`. Bot API
   dates remain integer Unix seconds; values outside the Jiff range are rejected.

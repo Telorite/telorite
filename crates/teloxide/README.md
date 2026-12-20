@@ -11,7 +11,8 @@ updates and sends replies.
 ## What's new in 0.21
 
 This is the 0.21 release line. The quick start below uses an immutable
-development revision, not a published 0.21 release.
+development revision, not a published 0.21 release. The stable package installation and
+publication order are recorded in the [0.21.0 release plan](docs/releases/0.21.0.md).
 
 | Area | What's new |
 | --- | --- |

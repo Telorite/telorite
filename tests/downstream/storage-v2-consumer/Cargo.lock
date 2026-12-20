@@ -1985,7 +1985,7 @@ checksum = "20f34339676cdcab560c9a82300c4c2581f68b9369aedf0fae86f2ff9565ff3e"
 
 [[package]]
 name = "telorite"
-version = "0.21.0-rc.3"
+version = "0.21.0"
 dependencies = [
  "either",
  "futures",
@@ -2022,7 +2022,7 @@ dependencies = [
 
 [[package]]
 name = "telorite-core"
-version = "0.17.0-rc.4"
+version = "0.17.0"
 dependencies = [
  "bitflags",
  "bytes",

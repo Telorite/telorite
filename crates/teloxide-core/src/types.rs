@@ -535,7 +535,7 @@ pub(crate) fn serde_timestamp<E: serde::de::Error>(timestamp: i64) -> Result<jif
 /// Preserve Unix whole seconds as chrono exposed them, including floor rounding
 /// for negative fractional instants. Jiff's as_second truncates toward zero.
 pub(crate) fn unix_seconds(timestamp: jiff::Timestamp) -> i64 {
-    timestamp.as_second() - i64::from(timestamp.subsec_nanosecond() < 0)
+    timestamp_floor_policy::floor_seconds(timestamp.as_second(), timestamp.subsec_nanosecond())
 }
 
 /// An instant used by the Bot API timestamp fields.
@@ -772,3 +772,4 @@ pub(crate) mod vec_msg_id_as_vec_int {
         }
     }
 }
+mod timestamp_floor_policy;

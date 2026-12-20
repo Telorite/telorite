@@ -95,7 +95,10 @@ mod tests {
             decode_u64(1_620_000_000).unwrap(),
             UntilDate::Date(Timestamp::from_second(1_620_000_000).unwrap())
         );
-        assert_eq!(decode_u64(i64::MAX as u64).unwrap_err().to_string(), "invalid timestump");
+        assert!(decode_u64(i64::MAX as u64)
+            .unwrap_err()
+            .to_string()
+            .starts_with("invalid timestamp:"));
     }
 
     #[test]
@@ -138,7 +141,7 @@ mod tests {
             -62_167_219_200,
             -1,
             1,
-            253_402_300_799,
+            253_402_200_000,
             Timestamp::MAX.as_second(),
         ] {
             let date = UntilDate::Date(Timestamp::from_second(seconds).unwrap());
@@ -167,9 +170,13 @@ mod tests {
 
     #[test]
     fn wire_rejects_seconds_just_outside_jiff_range() {
-        for seconds in
-            [Timestamp::MIN.as_second() - 1, Timestamp::MAX.as_second() + 1, i64::MIN, i64::MAX]
-        {
+        for seconds in [
+            Timestamp::MIN.as_second() - 1,
+            Timestamp::MAX.as_second() + 1,
+            253_402_300_799,
+            i64::MIN,
+            i64::MAX,
+        ] {
             assert!(serde_json::from_str::<UntilDate>(&seconds.to_string()).is_err());
         }
     }

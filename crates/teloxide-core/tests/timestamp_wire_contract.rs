@@ -22,7 +22,22 @@ fn integer_wire_matrix_is_unchanged_in_json_and_cbor() {
         assert_eq!(decoded.date, Timestamp::from_second(seconds).unwrap());
         assert_eq!(serde_json::to_value(&decoded).unwrap()["date"], seconds);
         let mut bytes = vec![];
-        ciborium::into_writer(&wire, &mut bytes).unwrap();
+        // Construct a native CBOR map. JSON Value's arbitrary-precision
+        // representation is not a CBOR integer and is not our oracle.
+        use ciborium::Value as Cbor;
+        let cbor_wire = Cbor::Map(vec![
+            (Cbor::Text("message_id".into()), Cbor::Integer(1.into())),
+            (Cbor::Text("date".into()), Cbor::Integer(seconds.into())),
+            (
+                Cbor::Text("chat".into()),
+                Cbor::Map(vec![
+                    (Cbor::Text("type".into()), Cbor::Text("private".into())),
+                    (Cbor::Text("id".into()), Cbor::Integer(9.into())),
+                    (Cbor::Text("first_name".into()), Cbor::Text("T".into())),
+                ]),
+            ),
+        ]);
+        ciborium::into_writer(&cbor_wire, &mut bytes).unwrap();
         let cbor: Message = ciborium::from_reader(bytes.as_slice()).unwrap();
         assert_eq!(decoded.date, cbor.date);
         let wrapped: MaybeInaccessibleMessage = serde_json::from_value(wire).unwrap();
@@ -70,5 +85,64 @@ fn absent_and_explicit_optional_dates_have_their_original_wire_shape() {
             serde_json::to_value(decoded).unwrap().get("last_error_date").cloned(),
             date.map(|v| json!(v))
         );
+    }
+}
+
+#[test]
+fn every_timestamp_bearing_request_uses_the_same_integer_wire_contract() {
+    use teloxide_core::{
+        payloads::*,
+        types::{ChatId, ChatPermissions, InputPollOption, MessageId, UserId},
+    };
+    let chat = ChatId(-1001);
+    let user = UserId(9);
+    let invite = "https://t.me/+local-fixture";
+    for (date, seconds) in [
+        (Timestamp::new(0, -1).unwrap(), -1),
+        (Timestamp::UNIX_EPOCH, 0),
+        (Timestamp::from_second(1_700_000_000).unwrap(), 1_700_000_000),
+    ] {
+        let cases = [
+            (
+                "send_date",
+                serde_json::to_value(ApproveSuggestedPost::new(chat, MessageId(3)).send_date(date)),
+            ),
+            ("until_date", serde_json::to_value(BanChatMember::new(chat, user).until_date(date))),
+            ("until_date", serde_json::to_value(KickChatMember::new(chat, user).until_date(date))),
+            (
+                "until_date",
+                serde_json::to_value(
+                    RestrictChatMember::new(chat, user, ChatPermissions::empty()).until_date(date),
+                ),
+            ),
+            (
+                "expire_date",
+                serde_json::to_value(CreateChatInviteLink::new(chat).expire_date(date)),
+            ),
+            (
+                "expire_date",
+                serde_json::to_value(EditChatInviteLink::new(chat, invite).expire_date(date)),
+            ),
+            (
+                "emoji_status_expiration_date",
+                serde_json::to_value(
+                    SetUserEmojiStatus::new(user).emoji_status_expiration_date(date),
+                ),
+            ),
+            (
+                "close_date",
+                serde_json::to_value(
+                    SendPoll::new(
+                        chat,
+                        "a?",
+                        [InputPollOption::new("x"), InputPollOption::new("y")],
+                    )
+                    .close_date(date),
+                ),
+            ),
+        ];
+        for (field, encoded) in cases {
+            assert_eq!(encoded.unwrap()[field], seconds, "{field}");
+        }
     }
 }

@@ -68,6 +68,7 @@ fn typed_child(kind: &MessageKind) -> Option<&Message> {
     match kind {
         Common(value) => value.reply_to_message.as_deref(),
         Invoice(value) => value.reply_to_message.as_deref(),
+        Dice(value) => value.reply_to_message.as_deref(),
         Unknown(value) => value.common_metadata().reply_to_message.as_deref(),
         Pinned(value) => value.pinned.regular_message(),
         GiveawayCompleted(value) => value.giveaway_completed.giveaway_message.as_deref(),
@@ -109,7 +110,6 @@ fn typed_child(kind: &MessageKind) -> Option<&Message> {
         | ConnectedWebsite(_)
         | WriteAccessAllowed(_)
         | PassportData(_)
-        | Dice(_)
         | ProximityAlertTriggered(_)
         | ChatBoostAdded(_)
         | ChatBackground(_)
@@ -198,6 +198,9 @@ fn clone_kind_with_child(kind: &MessageKind, child: Message) -> MessageKind {
             invoice: invoice.clone(),
             reply_to_message: Some(Box::new(child)),
         }),
+        Dice(MessageDice { dice, reply_to_message: _ }) => {
+            Dice(MessageDice { dice: dice.clone(), reply_to_message: Some(Box::new(child)) })
+        }
         Unknown(content) => Unknown(UnknownMessageContent {
             content: content.content.clone(),
             metadata: {

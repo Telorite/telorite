@@ -1839,8 +1839,12 @@ pub struct MediaVenue {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct MessageDice {
-    /// Message is a dice with random value from 1 to 6.
+    /// Message is a dice with a random value.
     pub dice: Dice,
+
+    /// The original message for a dice sent as a reply in the same chat and
+    /// thread.
+    pub reply_to_message: Option<Box<Message>>,
 }
 
 #[serde_with::skip_serializing_none]
@@ -2334,6 +2338,7 @@ mod getters {
             match &self.kind {
                 Common(common) => common.reply_to_message.as_deref(),
                 Invoice(invoice) => invoice.reply_to_message.as_deref(),
+                Dice(dice) => dice.reply_to_message.as_deref(),
                 Unknown(content) => content.metadata.reply_to_message.as_deref(),
                 _ => None,
             }
@@ -2350,6 +2355,7 @@ mod getters {
             match self.kind {
                 Common(mut common) => common.reply_to_message.take().map(|reply| *reply),
                 Invoice(invoice) => invoice.reply_to_message.map(|reply| *reply),
+                Dice(dice) => dice.reply_to_message.map(|reply| *reply),
                 Unknown(mut content) => {
                     content.metadata.reply_to_message.take().map(|reply| *reply)
                 }
@@ -3014,7 +3020,7 @@ mod getters {
         #[must_use]
         pub fn dice(&self) -> Option<&types::Dice> {
             match &self.kind {
-                Dice(MessageDice { dice }) => Some(dice),
+                Dice(MessageDice { dice, .. }) => Some(dice),
                 _ => None,
             }
         }
@@ -3813,6 +3819,9 @@ impl<'a> MessageUserSources<'a> {
             MessageKind::Invoice(message) => {
                 Self { reply: message.reply_to_message.as_deref(), ..Self::default() }
             }
+            MessageKind::Dice(message) => {
+                Self { reply: message.reply_to_message.as_deref(), ..Self::default() }
+            }
             MessageKind::NewChatMembers(message) => {
                 Self { other_users: &message.new_chat_members, ..Self::default() }
             }
@@ -3885,7 +3894,6 @@ impl<'a> MessageUserSources<'a> {
             | MessageKind::UsersShared(_)
             | MessageKind::ConnectedWebsite(_)
             | MessageKind::PassportData(_)
-            | MessageKind::Dice(_)
             | MessageKind::VideoChatScheduled(_)
             | MessageKind::VideoChatStarted(_)
             | MessageKind::VideoChatEnded(_)

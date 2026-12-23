@@ -22,10 +22,8 @@
 //! its `declarative` feature); this module deliberately depends only on
 //! the normalized envelope so the binding stays mechanical.
 
-use crate::types::{
-    ChatMemberKind, Message, Update, UpdateKind,
-};
-use unicode_general_category::{GeneralCategory, get_general_category};
+use crate::types::{ChatMemberKind, Message, Update, UpdateKind};
+use unicode_general_category::{get_general_category, GeneralCategory};
 use unicode_normalization::UnicodeNormalization;
 
 /// One normalized Telegram event. See module docs for field semantics;
@@ -83,30 +81,29 @@ fn message_event(
     message: &Message,
 ) -> NormalizedEvent {
     let reply = message.reply_to_message();
+    let actor = message.from.as_ref().map(|user| user_id_string(user.id.0));
+    // Self-replies carry no distinct observable target.
+    let target = reply
+        .and_then(|r| r.from.as_ref())
+        .map(|user| user_id_string(user.id.0))
+        .filter(|candidate| Some(candidate) != actor.as_ref());
+    let edited = event_kind == "message.edited";
+    let revision = if edited { message.edit_date().map(|date| date.as_second()) } else { None };
     NormalizedEvent {
         event_kind,
         bot_id: bot_id.to_owned(),
         chat_id: message.chat.id.0.to_string(),
-        topic_id: message
-            .thread_id
-            .map(|thread| i64::from(thread.0.0).to_string())
-            .or_else(|| {
-                message
-                    .direct_messages_topic
-                    .as_ref()
-                    .map(|topic| topic.topic_id.0.to_string())
-            }),
+        // Forum topic only; direct-message topics are a separate namespace.
+        topic_id: message.thread_id.map(|thread| i64::from(thread.0 .0).to_string()),
         event_id: update_id.to_string(),
         message_id: Some(i64::from(message.id.0)),
         reply_message_id: reply.map(|r| i64::from(r.id.0)),
-        occurred_at: message.date.as_second(),
+        occurred_at: revision.unwrap_or_else(|| message.date.as_second()),
         received_at,
-        revision: message.edit_date().map(|date| date.as_second()),
-        actor: message.from.as_ref().map(|user| user_id_string(user.id.0)),
+        revision,
         actor_via_sender_chat: message.from.is_none() && message.sender_chat.is_some(),
-        target: reply
-            .and_then(|r| r.from.as_ref())
-            .map(|user| user_id_string(user.id.0)),
+        actor,
+        target,
         text: message.text().map(str::to_owned),
         caption: message.caption().map(str::to_owned),
         reaction_actors: Vec::new(),
@@ -115,9 +112,9 @@ fn message_event(
 
 fn member_is_present(kind: &ChatMemberKind) -> bool {
     match kind {
-        ChatMemberKind::Owner(_)
-        | ChatMemberKind::Administrator(_)
-        | ChatMemberKind::Member(_) => true,
+        ChatMemberKind::Owner(_) | ChatMemberKind::Administrator(_) | ChatMemberKind::Member(_) => {
+            true
+        }
         ChatMemberKind::Restricted(restricted) => restricted.is_member,
         ChatMemberKind::Left | ChatMemberKind::Banned(_) => false,
     }
@@ -136,15 +133,10 @@ impl NormalizedEvent {
     pub fn from_update(update: &Update, bot_id: &str, received_at: i64) -> Option<Self> {
         let update_id = i64::from(update.id.0);
         match &update.kind {
-            UpdateKind::Message(message)
-            | UpdateKind::ChannelPost(message)
-            | UpdateKind::GuestMessage(message)
-            | UpdateKind::BusinessMessage(message) => {
+            UpdateKind::Message(message) => {
                 Some(message_event("message.created", update_id, bot_id, received_at, message))
             }
-            UpdateKind::EditedMessage(message)
-            | UpdateKind::EditedChannelPost(message)
-            | UpdateKind::EditedBusinessMessage(message) => {
+            UpdateKind::EditedMessage(message) => {
                 Some(message_event("message.edited", update_id, bot_id, received_at, message))
             }
             UpdateKind::ChatMember(updated) => {
@@ -230,6 +222,8 @@ pub enum OpError {
     EmptyNeedle,
     /// A command list with no usable entries.
     EmptyCommandList,
+    /// A `topic.eq` value that is empty.
+    EmptyTopicValue,
 }
 
 impl std::fmt::Display for OpError {
@@ -237,6 +231,7 @@ impl std::fmt::Display for OpError {
         match self {
             OpError::EmptyNeedle => f.write_str("needle is empty after folding"),
             OpError::EmptyCommandList => f.write_str("command list has no usable entries"),
+            OpError::EmptyTopicValue => f.write_str("topic value must not be empty"),
         }
     }
 }
@@ -249,10 +244,17 @@ impl std::error::Error for OpError {}
 /// normalization only — the original text is never rewritten.
 pub fn fold_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    // A combining mark is kept only behind an emitted alphabetic base:
+    // orphan marks (variation selectors of a dropped emoji, a lone accent)
+    // must not survive as a non-empty needle.
+    let mut have_base = false;
     for ch in text.nfkc() {
         for lowered in ch.to_lowercase() {
-            if lowered.is_alphabetic()
-                || matches!(
+            if lowered.is_alphabetic() {
+                out.push(lowered);
+                have_base = true;
+            } else if have_base
+                && matches!(
                     get_general_category(lowered),
                     GeneralCategory::NonspacingMark
                         | GeneralCategory::SpacingMark
@@ -298,27 +300,41 @@ pub fn validate_command_list(one_of: &[String]) -> Result<Vec<String>, OpError> 
     Ok(out)
 }
 
-/// `text.present`: a non-empty text is observable.
+/// `text.present`: observable (non-whitespace) text is present.
 pub fn text_present(event: &NormalizedEvent) -> bool {
-    event.text.as_deref().is_some_and(|text| !text.is_empty())
+    event.text.as_deref().is_some_and(|text| !text.trim().is_empty())
 }
 
-/// `text.command`: normalised command text is in the validated list.
-pub fn text_command(event: &NormalizedEvent, normalized_one_of: &[String]) -> bool {
-    normalized_one_of.iter().any(|entry| entry == &command_text(event))
+/// `text.command`: normalised command text is in the given list.
+/// Entries are normalised here (trim + lowercase) so raw binding
+/// arguments cannot silently false-negative; publication-time
+/// `validate_command_list` additionally rejects empty entries.
+pub fn text_command(event: &NormalizedEvent, one_of: &[String]) -> bool {
+    let command = command_text(event);
+    one_of.iter().any(|entry| entry.trim().to_lowercase() == command)
 }
 
-/// `text.fold_contains`: folded text contains the folded needle.
-pub fn text_fold_contains(event: &NormalizedEvent, folded_needle: &str) -> bool {
-    event
-        .text
-        .as_deref()
-        .is_some_and(|text| fold_text(text).contains(folded_needle))
+/// `text.fold_contains`: folded text contains the needle.
+/// The needle is folded here (idempotent on pre-folded input); a needle
+/// that folds to empty never matches.
+pub fn text_fold_contains(event: &NormalizedEvent, needle: &str) -> bool {
+    let folded_needle = fold_text(needle);
+    !folded_needle.is_empty()
+        && event.text.as_deref().is_some_and(|text| fold_text(text).contains(&folded_needle))
+}
+
+/// Validates a `topic.eq` value at publication time.
+pub fn validate_topic_value(value: &str) -> Result<(), OpError> {
+    if value.is_empty() {
+        Err(OpError::EmptyTopicValue)
+    } else {
+        Ok(())
+    }
 }
 
 /// `topic.eq`: the event's topic equals the value.
 pub fn topic_eq(event: &NormalizedEvent, value: &str) -> bool {
-    event.topic_id.as_deref() == Some(value)
+    !value.is_empty() && event.topic_id.as_deref() == Some(value)
 }
 
 /// `reply`: the event is a reply to another message.
@@ -354,7 +370,11 @@ pub fn interaction(event: &NormalizedEvent) -> Option<Interaction> {
     if actor == target {
         return None;
     }
-    Some(Interaction { actor, verb: command_text(event), target })
+    let verb = command_text(event);
+    if verb.is_empty() {
+        return None;
+    }
+    Some(Interaction { actor, verb, target })
 }
 
 /// Whether an event belongs to a predicate/action operation.
@@ -423,8 +443,8 @@ pub const OPERATIONS: &[OperationInfo] = &[
         example: "{\"op\":\"text.command\",\"one_of\":[\"привет\"]}",
         error: "one_of must be a non-empty array of non-empty strings",
         ts_name: "textCommand",
-        ts_signature:
-            "export declare function textCommand(e: NormalizedEvent, oneOf: string[]): boolean;",
+        ts_signature: "export declare function textCommand(e: NormalizedEvent, oneOf: string[]): \
+                       boolean;",
     },
     OperationInfo {
         name: "text.fold_contains",
@@ -438,8 +458,8 @@ pub const OPERATIONS: &[OperationInfo] = &[
         example: "{\"op\":\"text.fold_contains\",\"needle\":\"привет\"}",
         error: "needle must be non-empty after folding",
         ts_name: "textFoldContains",
-        ts_signature:
-            "export declare function textFoldContains(e: NormalizedEvent, needle: string): boolean;",
+        ts_signature: "export declare function textFoldContains(e: NormalizedEvent, needle: \
+                       string): boolean;",
     },
     OperationInfo {
         name: "topic.eq",
@@ -453,8 +473,8 @@ pub const OPERATIONS: &[OperationInfo] = &[
         example: "{\"op\":\"topic.eq\",\"value\":\"7\"}",
         error: "value must not be empty",
         ts_name: "topicEq",
-        ts_signature:
-            "export declare function topicEq(e: NormalizedEvent, value: string): boolean;",
+        ts_signature: "export declare function topicEq(e: NormalizedEvent, value: string): \
+                       boolean;",
     },
     OperationInfo {
         name: "reply",
@@ -496,8 +516,8 @@ pub const OPERATIONS: &[OperationInfo] = &[
         example: "{\"op\":\"interaction\"}",
         error: "no arguments are accepted",
         ts_name: "interaction",
-        ts_signature:
-            "export declare function interaction(e: NormalizedEvent): Interaction | null;",
+        ts_signature: "export declare function interaction(e: NormalizedEvent): Interaction | \
+                       null;",
     },
 ];
 
@@ -532,31 +552,17 @@ pub fn help_text() -> String {
 /// must equal this output (enforced by test).
 pub fn declarations_dts() -> String {
     let mut out = String::from(
-        "// Generated from telorite::dispatching::event_ops::operations(). Do not edit by hand.\n\
-         // Drift is caught by the event_ops tests.\n\
-         export interface NormalizedEvent {\n\
-         \x20 readonly eventKind: string;\n\
-         \x20 readonly botId: string;\n\
-         \x20 readonly chatId: string;\n\
-         \x20 readonly topicId: string | null;\n\
-         \x20 readonly eventId: string;\n\
-         \x20 readonly messageId: number | null;\n\
-         \x20 readonly replyMessageId: number | null;\n\
-         \x20 readonly occurredAt: number;\n\
-         \x20 readonly receivedAt: number;\n\
-         \x20 readonly revision: number | null;\n\
-         \x20 readonly actor: string | null;\n\
-         \x20 readonly actorViaSenderChat: boolean;\n\
-         \x20 readonly target: string | null;\n\
-         \x20 readonly text: string | null;\n\
-         \x20 readonly caption: string | null;\n\
-         \x20 readonly reactionActors: string[];\n\
-         }\n\
-         export interface Interaction {\n\
-         \x20 readonly actor: string;\n\
-         \x20 readonly verb: string;\n\
-         \x20 readonly target: string;\n\
-         }\n",
+        "// Generated from telorite::dispatching::event_ops::operations(). Do not edit by \
+         hand.\n// Drift is caught by the event_ops tests.\nexport interface NormalizedEvent \
+         {\n\x20 readonly eventKind: string;\n\x20 readonly botId: string;\n\x20 readonly chatId: \
+         string;\n\x20 readonly topicId: string | null;\n\x20 readonly eventId: string;\n\x20 \
+         readonly messageId: number | null;\n\x20 readonly replyMessageId: number | null;\n\x20 \
+         readonly occurredAt: number;\n\x20 readonly receivedAt: number;\n\x20 readonly revision: \
+         number | null;\n\x20 readonly actor: string | null;\n\x20 readonly actorViaSenderChat: \
+         boolean;\n\x20 readonly target: string | null;\n\x20 readonly text: string | null;\n\x20 \
+         readonly caption: string | null;\n\x20 readonly reactionActors: string[];\n}\nexport \
+         interface Interaction {\n\x20 readonly actor: string;\n\x20 readonly verb: string;\n\x20 \
+         readonly target: string;\n}\n",
     );
     for op in OPERATIONS {
         out.push_str(&format!(
@@ -607,6 +613,56 @@ mod tests {
     }
 
     #[test]
+    fn fold_drops_orphan_marks_and_emoji_only_needles() {
+        // Heart + variation selector: the selector must not survive alone.
+        assert_eq!(fold_needle("\u{2764}\u{FE0F}"), Err(OpError::EmptyNeedle));
+        // Keycap digit: digit and enclosing mark both vanish.
+        assert_eq!(fold_needle("1\u{FE0F}\u{20E3}"), Err(OpError::EmptyNeedle));
+        // A lone combining accent has no base.
+        assert_eq!(fold_needle("\u{301}"), Err(OpError::EmptyNeedle));
+        // Marks behind a real letter are kept (NFKC composes e + acute).
+        assert_eq!(fold_text("e\u{301}!"), "\u{e9}");
+    }
+
+    #[test]
+    fn raw_arguments_are_normalised_inside_predicates() {
+        let e = event(Some("п р и! В3ет"));
+        assert!(text_fold_contains(&e, "При Вет"));
+        assert!(!text_fold_contains(&e, "\u{2764}\u{FE0F}"));
+        assert!(text_command(&event(Some(" Привет ")), &["ПрИвЕт".to_owned()]));
+        assert!(!topic_eq(&e, ""));
+        assert_eq!(validate_topic_value(""), Err(OpError::EmptyTopicValue));
+        assert_eq!(validate_topic_value("7"), Ok(()));
+    }
+
+    #[test]
+    fn dts_interface_matches_normalized_event_fields() {
+        let dts = declarations_dts();
+        // Field-name parity between the Rust struct and the TS interface:
+        // every envelope field must be declared with its TS type.
+        for (field, ty) in [
+            ("eventKind", "string"),
+            ("botId", "string"),
+            ("chatId", "string"),
+            ("topicId", "string | null"),
+            ("eventId", "string"),
+            ("messageId", "number | null"),
+            ("replyMessageId", "number | null"),
+            ("occurredAt", "number"),
+            ("receivedAt", "number"),
+            ("revision", "number | null"),
+            ("actor", "string | null"),
+            ("actorViaSenderChat", "boolean"),
+            ("target", "string | null"),
+            ("text", "string | null"),
+            ("caption", "string | null"),
+            ("reactionActors", "string[]"),
+        ] {
+            assert!(dts.contains(&format!("readonly {field}: {ty};")), "{field}");
+        }
+    }
+
+    #[test]
     fn ops_match_bundle_semantics() {
         let e = event(Some(" Пожать руку "));
         assert!(text_present(&e));
@@ -622,7 +678,9 @@ mod tests {
         let interaction = interaction(&e).expect("interaction");
         assert_eq!(
             interaction,
-            Interaction { actor: "1".into(), verb: "пожать руку".into(), target: "2".into() }
+            Interaction {
+                actor: "1".into(), verb: "пожать руку".into(), target: "2".into()
+            }
         );
         assert!(text_fold_contains(&event(Some("п р и! В3ет")), "привет"));
     }
@@ -648,10 +706,7 @@ mod tests {
     #[test]
     fn command_list_validation() {
         assert_eq!(validate_command_list(&[]), Err(OpError::EmptyCommandList));
-        assert_eq!(
-            validate_command_list(&["  ".into()]),
-            Err(OpError::EmptyCommandList)
-        );
+        assert_eq!(validate_command_list(&["  ".into()]), Err(OpError::EmptyCommandList));
         assert_eq!(
             validate_command_list(&[" Привет ".into()]).expect("ok"),
             vec!["привет".to_owned()]
@@ -752,6 +807,37 @@ mod tests {
         let ev_ed = NormalizedEvent::from_update(&edited, "bot-99", 1700000011).expect("ev_ed");
         assert_eq!(ev_ed.event_kind, "message.edited");
         assert_eq!(ev_ed.revision, Some(1700000010));
+        // Edits occur at edit time, not at original send time.
+        assert_eq!(ev_ed.occurred_at, 1700000010);
+        // `message.created` never carries a revision, even with edit_date.
+        assert_eq!(ev.revision, None);
+
+        // Self-reply: no distinct observable target at the envelope level.
+        let self_reply: Update = serde_json::from_str(
+            r#"{
+              "update_id": 1006,
+              "message": {
+                "message_id": 56,
+                "date": 1700000020,
+                "chat": {"id": -100123, "type": "supergroup", "title": "G"},
+                "from": {"id": 11, "is_bot": false, "first_name": "Alice"},
+                "reply_to_message": {
+                  "message_id": 55,
+                  "date": 1700000000,
+                  "chat": {"id": -100123, "type": "supergroup", "title": "G"},
+                  "from": {"id": 11, "is_bot": false, "first_name": "Alice"},
+                  "text": "mine"
+                },
+                "text": "note to self"
+              }
+            }"#,
+        )
+        .expect("self reply json");
+        let ev_self =
+            NormalizedEvent::from_update(&self_reply, "bot-99", 1700000021).expect("ev_self");
+        assert_eq!(ev_self.actor.as_deref(), Some("11"));
+        assert_eq!(ev_self.target, None);
+        assert!(!reply_other(&ev_self));
 
         // Anonymous sender_chat message never invents actor.
         let anon: Update = serde_json::from_str(
@@ -879,7 +965,8 @@ mod tests {
             }"#,
         )
         .expect("reaction count json");
-        let ev_rc = NormalizedEvent::from_update(&react_count, "bot-99", 1700000081).expect("ev_rc");
+        let ev_rc =
+            NormalizedEvent::from_update(&react_count, "bot-99", 1700000081).expect("ev_rc");
         assert_eq!(ev_rc.event_kind, "reaction.changed");
         assert_eq!(ev_rc.actor, None);
         assert!(ev_rc.reaction_actors.is_empty());

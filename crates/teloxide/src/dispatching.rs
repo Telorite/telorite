@@ -219,6 +219,10 @@ pub mod dialogue;
 mod command_cleanup;
 mod dispatcher;
 mod distribution;
+#[cfg(feature = "event-ops")]
+pub mod event_ops;
+#[cfg(feature = "event-ops")]
+pub(crate) mod event_ops_policy;
 mod filter_ext;
 mod handler_description;
 mod handler_ext;

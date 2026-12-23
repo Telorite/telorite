@@ -10,6 +10,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_p
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_timer_deadline_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.durable_object_cas_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.event_ops_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.game_score_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.get_or_default_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.help_username_spec
@@ -40,7 +41,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.url_prefi
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.utf16_spec
 open Aeneas Aeneas.Std Result
 open teloxide_utf16_verification
-open utf16_spec nedobot_spec message_policy_spec update_policy_spec get_or_default_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec multipart_occurrence_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec custom_emoji_spec markdown_separator_spec command_name_spec star_offset_spec chat_permissions_spec help_username_spec polling_subscription_spec renderer_literal_policy_spec percentage_spec inaccessible_message_spec cache_invalidation_spec inmem_lease_spec dispatcher_worker_spec durable_object_cas_spec outbound_scheduler_spec drafter_preview_address_spec command_route_spec game_score_spec outbox_heartbeat_spec drafter_timer_deadline_spec url_prefix_spec server_failure_spec storage_version_admission_spec timestamp_floor_spec
+open utf16_spec nedobot_spec message_policy_spec update_policy_spec get_or_default_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec multipart_occurrence_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec custom_emoji_spec markdown_separator_spec command_name_spec star_offset_spec chat_permissions_spec help_username_spec polling_subscription_spec renderer_literal_policy_spec percentage_spec inaccessible_message_spec cache_invalidation_spec inmem_lease_spec dispatcher_worker_spec durable_object_cas_spec outbound_scheduler_spec drafter_preview_address_spec command_route_spec game_score_spec outbox_heartbeat_spec drafter_timer_deadline_spec url_prefix_spec server_failure_spec storage_version_admission_spec timestamp_floor_spec event_ops_spec
 
 /-- `refines` of `crate::model_byte_offset_in`. -/
 def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :=
@@ -257,3 +258,31 @@ def teloxide_utf16_verification.model_storage_version_admission.obligation.refin
 /-- `refines` of `crate::model_timestamp_floor`. -/
 def teloxide_utf16_verification.model_timestamp_floor.obligation.refines : Prop :=
   ∀ seconds nanos, timestamp_floor_spec.normalized seconds nanos → teloxide_utf16_verification.model_timestamp_floor seconds nanos = ok (_root_.timestamp_floor_spec.floor_seconds seconds nanos)
+
+/-- `refines` of `crate::model_message_actor`. -/
+def teloxide_utf16_verification.model_message_actor.obligation.refines : Prop :=
+  ∀ from_present sender_chat_present, teloxide_utf16_verification.model_message_actor from_present sender_chat_present = ok (_root_.event_ops_spec.message_actor from_present sender_chat_present)
+
+/-- `refines` of `crate::model_message_target_observable`. -/
+def teloxide_utf16_verification.model_message_target_observable.obligation.refines : Prop :=
+  ∀ reply_author_present self_reply, teloxide_utf16_verification.model_message_target_observable reply_author_present self_reply = ok (_root_.event_ops_spec.message_target_observable reply_author_present self_reply)
+
+/-- `refines` of `crate::model_member_transition`. -/
+def teloxide_utf16_verification.model_member_transition.obligation.refines : Prop :=
+  ∀ was_present is_present, teloxide_utf16_verification.model_member_transition was_present is_present = ok (_root_.event_ops_spec.member_transition was_present is_present)
+
+/-- `refines` of `crate::model_member_kind_present`. -/
+def teloxide_utf16_verification.model_member_kind_present.obligation.refines : Prop :=
+  ∀ kind restricted_is_member, teloxide_utf16_verification.model_member_kind_present kind restricted_is_member = ok (_root_.event_ops_spec.member_kind_present kind restricted_is_member)
+
+/-- `refines` of `crate::model_reaction_actor`. -/
+def teloxide_utf16_verification.model_reaction_actor.obligation.refines : Prop :=
+  ∀ aggregate user_present chat_present, teloxide_utf16_verification.model_reaction_actor aggregate user_present chat_present = ok (_root_.event_ops_spec.reaction_actor aggregate user_present chat_present)
+
+/-- `refines` of `crate::model_fold_keeps`. -/
+def teloxide_utf16_verification.model_fold_keeps.obligation.refines : Prop :=
+  ∀ have_base cls, teloxide_utf16_verification.model_fold_keeps have_base cls = ok (_root_.event_ops_spec.fold_keeps have_base cls)
+
+/-- `refines` of `crate::model_fold_base_after`. -/
+def teloxide_utf16_verification.model_fold_base_after.obligation.refines : Prop :=
+  ∀ have_base cls, teloxide_utf16_verification.model_fold_base_after have_base cls = ok (_root_.event_ops_spec.fold_base_after have_base cls)

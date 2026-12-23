@@ -4285,6 +4285,8 @@ dependencies = [
  "tower",
  "tower-http",
  "tracing",
+ "unicode-general-category",
+ "unicode-normalization",
  "url",
 ]
 

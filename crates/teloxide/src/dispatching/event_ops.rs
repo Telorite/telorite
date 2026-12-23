@@ -22,6 +22,7 @@
 //! its `declarative` feature); this module deliberately depends only on
 //! the normalized envelope so the binding stays mechanical.
 
+use super::event_ops_policy::{self, FoldClass, MemberTransition, MessageActor, ReactionActor};
 use crate::types::{ChatMemberKind, Message, Update, UpdateKind};
 use unicode_general_category::{get_general_category, GeneralCategory};
 use unicode_normalization::UnicodeNormalization;
@@ -81,12 +82,21 @@ fn message_event(
     message: &Message,
 ) -> NormalizedEvent {
     let reply = message.reply_to_message();
-    let actor = message.from.as_ref().map(|user| user_id_string(user.id.0));
+    let actor_shape =
+        event_ops_policy::message_actor(message.from.is_some(), message.sender_chat.is_some());
+    let actor = match actor_shape {
+        MessageActor::User => message.from.as_ref().map(|user| user_id_string(user.id.0)),
+        _ => None,
+    };
     // Self-replies carry no distinct observable target.
-    let target = reply
-        .and_then(|r| r.from.as_ref())
-        .map(|user| user_id_string(user.id.0))
-        .filter(|candidate| Some(candidate) != actor.as_ref());
+    let reply_author = reply.and_then(|r| r.from.as_ref()).map(|user| user_id_string(user.id.0));
+    let is_self_reply = reply_author.is_some() && actor.is_some() && reply_author == actor;
+    let target =
+        if event_ops_policy::message_target_observable(reply_author.is_some(), is_self_reply) {
+            reply_author
+        } else {
+            None
+        };
     let edited = event_kind == "message.edited";
     let revision = if edited { message.edit_date().map(|date| date.as_second()) } else { None };
     NormalizedEvent {
@@ -101,7 +111,7 @@ fn message_event(
         occurred_at: revision.unwrap_or_else(|| message.date.as_second()),
         received_at,
         revision,
-        actor_via_sender_chat: message.from.is_none() && message.sender_chat.is_some(),
+        actor_via_sender_chat: matches!(actor_shape, MessageActor::AnonymousViaSenderChat),
         actor,
         target,
         text: message.text().map(str::to_owned),
@@ -111,13 +121,15 @@ fn message_event(
 }
 
 fn member_is_present(kind: &ChatMemberKind) -> bool {
-    match kind {
-        ChatMemberKind::Owner(_) | ChatMemberKind::Administrator(_) | ChatMemberKind::Member(_) => {
-            true
-        }
-        ChatMemberKind::Restricted(restricted) => restricted.is_member,
-        ChatMemberKind::Left | ChatMemberKind::Banned(_) => false,
-    }
+    let (code, restricted_is_member) = match kind {
+        ChatMemberKind::Owner(_) => (0, false),
+        ChatMemberKind::Administrator(_) => (1, false),
+        ChatMemberKind::Member(_) => (2, false),
+        ChatMemberKind::Restricted(restricted) => (3, restricted.is_member),
+        ChatMemberKind::Left => (4, false),
+        ChatMemberKind::Banned(_) => (5, false),
+    };
+    event_ops_policy::member_kind_present(code, restricted_is_member)
 }
 
 impl NormalizedEvent {
@@ -142,10 +154,11 @@ impl NormalizedEvent {
             UpdateKind::ChatMember(updated) => {
                 let was_present = member_is_present(&updated.old_chat_member.kind);
                 let is_present = member_is_present(&updated.new_chat_member.kind);
-                let event_kind = match (was_present, is_present) {
-                    (false, true) => "member.joined",
-                    (true, false) => "member.left",
-                    _ => return None,
+                let event_kind = match event_ops_policy::member_transition(was_present, is_present)
+                {
+                    MemberTransition::Joined => "member.joined",
+                    MemberTransition::Left => "member.left",
+                    MemberTransition::None => return None,
                 };
                 Some(NormalizedEvent {
                     event_kind,
@@ -168,6 +181,12 @@ impl NormalizedEvent {
             }
             UpdateKind::MessageReaction(updated) => {
                 let actor_user = updated.user();
+                let actor_shape = event_ops_policy::reaction_actor(
+                    false,
+                    actor_user.is_some(),
+                    updated.chat().is_some(),
+                );
+                let attributed = matches!(actor_shape, ReactionActor::Attributed);
                 Some(NormalizedEvent {
                     event_kind: "reaction.changed",
                     bot_id: bot_id.to_owned(),
@@ -179,14 +198,20 @@ impl NormalizedEvent {
                     occurred_at: updated.date.as_second(),
                     received_at,
                     revision: None,
-                    actor: actor_user.map(|user| user_id_string(user.id.0)),
-                    actor_via_sender_chat: actor_user.is_none() && updated.chat().is_some(),
+                    actor: if attributed {
+                        actor_user.map(|user| user_id_string(user.id.0))
+                    } else {
+                        None
+                    },
+                    actor_via_sender_chat: matches!(actor_shape, ReactionActor::ViaSenderChat),
                     target: None,
                     text: None,
                     caption: None,
-                    reaction_actors: actor_user
-                        .map(|user| vec![user_id_string(user.id.0)])
-                        .unwrap_or_default(),
+                    reaction_actors: if attributed {
+                        actor_user.map(|user| vec![user_id_string(user.id.0)]).unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    },
                 })
             }
             UpdateKind::MessageReactionCount(updated) => Some(NormalizedEvent {
@@ -246,23 +271,27 @@ pub fn fold_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     // A combining mark is kept only behind an emitted alphabetic base:
     // orphan marks (variation selectors of a dropped emoji, a lone accent)
-    // must not survive as a non-empty needle.
+    // must not survive as a non-empty needle. The keep/base decisions are
+    // the pure `event_ops_policy` fold functions.
     let mut have_base = false;
     for ch in text.nfkc() {
         for lowered in ch.to_lowercase() {
-            if lowered.is_alphabetic() {
-                out.push(lowered);
-                have_base = true;
-            } else if have_base
-                && matches!(
-                    get_general_category(lowered),
-                    GeneralCategory::NonspacingMark
-                        | GeneralCategory::SpacingMark
-                        | GeneralCategory::EnclosingMark
-                )
-            {
+            let class = if lowered.is_alphabetic() {
+                FoldClass::Letter
+            } else if matches!(
+                get_general_category(lowered),
+                GeneralCategory::NonspacingMark
+                    | GeneralCategory::SpacingMark
+                    | GeneralCategory::EnclosingMark
+            ) {
+                FoldClass::Mark
+            } else {
+                FoldClass::Other
+            };
+            if event_ops_policy::fold_keeps(have_base, class) {
                 out.push(lowered);
             }
+            have_base = event_ops_policy::fold_base_after(have_base, class);
         }
     }
     out

@@ -31,6 +31,7 @@ import Proofs.Percentage
 import Proofs.InaccessibleMessage
 import Proofs.TimestampFloor
 import Proofs.CacheInvalidation
+import Proofs.EventOpsPolicy
 import Proofs.InMemLeaseAdmission
 import Proofs.DispatcherWorker
 import Proofs.DurableObjectCas
@@ -59,7 +60,8 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.MultipartOccurrence, `Proofs.MultipartOccurrence,
     `Spec.DrafterTimerDeadline, `Proofs.DrafterTimerDeadline,
     `Proofs.UrlPrefix, `Proofs.ServerFailure,
-    `Spec.StorageVersionAdmission, `Proofs.StorageVersionAdmission]
+    `Spec.StorageVersionAdmission, `Proofs.StorageVersionAdmission,
+    `Spec.EventOpsPolicy, `Proofs.EventOpsPolicy]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -300,3 +302,14 @@ run_cmd do
 
 #print axioms teloxide_utf16_verification.floor_signed_split
 #print axioms teloxide_utf16_verification.model_timestamp_floor.proof.refines
+#print axioms Teloxide.EventOpsPolicy.messageActor_user_iff
+#print axioms Teloxide.EventOpsPolicy.messageTargetObservable_iff
+#print axioms Teloxide.EventOpsPolicy.reactionActor_aggregate_is_anonymous
+#print axioms Teloxide.EventOpsPolicy.foldKeeps_mark_needs_base
+#print axioms teloxide_utf16_verification.model_message_actor.proof.refines
+#print axioms teloxide_utf16_verification.model_message_target_observable.proof.refines
+#print axioms teloxide_utf16_verification.model_member_transition.proof.refines
+#print axioms teloxide_utf16_verification.model_member_kind_present.proof.refines
+#print axioms teloxide_utf16_verification.model_reaction_actor.proof.refines
+#print axioms teloxide_utf16_verification.model_fold_keeps.proof.refines
+#print axioms teloxide_utf16_verification.model_fold_base_after.proof.refines

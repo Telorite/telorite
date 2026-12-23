@@ -1155,3 +1155,96 @@ lean_rust::lean! {
 pub fn model_timestamp_floor(seconds: i64, nanos: i32) -> i64 {
     timestamp_floor_policy::floor_seconds(seconds, nanos)
 }
+
+#[path = "event_ops_policy.rs"]
+mod event_ops_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.EventOpsPolicy"])]
+    pub mod event_ops_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def message_actor (from_present sender_chat_present : Bool) : Std.U8 :=
+      Teloxide.EventOpsPolicy.messageActor from_present sender_chat_present
+
+    def message_target_observable (reply_author_present self_reply : Bool) : Bool :=
+      Teloxide.EventOpsPolicy.messageTargetObservable reply_author_present self_reply
+
+    def member_transition (was_present is_present : Bool) : Std.U8 :=
+      Teloxide.EventOpsPolicy.memberTransition was_present is_present
+
+    def member_kind_present (kind : Std.U8) (restricted_is_member : Bool) : Bool :=
+      Teloxide.EventOpsPolicy.memberKindPresent kind restricted_is_member
+
+    def reaction_actor (aggregate user_present chat_present : Bool) : Std.U8 :=
+      Teloxide.EventOpsPolicy.reactionActor aggregate user_present chat_present
+
+    def fold_keeps (have_base : Bool) (cls : Std.U8) : Bool :=
+      Teloxide.EventOpsPolicy.foldKeeps have_base cls
+
+    def fold_base_after (have_base : Bool) (cls : Std.U8) : Bool :=
+      Teloxide.EventOpsPolicy.foldBaseAfter have_base cls
+    "#
+}
+
+#[lean_rust::model(refines = event_ops_spec::message_actor)]
+pub fn model_message_actor(from_present: bool, sender_chat_present: bool) -> u8 {
+    match event_ops_policy::message_actor(from_present, sender_chat_present) {
+        event_ops_policy::MessageActor::User => 0,
+        event_ops_policy::MessageActor::AnonymousViaSenderChat => 1,
+        event_ops_policy::MessageActor::None => 2,
+    }
+}
+
+#[lean_rust::model(refines = event_ops_spec::message_target_observable)]
+pub fn model_message_target_observable(reply_author_present: bool, self_reply: bool) -> bool {
+    event_ops_policy::message_target_observable(reply_author_present, self_reply)
+}
+
+#[lean_rust::model(refines = event_ops_spec::member_transition)]
+pub fn model_member_transition(was_present: bool, is_present: bool) -> u8 {
+    match event_ops_policy::member_transition(was_present, is_present) {
+        event_ops_policy::MemberTransition::None => 0,
+        event_ops_policy::MemberTransition::Joined => 1,
+        event_ops_policy::MemberTransition::Left => 2,
+    }
+}
+
+#[lean_rust::model(refines = event_ops_spec::member_kind_present)]
+pub fn model_member_kind_present(kind: u8, restricted_is_member: bool) -> bool {
+    event_ops_policy::member_kind_present(kind, restricted_is_member)
+}
+
+#[lean_rust::model(refines = event_ops_spec::reaction_actor)]
+pub fn model_reaction_actor(aggregate: bool, user_present: bool, chat_present: bool) -> u8 {
+    match event_ops_policy::reaction_actor(aggregate, user_present, chat_present) {
+        event_ops_policy::ReactionActor::Attributed => 0,
+        event_ops_policy::ReactionActor::ViaSenderChat => 1,
+        event_ops_policy::ReactionActor::AnonymousAggregate => 2,
+    }
+}
+
+#[lean_rust::model(refines = event_ops_spec::fold_keeps)]
+pub fn model_fold_keeps(have_base: bool, cls: u8) -> bool {
+    let class = if cls == 0 {
+        event_ops_policy::FoldClass::Letter
+    } else if cls == 1 {
+        event_ops_policy::FoldClass::Mark
+    } else {
+        event_ops_policy::FoldClass::Other
+    };
+    event_ops_policy::fold_keeps(have_base, class)
+}
+
+#[lean_rust::model(refines = event_ops_spec::fold_base_after)]
+pub fn model_fold_base_after(have_base: bool, cls: u8) -> bool {
+    let class = if cls == 0 {
+        event_ops_policy::FoldClass::Letter
+    } else if cls == 1 {
+        event_ops_policy::FoldClass::Mark
+    } else {
+        event_ops_policy::FoldClass::Other
+    };
+    event_ops_policy::fold_base_after(have_base, class)
+}

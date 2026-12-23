@@ -219,6 +219,8 @@ pub mod dialogue;
 mod command_cleanup;
 mod dispatcher;
 mod distribution;
+#[cfg(feature = "event-ops")]
+pub mod event_ops;
 mod filter_ext;
 mod handler_description;
 mod handler_ext;

@@ -29,6 +29,9 @@ outbound = []
 # Opt-in injection of replied-to messages under a distinct dependency type.
 typed-reply-filter = []
 
+# Opt-in Telegram event normalization and pure declarative operations catalog.
+event-ops = ["dep:unicode-normalization", "dep:unicode-general-category"]
+
 # (No `loom` cargo feature: the pilot is gated by the custom cfg
 # `teloxide_loom_pilot` instead, passed only for the single filtered
 # test invocation — see shutdown_token.rs.)
@@ -157,6 +160,8 @@ rand = { version = "0.10", default-features = false, features = [
 ], optional = true }
 tracing = { version = "0.1", optional = true }
 jiff = { version = "1", optional = true }
+unicode-general-category = { version = "1.1.0", optional = true }
+unicode-normalization = { version = "0.1.26", optional = true }
 
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]
 tokio = { version = "1.39", features = ["fs", "rt-multi-thread"] }

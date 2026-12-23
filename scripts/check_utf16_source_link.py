@@ -65,6 +65,10 @@ EXPECTED_LINKS = {
         "../../../crates/teloxide-core/src/adaptors/cache_me/policy.rs",
         "crates/teloxide-core/src/adaptors/cache_me/policy.rs",
     ),
+    "event_ops_policy.rs": (
+        "../../../crates/teloxide/src/dispatching/event_ops_policy.rs",
+        "crates/teloxide/src/dispatching/event_ops_policy.rs",
+    ),
     "inaccessible_message_policy.rs": (
         "../../../crates/teloxide-core/src/types/inaccessible_message_policy.rs",
         "crates/teloxide-core/src/types/inaccessible_message_policy.rs",

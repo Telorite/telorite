@@ -521,3 +521,85 @@ items = [
 label = "refines"
 spec = "timestamp_floor_spec.floor_seconds"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_message_actor"
+lean_model = "teloxide_utf16_verification.model_message_actor"
+items = [
+  "crate::model_message_actor",
+  "crate::event_ops_policy::MessageActor",
+  "crate::event_ops_policy::message_actor",
+]
+label = "refines"
+spec = "event_ops_spec.message_actor"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_message_target_observable"
+lean_model = "teloxide_utf16_verification.model_message_target_observable"
+items = [
+  "crate::model_message_target_observable",
+  "crate::event_ops_policy::message_target_observable",
+]
+label = "refines"
+spec = "event_ops_spec.message_target_observable"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_member_transition"
+lean_model = "teloxide_utf16_verification.model_member_transition"
+items = [
+  "crate::model_member_transition",
+  "crate::event_ops_policy::MemberTransition",
+  "crate::event_ops_policy::member_transition",
+]
+label = "refines"
+spec = "event_ops_spec.member_transition"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_member_kind_present"
+lean_model = "teloxide_utf16_verification.model_member_kind_present"
+items = [
+  "crate::model_member_kind_present",
+  "crate::event_ops_policy::member_kind_present",
+]
+label = "refines"
+spec = "event_ops_spec.member_kind_present"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_reaction_actor"
+lean_model = "teloxide_utf16_verification.model_reaction_actor"
+items = [
+  "crate::model_reaction_actor",
+  "crate::event_ops_policy::ReactionActor",
+  "crate::event_ops_policy::reaction_actor",
+]
+label = "refines"
+spec = "event_ops_spec.reaction_actor"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_fold_keeps"
+lean_model = "teloxide_utf16_verification.model_fold_keeps"
+items = [
+  "crate::model_fold_keeps",
+  "crate::event_ops_policy::FoldClass",
+  "crate::event_ops_policy::fold_keeps",
+]
+label = "refines"
+spec = "event_ops_spec.fold_keeps"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_fold_base_after"
+lean_model = "teloxide_utf16_verification.model_fold_base_after"
+items = [
+  "crate::model_fold_base_after",
+  "crate::event_ops_policy::FoldClass",
+  "crate::event_ops_policy::fold_base_after",
+]
+label = "refines"
+spec = "event_ops_spec.fold_base_after"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

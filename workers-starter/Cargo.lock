@@ -1339,7 +1339,7 @@ checksum = "20f34339676cdcab560c9a82300c4c2581f68b9369aedf0fae86f2ff9565ff3e"
 
 [[package]]
 name = "telorite"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "either",
  "futures",
@@ -1360,7 +1360,7 @@ dependencies = [
 
 [[package]]
 name = "telorite-core"
-version = "0.17.0"
+version = "0.17.1"
 dependencies = [
  "bitflags",
  "bytes",
@@ -1405,7 +1405,7 @@ dependencies = [
 
 [[package]]
 name = "telorite-storage"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures",
  "log",

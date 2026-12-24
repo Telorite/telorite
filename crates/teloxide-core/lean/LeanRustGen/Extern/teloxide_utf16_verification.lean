@@ -184,3 +184,18 @@ def teloxide_utf16_verification.model_fold_keeps.rs : type_of% @teloxide_utf16_v
 
 @[extern "rs:crate::model_fold_base_after(_,_)"]
 def teloxide_utf16_verification.model_fold_base_after.rs : type_of% @teloxide_utf16_verification.model_fold_base_after := @teloxide_utf16_verification.model_fold_base_after
+
+@[extern "rs:crate::model_polling_admission_event(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_event.rs : type_of% @teloxide_utf16_verification.model_polling_admission_event := @teloxide_utf16_verification.model_polling_admission_event
+
+@[extern "rs:crate::model_polling_admission_continue(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_continue.rs : type_of% @teloxide_utf16_verification.model_polling_admission_continue := @teloxide_utf16_verification.model_polling_admission_continue
+
+@[extern "rs:crate::model_polling_admission_order(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_order.rs : type_of% @teloxide_utf16_verification.model_polling_admission_order := @teloxide_utf16_verification.model_polling_admission_order
+
+@[extern "rs:crate::model_polling_admission_offset(_,_,_)"]
+def teloxide_utf16_verification.model_polling_admission_offset.rs : type_of% @teloxide_utf16_verification.model_polling_admission_offset := @teloxide_utf16_verification.model_polling_admission_offset
+
+@[extern "rs:crate::model_polling_admission_ack(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_ack.rs : type_of% @teloxide_utf16_verification.model_polling_admission_ack := @teloxide_utf16_verification.model_polling_admission_ack

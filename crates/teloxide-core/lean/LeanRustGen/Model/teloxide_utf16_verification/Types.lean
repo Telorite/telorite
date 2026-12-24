@@ -82,7 +82,7 @@ inductive event_ops_policy.MemberTransition where
 | Left : event_ops_policy.MemberTransition
 
 /-- [teloxide_utf16_verification::event_ops_policy::ReactionActor]
-    Source: 'src/event_ops_policy.rs', lines 80:0-88:1
+    Source: 'src/event_ops_policy.rs', lines 77:0-85:1
     Visibility: public -/
 @[discriminant isize]
 inductive event_ops_policy.ReactionActor where
@@ -91,7 +91,7 @@ inductive event_ops_policy.ReactionActor where
 | AnonymousAggregate : event_ops_policy.ReactionActor
 
 /-- [teloxide_utf16_verification::event_ops_policy::FoldClass]
-    Source: 'src/event_ops_policy.rs', lines 111:0-118:1
+    Source: 'src/event_ops_policy.rs', lines 108:0-115:1
     Visibility: public -/
 @[discriminant isize]
 inductive event_ops_policy.FoldClass where

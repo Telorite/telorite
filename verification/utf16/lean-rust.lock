@@ -1129,3 +1129,93 @@ hash = "sha256:76d5478624f0939182952fd86c6202aa44e092a792c32d059cfadcb635af11aa"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/EventOpsPolicy.lean:73"
+
+[[model]]
+rust = "crate::model_polling_admission_event"
+lean = "teloxide_utf16_verification.model_polling_admission_event"
+items = [
+  { rust = "crate::model_polling_admission_event", hash = "sha256:c3b0c46d3be8735452f3785a2b591191f76bff6f8c29bc02eb43f29e8fa1f7d2" },
+  { rust = "crate::polling_admission_policy::after_event", hash = "sha256:c2a0ae1a591f0126f9f79bd86060a37023ad48a0ee29e31a38d2c3e8cb3590df" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "polling_admission_spec.after_event"
+spec_block = "crate::polling_admission_spec"
+spec_hash = "sha256:b381ebef7197084c995b3f0591303554f10780866638a0cb106e9d591111f0e9"
+hash = "sha256:c6dc63cee1d37955cd04c71a92f2ccef2aee851d5584b64733a540acd5eee0df"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/PollingAdmission.lean:9"
+
+[[model]]
+rust = "crate::model_polling_admission_continue"
+lean = "teloxide_utf16_verification.model_polling_admission_continue"
+items = [
+  { rust = "crate::model_polling_admission_continue", hash = "sha256:2e8c355bbe10cc22ea25fbdfe183b1d6397f61b68380466f35201155040795a8" },
+  { rust = "crate::polling_admission_policy::may_continue", hash = "sha256:2105fc12b37b8a6cbe2805c85a0b93868c54c5f7880c9fe4bc1cae823bf692b2" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "polling_admission_spec.may_continue"
+spec_block = "crate::polling_admission_spec"
+spec_hash = "sha256:b381ebef7197084c995b3f0591303554f10780866638a0cb106e9d591111f0e9"
+hash = "sha256:74d3e1474bff804fe91004b440c76b8e98161832e6f47c2ee1003cd1826803fb"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/PollingAdmission.lean:25"
+
+[[model]]
+rust = "crate::model_polling_admission_order"
+lean = "teloxide_utf16_verification.model_polling_admission_order"
+items = [
+  { rust = "crate::model_polling_admission_order", hash = "sha256:8fdee6c7f1fa1fbe295032ff3af3ed64768c76d30274810679998c7cbba7dffa" },
+  { rust = "crate::polling_admission_policy::strictly_increasing", hash = "sha256:6f2f53945dfda237eb659a6261d85d3bd4f7d113bcaae15915ac57a8eb6045f1" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "polling_admission_spec.strictly_increasing"
+spec_block = "crate::polling_admission_spec"
+spec_hash = "sha256:b381ebef7197084c995b3f0591303554f10780866638a0cb106e9d591111f0e9"
+hash = "sha256:3639409f155b634dce3e8cc484a029edb5eb819f17f3f65c6ac700c8dea97c50"
+status = "proved"
+axioms = ["Quot.sound", "propext"]
+proof = "lean/Proofs/PollingAdmission.lean:37"
+
+[[model]]
+rust = "crate::model_polling_admission_offset"
+lean = "teloxide_utf16_verification.model_polling_admission_offset"
+items = [
+  { rust = "crate::model_polling_admission_offset", hash = "sha256:a45e9d8d08fe7cba0e67fa546330e6d40f4572b0ef2b09bba5b77bab6ad6381c" },
+  { rust = "crate::polling_admission_policy::offset_after", hash = "sha256:b61eb237478a30f1dc3290487b4fc853979e7142e432885c26dcf67d084766ba" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "polling_admission_spec.offset_after"
+spec_block = "crate::polling_admission_spec"
+spec_hash = "sha256:b381ebef7197084c995b3f0591303554f10780866638a0cb106e9d591111f0e9"
+hash = "sha256:b3eb3bd1c0c96f3308d64dd5c495c01c088b8fc334656772d78eb758eb3a17c1"
+status = "proved"
+axioms = ["Quot.sound", "propext"]
+proof = "lean/Proofs/PollingAdmission.lean:49"
+
+[[model]]
+rust = "crate::model_polling_admission_ack"
+lean = "teloxide_utf16_verification.model_polling_admission_ack"
+items = [
+  { rust = "crate::model_polling_admission_ack", hash = "sha256:bafd0c69b4a677b21f8f345371e376338a4b6871f4d39b8ab61a3a879c9463fb" },
+  { rust = "crate::polling_admission_policy::ack_offset", hash = "sha256:636d44fb8e926fcdcdbd8370e2e9e04ebcc27fab2dac4f9dbf3ad78efde09a4b" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "polling_admission_spec.ack_offset"
+spec_block = "crate::polling_admission_spec"
+spec_hash = "sha256:b381ebef7197084c995b3f0591303554f10780866638a0cb106e9d591111f0e9"
+hash = "sha256:541f5781fd0f6c6f34a3d8a3fed99010957bd5ad45362cd0e21cbcf352772870"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/PollingAdmission.lean:59"

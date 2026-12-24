@@ -27,6 +27,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.outbound_
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.outbox_heartbeat_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.percentage_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.polling_admission_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.polling_subscription_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_literal_policy_spec
@@ -380,3 +381,33 @@ def teloxide_utf16_verification.model_fold_keeps.impl : type_of% @event_ops_spec
 def teloxide_utf16_verification.model_fold_base_after.impl : type_of% @event_ops_spec.fold_base_after := @event_ops_spec.fold_base_after
 
 @[csimp] theorem teloxide_utf16_verification.model_fold_base_after.csimp : @event_ops_spec.fold_base_after = @teloxide_utf16_verification.model_fold_base_after.impl := rfl
+
+/-- `polling_admission_spec.after_event` runs the Rust function `crate::model_polling_admission_event`: `teloxide_utf16_verification.model_polling_admission_event.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_polling_admission_event(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_event.impl : type_of% @polling_admission_spec.after_event := @polling_admission_spec.after_event
+
+@[csimp] theorem teloxide_utf16_verification.model_polling_admission_event.csimp : @polling_admission_spec.after_event = @teloxide_utf16_verification.model_polling_admission_event.impl := rfl
+
+/-- `polling_admission_spec.may_continue` runs the Rust function `crate::model_polling_admission_continue`: `teloxide_utf16_verification.model_polling_admission_continue.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_polling_admission_continue(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_continue.impl : type_of% @polling_admission_spec.may_continue := @polling_admission_spec.may_continue
+
+@[csimp] theorem teloxide_utf16_verification.model_polling_admission_continue.csimp : @polling_admission_spec.may_continue = @teloxide_utf16_verification.model_polling_admission_continue.impl := rfl
+
+/-- `polling_admission_spec.strictly_increasing` runs the Rust function `crate::model_polling_admission_order`: `teloxide_utf16_verification.model_polling_admission_order.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_polling_admission_order(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_order.impl : type_of% @polling_admission_spec.strictly_increasing := @polling_admission_spec.strictly_increasing
+
+@[csimp] theorem teloxide_utf16_verification.model_polling_admission_order.csimp : @polling_admission_spec.strictly_increasing = @teloxide_utf16_verification.model_polling_admission_order.impl := rfl
+
+/-- `polling_admission_spec.offset_after` runs the Rust function `crate::model_polling_admission_offset`: `teloxide_utf16_verification.model_polling_admission_offset.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_polling_admission_offset(_,_,_)"]
+def teloxide_utf16_verification.model_polling_admission_offset.impl : type_of% @polling_admission_spec.offset_after := @polling_admission_spec.offset_after
+
+@[csimp] theorem teloxide_utf16_verification.model_polling_admission_offset.csimp : @polling_admission_spec.offset_after = @teloxide_utf16_verification.model_polling_admission_offset.impl := rfl
+
+/-- `polling_admission_spec.ack_offset` runs the Rust function `crate::model_polling_admission_ack`: `teloxide_utf16_verification.model_polling_admission_ack.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_polling_admission_ack(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_ack.impl : type_of% @polling_admission_spec.ack_offset := @polling_admission_spec.ack_offset
+
+@[csimp] theorem teloxide_utf16_verification.model_polling_admission_ack.csimp : @polling_admission_spec.ack_offset = @teloxide_utf16_verification.model_polling_admission_ack.impl := rfl

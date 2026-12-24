@@ -270,6 +270,14 @@ def main() -> None:
     # the effect-side integration, not the async executor or Telegram.
     polling = (root / "crates/teloxide/src/update_listeners/polling.rs").read_text()
     compact = re.sub(r"\s+", "", polling)
+    phase_policy = (root / "crates/teloxide/src/update_listeners/polling/admission_policy.rs").read_text()
+    for constant, value in (
+        ("ADMISSION_IDLE", 0), ("ADMISSION_INVALID_BATCH", 3),
+        ("EVENT_BEGIN", 0), ("EVENT_POLL", 1), ("EVENT_WAIT", 2),
+        ("EVENT_CONFIRMED", 3), ("EVENT_UNCONFIRMED", 4), ("EVENT_INVALID_BATCH", 5),
+    ):
+        if phase_policy.count(f"const {constant}: u8 = {value};") != 1:
+            fail(f"durable polling event encoding must match the linked formal domain: {constant}")
     for clause in (
         "mod admission_policy;",
         "admission_policy::after_event(phase, event)",

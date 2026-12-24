@@ -370,13 +370,31 @@ impl WorkerPreviewState {
     }
 }
 
+// Owned by the worker future even before it is first polled. Cancellation or
+// a backend unwind must not leave the built-in source/generation live. Close
+// does not invoke an accumulator callback and preserves a terminal Failed gate.
+struct WorkerLiveness<S: PreviewSource> {
+    source: Arc<S>,
+    generation: Arc<Mutex<Option<DrafterGeneration>>>,
+}
+
+impl<S: PreviewSource> Drop for WorkerLiveness<S> {
+    fn drop(&mut self) {
+        self.source.close();
+        *self.generation.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+}
+
 struct Worker<S, B, L>
 where
     S: PreviewSource,
     B: DrafterBackend<Preview = S::Preview>,
     L: DrafterRateLimiter,
 {
+    _liveness: WorkerLiveness<S>,
     source: Arc<S>,
+    source_failed: fn(&S) -> bool,
+    failure_notify: Arc<Notify>,
     notify: Arc<Notify>,
     command_rx: mpsc::Receiver<Command<B>>,
     backend: Option<B>,
@@ -405,13 +423,18 @@ where
     B: DrafterBackend<Preview = S::Preview>,
     L: DrafterRateLimiter,
 {
+    fn source_failed(&self) -> bool {
+        (self.source_failed)(&self.source)
+    }
+
     fn sync_generation(&self) {
         let generation = self.backend.as_ref().and_then(|backend| {
             backend
                 .draft_id()
                 .map(|draft_id| DrafterGeneration::new(self.rate_limit_key.chat_id, draft_id))
         });
-        *self.generation.lock().expect("drafter generation mutex poisoned") = generation;
+        let mut current = self.generation.lock().expect("drafter generation mutex poisoned");
+        *current = if self.source_failed() { None } else { generation };
     }
 }
 
@@ -442,12 +465,48 @@ where
     L: DrafterRateLimiter,
 {
     async fn run(mut self) {
-        self.run_loop().await;
-        *self.generation.lock().expect("drafter generation mutex poisoned") = None;
+        // Unlike ordinary update notifications, a terminal source failure
+        // must wake a worker even while it awaits admission or a backend.
+        // Dropping an in-flight permit keeps the existing conservative
+        // CancelledAfterGrant semantics; no delivery or retry is inferred.
+        let failure = Arc::clone(&self.failure_notify);
+        let interrupted = tokio::select! {
+            biased;
+            _ = failure.notified() => true,
+            _ = self.run_loop() => false,
+        };
+        if interrupted {
+            self.record_source_failure_stop();
+        }
+        // The liveness guard closes and clears even if the worker unwinds.
+    }
+
+    fn record_source_failure_stop(&self) {
+        // Do not call a custom backend for metadata after interrupting it.
+        emit_event(
+            &self.observer,
+            DrafterEvent {
+                instance_id: self.instance_id,
+                kind: DrafterEventKind::WorkerStop,
+                mode: self.capabilities.mode,
+                chat_id: self.rate_limit_key.chat_id,
+                segment: self.segment,
+                revision: None,
+                from_revision: None,
+                to_revision: None,
+                operation: None,
+                draft_id: None,
+                preview_message_id: None,
+            },
+        );
     }
 
     async fn run_loop(&mut self) {
         loop {
+            if self.source_failed() {
+                self.record_source_failure_stop();
+                return;
+            }
             match self.run_due_preview().await {
                 PreviewRunResult::Continue => continue,
                 PreviewRunResult::Command(Some(command)) => {
@@ -694,6 +753,9 @@ where
         } else {
             None
         };
+        if self.source_failed() {
+            return PreviewRunResult::Continue;
+        }
         if let Some(revision) = no_op_revision {
             self.last_delivered = self.last_delivered.max(revision);
             self.source.mark_delivered(revision);
@@ -723,12 +785,20 @@ where
         // waiting for the shared limiter therefore replace the stale payload.
         let Some(snapshot) = self.source.snapshot() else {
             complete_permit(&self.limiter, permit, DrafterPermitCompletion::NoRequest).await;
+            // None from a failed callback is not an acknowledged empty preview.
+            if self.source_failed() {
+                return PreviewRunResult::Continue;
+            }
             self.last_delivered = current_revision;
             self.source.mark_delivered(current_revision);
             self.next_watchdog = None;
             self.complete_flushes();
             return PreviewRunResult::Continue;
         };
+        if self.source_failed() {
+            complete_permit(&self.limiter, permit, DrafterPermitCompletion::NoRequest).await;
+            return PreviewRunResult::Continue;
+        }
         if request_scheduling
             && self.backend.as_ref().is_some_and(|backend| {
                 backend.may_skip_preview() && backend.preview_is_noop(&snapshot.preview)
@@ -1191,6 +1261,7 @@ where
     L: DrafterRateLimiter,
 {
     source: Arc<S>,
+    source_failed: fn(&S) -> bool,
     commands: mpsc::Sender<Command<B>>,
     worker: Option<tokio::task::JoinHandle<()>>,
     generation: Arc<Mutex<Option<DrafterGeneration>>>,
@@ -1209,6 +1280,7 @@ where
     B: DrafterBackend<Preview = S::Preview>,
 {
     source: Arc<S>,
+    source_failed: fn(&S) -> bool,
     commands: mpsc::Sender<Command<B>>,
     generation: Arc<Mutex<Option<DrafterGeneration>>>,
 }
@@ -1222,7 +1294,12 @@ where
     /// one. Message-based backends return `None`.
     #[must_use]
     pub fn generation(&self) -> Option<DrafterGeneration> {
-        *self.generation.lock().expect("drafter generation mutex poisoned")
+        let generation = self.generation.lock().expect("drafter generation mutex poisoned");
+        if (self.source_failed)(&self.source) {
+            None
+        } else {
+            *generation
+        }
     }
 
     /// Checks whether a Telegram Stop update belongs to this drafter's
@@ -1240,6 +1317,9 @@ where
     /// terminal operation after this succeeds.
     pub async fn stop(&self) -> Result<(), super::DraftAbortError<B::Error>> {
         self.source.close();
+        if (self.source_failed)(&self.source) {
+            return Err(DraftAbortError::WorkerStopped);
+        }
         let (reply, receiver) = oneshot::channel();
         if self.commands.send(Command::Abort { reply }).await.is_err() {
             return Err(super::DraftAbortError::WorkerStopped);
@@ -1258,6 +1338,7 @@ where
 {
     fn spawn(
         source: S,
+        source_failed: fn(&S) -> bool,
         backend: B,
         limiter: L,
         config: DraftConfig,
@@ -1291,9 +1372,16 @@ where
         );
         let source = Arc::new(source);
         let notify = Arc::new(Notify::new());
+        let failure_notify = Arc::new(Notify::new());
         let (commands, command_rx) = mpsc::channel(16);
         let worker = Worker {
+            _liveness: WorkerLiveness {
+                source: Arc::clone(&source),
+                generation: Arc::clone(&generation),
+            },
             source: Arc::clone(&source),
+            source_failed,
+            failure_notify: Arc::clone(&failure_notify),
             notify: Arc::clone(&notify),
             command_rx,
             backend: Some(backend),
@@ -1330,10 +1418,16 @@ where
         let worker = tokio::spawn(worker.run());
         let sink_source = Arc::clone(&source);
         let sink_notify = Arc::clone(&notify);
+        let sink_generation = Arc::clone(&generation);
         let sink_mode = capabilities.mode;
         let sink_chat_id = rate_limit_key.chat_id;
         let sink = DraftSink::new(move |update| {
-            let revision = sink_source.apply(update)?;
+            let result = sink_source.apply(update);
+            if result.is_err() && source_failed(&sink_source) {
+                *sink_generation.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+                failure_notify.notify_one();
+            }
+            let revision = result?;
             emit_event(
                 &sink_observer,
                 DrafterEvent {
@@ -1354,7 +1448,14 @@ where
             Ok(revision)
         });
         Ok((
-            Self { source, commands, worker: Some(worker), generation, _limiter: PhantomData },
+            Self {
+                source,
+                source_failed,
+                commands,
+                worker: Some(worker),
+                generation,
+                _limiter: PhantomData,
+            },
             sink,
         ))
     }
@@ -1364,6 +1465,7 @@ where
     pub fn handle(&self) -> DrafterHandle<S, B> {
         DrafterHandle {
             source: Arc::clone(&self.source),
+            source_failed: self.source_failed,
             commands: self.commands.clone(),
             generation: Arc::clone(&self.generation),
         }
@@ -1384,6 +1486,9 @@ where
     /// Waits until a revision existing at call time has been delivered.
     pub async fn flush(&self) -> Result<DraftRevision, DraftFlushError> {
         let target = self.source.current_revision();
+        if (self.source_failed)(&self.source) {
+            return Err(DraftFlushError::WorkerStopped);
+        }
         let (reply, receiver) = oneshot::channel();
         self.commands
             .send(Command::Flush { target, reply })
@@ -1398,6 +1503,9 @@ where
         final_payload: B::Final,
     ) -> Result<B::SegmentOutput, DraftCommitError<B::Error>> {
         self.source.begin_transition();
+        if (self.source_failed)(&self.source) {
+            return Err(DraftCommitError::WorkerStoppedBeforeCommand);
+        }
         let (reply, receiver) = oneshot::channel();
         self.commands
             .send(Command::Commit { final_payload, reply })
@@ -1414,6 +1522,9 @@ where
         final_payload: B::Final,
     ) -> Result<B::Output, DraftFinishError<B::Error>> {
         self.source.close();
+        if (self.source_failed)(&self.source) {
+            return Err(DraftFinishError::WorkerStoppedBeforeCommand);
+        }
         let (reply, receiver) = oneshot::channel();
         if self.commands.send(Command::Finish { final_payload, reply }).await.is_err() {
             return Err(DraftFinishError::WorkerStoppedBeforeCommand);
@@ -1430,6 +1541,9 @@ where
     /// Stops previews and invokes backend abort cleanup.
     pub async fn abort(mut self) -> Result<(), DraftAbortError<B::Error>> {
         self.source.close();
+        if (self.source_failed)(&self.source) {
+            return Err(DraftAbortError::WorkerStopped);
+        }
         let (reply, receiver) = oneshot::channel();
         if self.commands.send(Command::Abort { reply }).await.is_err() {
             return Err(DraftAbortError::WorkerStopped);
@@ -1450,7 +1564,7 @@ where
 {
     fn drop(&mut self) {
         self.source.close();
-        *self.generation.lock().expect("drafter generation mutex poisoned") = None;
+        *self.generation.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         if let Some(worker) = self.worker.take() {
             worker.abort();
         }
@@ -1479,7 +1593,14 @@ where
         config: DraftConfig,
         observer: Arc<dyn DrafterObserver>,
     ) -> Result<(Self, DraftSink<P>), DraftStartError> {
-        Self::spawn(ReplacePreview::new(), backend, limiter, config, observer)
+        Self::spawn(
+            ReplacePreview::new(),
+            ReplacePreview::failed,
+            backend,
+            limiter,
+            config,
+            observer,
+        )
     }
 }
 
@@ -1513,7 +1634,14 @@ where
         config: DraftConfig,
         observer: Arc<dyn DrafterObserver>,
     ) -> Result<(Self, DraftSink<A::Update>), DraftStartError> {
-        Self::spawn(AccumulatorSource::new(accumulator), backend, limiter, config, observer)
+        Self::spawn(
+            AccumulatorSource::new(accumulator),
+            AccumulatorSource::failed,
+            backend,
+            limiter,
+            config,
+            observer,
+        )
     }
 }
 

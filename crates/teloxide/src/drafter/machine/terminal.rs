@@ -375,6 +375,13 @@ where
                 self.segment_counter.store(self.segment, Ordering::Release);
                 self.record(DrafterEventKind::SegmentRotate, None, None);
                 self.source.reopen_segment();
+                if self.source_failed() {
+                    // The segment was acknowledged; a failed accumulator reset
+                    // must stop future work without inviting a duplicate commit.
+                    *self.generation.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+                    let _ = reply.send(Ok(output));
+                    return false;
+                }
                 self.sync_generation();
                 let _ = reply.send(Ok(output));
                 true

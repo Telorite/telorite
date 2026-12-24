@@ -14,6 +14,8 @@ impl DraftRevision {
 }
 
 /// Error returned synchronously by a producer after its lifecycle has closed.
+/// `Closed` also covers a terminal failure of the built-in source, including
+/// an unwinding accumulator callback or preview clone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DraftPushError {
     Closed,

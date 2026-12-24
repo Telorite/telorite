@@ -806,3 +806,83 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "Teloxide.EventOpsPolicy.foldKeeps_mark_needs_base"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+
+# Durable admission: proposed baseline requiring exact kernel measurement;
+# no existing theorem budget changed and no proof status asserted.
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.failed_absorbing"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.invalid_batch_absorbing"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.dropped_pending_refuses"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.interrupted_poll_refuses"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.fresh_idle_allows"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.unconfirmed_preserves"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.confirmed_advances"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.strict_acceptance"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.ack_exact"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.non_idle_no_ack"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.unconfirmed_cannot_raise_ack"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.unconfirmed_suffix_preserves"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.ordered_first"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.ordered_every_offset_after"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_polling_admission_event.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_polling_admission_continue.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_polling_admission_order.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_polling_admission_offset.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_polling_admission_ack.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

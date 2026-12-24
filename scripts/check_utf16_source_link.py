@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -72,6 +73,10 @@ EXPECTED_LINKS = {
     "inaccessible_message_policy.rs": (
         "../../../crates/teloxide-core/src/types/inaccessible_message_policy.rs",
         "crates/teloxide-core/src/types/inaccessible_message_policy.rs",
+    ),
+    "polling_admission_policy.rs": (
+        "../../../crates/teloxide/src/update_listeners/polling/admission_policy.rs",
+        "crates/teloxide/src/update_listeners/polling/admission_policy.rs",
     ),
     "polling_subscription.rs": (
         "../../../crates/teloxide/src/update_listeners/polling/subscription.rs",
@@ -264,6 +269,40 @@ def main() -> None:
     if sqlite.count(commit) != 1:
         fail("SQLite must publish transaction versions only after acknowledged commit")
     print("PASS: InMem and SQLite CAS route identity, owner and commit facts through the verified policy")
+
+    # Durable polling's pure helper is extracted; these source anchors check
+    # the effect-side integration, not the async executor or Telegram.
+    polling = (root / "crates/teloxide/src/update_listeners/polling.rs").read_text()
+    compact = re.sub(r"\s+", "", polling)
+    phase_policy = (root / "crates/teloxide/src/update_listeners/polling/admission_policy.rs").read_text()
+    for constant, value in (
+        ("ADMISSION_IDLE", 0), ("ADMISSION_INVALID_BATCH", 3),
+        ("EVENT_BEGIN", 0), ("EVENT_POLL", 1), ("EVENT_WAIT", 2),
+        ("EVENT_CONFIRMED", 3), ("EVENT_UNCONFIRMED", 4), ("EVENT_INVALID_BATCH", 5),
+    ):
+        if phase_policy.count(f"const {constant}: u8 = {value};") != 1:
+            fail(f"durable polling event encoding must match the linked formal domain: {constant}")
+    for clause in (
+        "mod admission_policy;",
+        "admission_policy::after_event(phase, event)",
+        "admission.on_event(EVENT_BEGIN); let future = (admission.hook)(upd.clone());",
+        "admission.on_event(EVENT_POLL); let result = match future.as_mut().poll(cx)",
+        "admission.on_event(EVENT_WAIT); return Poll::Pending;",
+        "drop(completed); let confirmed = result.is_ok(); let offset = admission_policy::offset_after(",
+        "this.polling.last_issued_offset = offset; admission.on_event(EVENT_CONFIRMED);",
+        "admission_policy::strictly_increasing(this.polling.last_issued_offset, upd.id.as_offset(),)",
+        "admission_policy::strictly_increasing(pair[0].id.as_offset(), pair[1].id.as_offset(),)",
+        "admission_policy::ack_offset(admission.state.load(Ordering::Acquire),this.polling.last_issued_offset,)",
+        "(false, false) => (watermark, this.polling.limit, *this.timeout),",
+        "(watermark, Some(1), Some(0))",
+        "pay.offset = Some(offset);",
+        "if self.drop_pending_updates { return Err(PollingConfigError::DurableDropConflict); }",
+    ):
+        if compact.count(re.sub(r"\s+", "", clause)) != 1:
+            fail(f"durable polling production bridge must be reviewed: {clause!r}")
+    if compact.count("admission_policy::may_continue(") != 2 or compact.count("admission.on_event(EVENT_UNCONFIRMED);") != 2:
+        fail("durable polling pending and resumed owner policy must be checked at both effect boundaries")
+    print("PASS: durable polling routes confirmed offsets, owner transitions and ACK through linked pure policy")
 
 
 if __name__ == "__main__":

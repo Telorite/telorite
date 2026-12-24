@@ -26,6 +26,7 @@ import Proofs.ChatPermissions
 import Proofs.CommandName
 import Proofs.HelpUsername
 import Proofs.PollingSubscription
+import Proofs.PollingAdmission
 import Proofs.RendererLiteralPolicy
 import Proofs.Percentage
 import Proofs.InaccessibleMessage
@@ -49,6 +50,7 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Proofs.CommandName,
     `Spec.GetOrDefault, `Proofs.GetOrDefault, `Proofs.HelpUsername,
     `Spec.PollingSubscription, `Proofs.PollingSubscription,
+    `Spec.PollingAdmission, `Proofs.PollingAdmission,
     `Spec.RendererLiteral, `Proofs.RendererLiteralPolicy, `Proofs.Percentage, `Proofs.InaccessibleMessage, `Proofs.TimestampFloor,
     `Spec.CacheInvalidation, `Proofs.CacheInvalidation, `Proofs.InMemLeaseAdmission,
     `Spec.DispatcherWorker, `Proofs.DispatcherWorker,
@@ -245,6 +247,25 @@ run_cmd do
 #print axioms Teloxide.PollingSubscription.drop_rejection_rearms
 #print axioms Teloxide.PollingSubscription.ordinary_request_preserves_drop_permission
 #print axioms teloxide_utf16_verification.model_polling_drop_attempt.proof.refines
+#print axioms Teloxide.PollingAdmission.failed_absorbing
+#print axioms Teloxide.PollingAdmission.invalid_batch_absorbing
+#print axioms Teloxide.PollingAdmission.dropped_pending_refuses
+#print axioms Teloxide.PollingAdmission.interrupted_poll_refuses
+#print axioms Teloxide.PollingAdmission.fresh_idle_allows
+#print axioms Teloxide.PollingAdmission.unconfirmed_preserves
+#print axioms Teloxide.PollingAdmission.confirmed_advances
+#print axioms Teloxide.PollingAdmission.strict_acceptance
+#print axioms Teloxide.PollingAdmission.ack_exact
+#print axioms Teloxide.PollingAdmission.non_idle_no_ack
+#print axioms Teloxide.PollingAdmission.unconfirmed_cannot_raise_ack
+#print axioms Teloxide.PollingAdmission.unconfirmed_suffix_preserves
+#print axioms Teloxide.PollingAdmission.ordered_first
+#print axioms Teloxide.PollingAdmission.ordered_every_offset_after
+#print axioms teloxide_utf16_verification.model_polling_admission_event.proof.refines
+#print axioms teloxide_utf16_verification.model_polling_admission_continue.proof.refines
+#print axioms teloxide_utf16_verification.model_polling_admission_order.proof.refines
+#print axioms teloxide_utf16_verification.model_polling_admission_offset.proof.refines
+#print axioms teloxide_utf16_verification.model_polling_admission_ack.proof.refines
 
 #print axioms teloxide_utf16_verification.model_renderer_markdown_reserved.proof.refines
 #print axioms teloxide_utf16_verification.model_renderer_html_escape_kind.proof.refines

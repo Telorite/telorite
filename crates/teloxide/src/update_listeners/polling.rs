@@ -1,6 +1,10 @@
 use std::{
     future::Future,
     pin::Pin,
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc,
+    },
     task::{
         self,
         Poll::{self, Ready},
@@ -22,7 +26,13 @@ use crate::{
     update_listeners::{assert_update_listener, AsUpdateStream, UpdateListener},
 };
 
+mod admission_policy;
 mod subscription;
+
+use admission_policy::{
+    ADMISSION_IDLE, ADMISSION_INVALID_BATCH, EVENT_BEGIN, EVENT_CONFIRMED, EVENT_INVALID_BATCH,
+    EVENT_POLL, EVENT_UNCONFIRMED, EVENT_WAIT,
+};
 
 /// Invalid long polling configuration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -31,6 +41,9 @@ pub enum PollingConfigError {
     /// The request limit cannot be zero.
     #[error("limit can't be 0")]
     ZeroLimit,
+    /// A durable listener cannot acknowledge intentionally discarded updates.
+    #[error("durable admission cannot be combined with dropping pending updates")]
+    DurableDropConflict,
     /// The request limit exceeds Telegram's maximum of 100.
     #[error("maximum limit is 100, can't set limit to `{limit}`")]
     LimitTooLarge {
@@ -207,9 +220,54 @@ where
             last_issued_offset: 0,
             initial_drop_done: false,
             backoff_strategy,
+            admission: None,
         };
 
         Ok(assert_update_listener(polling))
+    }
+
+    /// Builds a listener that admits each update durably before yielding or
+    /// acknowledging it. The hook must confirm durable commit (or an already
+    /// committed equivalent admission) before returning `Ok(())`. An error or
+    /// interrupted hook terminates the listener, including future stream
+    /// generations; reconstruct a new listener only after storage recovery.
+    ///
+    /// The hook receives an owned copy; the original update is yielded
+    /// unchanged. This does not guarantee completion of downstream handlers
+    /// or exactly-once external effects. Every received update (including
+    /// unknown kinds) must be admitted, even if the application records
+    /// only a durable discard disposition. The existing allowed-update
+    /// subscription policy is unchanged; configure it to match the
+    /// application's admission policy.
+    ///
+    /// This does not persist the offset independently of the hook's storage.
+    /// A fresh listener requires idempotent durable admission and an
+    /// application policy for the server's update-ID epoch changes (for
+    /// example after a long idle period). This listener refuses a
+    /// non-increasing received batch; it does not infer a new epoch or
+    /// silently rewind an existing owner.
+    ///
+    /// # Errors
+    /// Returns configuration errors, including the incompatible destructive
+    /// `drop_pending_updates` setting.
+    pub fn try_build_durable<F, Fut>(
+        self,
+        mut hook: F,
+    ) -> Result<DurablePolling<R>, PollingConfigError>
+    where
+        F: FnMut(Update) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<(), AdmissionUnconfirmed>> + Send + 'static,
+    {
+        if self.drop_pending_updates {
+            return Err(PollingConfigError::DurableDropConflict);
+        }
+        let mut polling = self.try_build()?;
+        let state = Arc::new(AtomicU8::new(ADMISSION_IDLE));
+        polling.admission = Some(Admission {
+            hook: Box::new(move |update| Box::pin(hook(update))),
+            state: Arc::clone(&state),
+        });
+        Ok(assert_update_listener(DurablePolling { polling, state }))
     }
 }
 
@@ -371,6 +429,116 @@ pub struct Polling<B: Requester> {
     /// may re-arm it; success and unknown outcomes never do.
     initial_drop_done: bool,
     backoff_strategy: BackoffStrategy,
+    admission: Option<Admission>,
+}
+
+type AdmissionFuture = Pin<Box<dyn Future<Output = Result<(), AdmissionUnconfirmed>> + Send>>;
+type AdmissionHook = Box<dyn FnMut(Update) -> AdmissionFuture + Send>;
+
+struct Admission {
+    hook: AdmissionHook,
+    state: Arc<AtomicU8>,
+}
+
+impl Admission {
+    // The Rust &mut Polling borrow gives the sole transition writer. The
+    // wrapper's acquire load observes its terminal outcome; do not mutate
+    // this owner outside the guarded asynchronous event boundaries.
+    fn on_event(&self, event: u8) {
+        let phase = self.state.load(Ordering::Acquire);
+        self.state.store(admission_policy::after_event(phase, event), Ordering::Release);
+    }
+}
+
+/// A failed or not conclusively confirmed durable admission.
+/// The hook may record detailed storage diagnostics separately without placing
+/// sensitive update content in the listener error.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("durable update admission was not confirmed")]
+pub struct AdmissionUnconfirmed;
+
+/// Durable polling errors distinguish ordinary request errors from terminal
+/// admission or ordering failures.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum DurablePollingError<E> {
+    /// An ordinary Bot API or transport failure; normal polling retry policy
+    /// applies.
+    #[error("polling request failed: {0}")]
+    Request(E),
+    /// Durable storage commit was not confirmed (including interruption).
+    #[error(transparent)]
+    Admission(AdmissionUnconfirmed),
+    /// The server batch violated increasing offset order.
+    #[error("durable polling received an invalid update batch order")]
+    InvalidBatchOrder,
+}
+
+/// Opt-in polling listener with durable admission before acknowledgement.
+/// See [`PollingBuilder::try_build_durable`].
+#[must_use = "`DurablePolling` is an update listener and does nothing unless used"]
+pub struct DurablePolling<B: Requester> {
+    polling: Polling<B>,
+    state: Arc<AtomicU8>,
+}
+
+impl<B: Requester + Send + 'static> UpdateListener for DurablePolling<B> {
+    type Err = DurablePollingError<B::Err>;
+
+    fn stop_token(&mut self) -> StopToken {
+        self.polling.stop_token()
+    }
+
+    fn hint_allowed_updates(&mut self, hint: &mut dyn Iterator<Item = AllowedUpdate>) {
+        self.polling.hint_allowed_updates(hint);
+    }
+}
+
+/// Stream for [`DurablePolling`]; a terminal failure is yielded once per
+/// generation, followed by sticky termination.
+#[pin_project::pin_project]
+pub struct DurablePollingStream<'a, B: Requester> {
+    #[pin]
+    inner: PollingStream<'a, B>,
+    state: Arc<AtomicU8>,
+    ended: bool,
+}
+
+impl<'a, B: Requester + Send + 'a> AsUpdateStream<'a> for DurablePolling<B> {
+    type StreamErr = DurablePollingError<B::Err>;
+    type Stream = DurablePollingStream<'a, B>;
+
+    fn as_stream(&'a mut self) -> Self::Stream {
+        DurablePollingStream {
+            state: Arc::clone(&self.state),
+            inner: self.polling.as_stream(),
+            ended: false,
+        }
+    }
+}
+
+impl<B: Requester> Stream for DurablePollingStream<'_, B> {
+    type Item = Result<Update, DurablePollingError<B::Err>>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.project();
+        if *this.ended {
+            return Ready(None);
+        }
+        match ready!(this.inner.poll_next(cx)) {
+            Some(result) => Ready(Some(result.map_err(DurablePollingError::Request))),
+            None => {
+                *this.ended = true;
+                match this.state.load(Ordering::Acquire) {
+                    ADMISSION_IDLE => Ready(None),
+                    ADMISSION_INVALID_BATCH => {
+                        Ready(Some(Err(DurablePollingError::InvalidBatchOrder)))
+                    }
+                    _ => Ready(Some(Err(DurablePollingError::Admission(AdmissionUnconfirmed)))),
+                }
+            }
+        }
+    }
 }
 
 impl<R> Polling<R>
@@ -432,6 +600,9 @@ pub struct PollingStream<'a, B: Requester> {
     /// Buffer of updates to be yielded.
     buffer: vec::IntoIter<Update>,
 
+    // The original update stays in this generation until admission confirms.
+    pending_admission: Option<(Update, AdmissionFuture)>,
+
     /// In-flight `get_updates()` call.
     #[pin]
     in_flight: Option<<B::GetUpdates as Request>::Send>,
@@ -490,6 +661,7 @@ impl<'a, B: Requester + Send + 'a> AsUpdateStream<'a> for Polling<B> {
             force_stop: false,
             stopping: false,
             buffer: Vec::new().into_iter(),
+            pending_admission: None,
             in_flight: None,
             flag,
             eepy: None,
@@ -512,7 +684,72 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
         // If there are any buffered updates, return one. Issuing an
         // update advances the parent watermark (last issued id + 1);
         // buffered-but-unissued updates are never acknowledged (#214).
-        if let Some(upd) = this.buffer.next() {
+        if let Some(admission) = &mut this.polling.admission {
+            if let Some((_, future)) = this.pending_admission {
+                // A panic inside poll/drop leaves the owner poisoned, even
+                // if the consumer catches the unwind and repolls this stream.
+                if !admission_policy::may_continue(admission.state.load(Ordering::Acquire), true) {
+                    *this.force_stop = true;
+                    return Ready(None);
+                }
+                // Register the stop waker while admission is pending. A
+                // cancellation can leave storage commit uncertain: do not
+                // issue the final acknowledgement, even for the older prefix.
+                if matches!(this.flag.as_mut().poll(cx), Poll::Ready(())) {
+                    admission.on_event(EVENT_UNCONFIRMED);
+                    *this.force_stop = true;
+                    *this.pending_admission = None;
+                    return Ready(None);
+                }
+                admission.on_event(EVENT_POLL);
+                let result = match future.as_mut().poll(cx) {
+                    Poll::Pending => {
+                        admission.on_event(EVENT_WAIT);
+                        return Poll::Pending;
+                    }
+                    Ready(result) => result,
+                };
+                let (upd, completed) = this.pending_admission.take().expect("pending admission");
+                // Drop the future while still poisoned: its destructor can
+                // also panic, and must not leave the offset advanced.
+                drop(completed);
+                let confirmed = result.is_ok();
+                let offset = admission_policy::offset_after(
+                    this.polling.last_issued_offset,
+                    upd.id.as_offset(),
+                    confirmed,
+                );
+                if !confirmed {
+                    admission.on_event(EVENT_UNCONFIRMED);
+                    *this.force_stop = true;
+                    return Ready(None);
+                }
+                // No await or external request between confirmed admission,
+                // advancement, and yielding the original update.
+                this.polling.last_issued_offset = offset;
+                admission.on_event(EVENT_CONFIRMED);
+                return Ready(Some(Ok(upd)));
+            }
+            // A previous generation may have been dropped while awaiting
+            // commit. The owner remains poisoned until it is destroyed.
+            if !admission_policy::may_continue(admission.state.load(Ordering::Acquire), false) {
+                *this.force_stop = true;
+                return Ready(None);
+            }
+            // Once stopped, discard unused buffered updates, not their
+            // acknowledgements. The final request uses only the admitted prefix.
+            if matches!(this.flag.as_mut().poll(cx), Poll::Ready(())) {
+                *this.buffer = Vec::new().into_iter();
+            }
+            if let Some(upd) = this.buffer.next() {
+                // Arm poison before invoking even a synchronous hook body.
+                admission.on_event(EVENT_BEGIN);
+                let future = (admission.hook)(upd.clone());
+                *this.pending_admission = Some((upd, future));
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+        } else if let Some(upd) = this.buffer.next() {
             this.polling.last_issued_offset = upd.id.as_offset();
             return Ready(Some(Ok(upd)));
         }
@@ -568,6 +805,26 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                             this.polling.last_issued_offset = upd.id.as_offset();
                         }
                     } else {
+                        // An invalid batch order could acknowledge a later,
+                        // unadmitted lower ID. Reject before admitting anything.
+                        if let Some(admission) = &this.polling.admission {
+                            let invalid = updates.first().is_some_and(|upd| {
+                                !admission_policy::strictly_increasing(
+                                    this.polling.last_issued_offset,
+                                    upd.id.as_offset(),
+                                )
+                            }) || updates.windows(2).any(|pair| {
+                                !admission_policy::strictly_increasing(
+                                    pair[0].id.as_offset(),
+                                    pair[1].id.as_offset(),
+                                )
+                            });
+                            if invalid {
+                                admission.on_event(EVENT_INVALID_BATCH);
+                                *this.force_stop = true;
+                                return Ready(None);
+                            }
+                        }
                         // Buffer only; watermark advances on yield above.
                         *this.buffer = updates.into_iter();
                     }
@@ -627,10 +884,24 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
 
         let initial_drop =
             !*this.stopping && this.polling.drop_pending_updates && !this.polling.initial_drop_done;
+        let watermark = if let Some(admission) = &this.polling.admission {
+            match admission_policy::ack_offset(
+                admission.state.load(Ordering::Acquire),
+                this.polling.last_issued_offset,
+            ) {
+                Some(offset) => offset,
+                None => {
+                    *this.force_stop = true;
+                    return Ready(None);
+                }
+            }
+        } else {
+            this.polling.last_issued_offset
+        };
         let (offset, limit, timeout) = match (this.stopping, initial_drop) {
             // Normal `get_updates()` call: offset is the parent watermark
             // (last issued update + 1), shared across generations.
-            (false, false) => (this.polling.last_issued_offset, this.polling.limit, *this.timeout),
+            (false, false) => (watermark, this.polling.limit, *this.timeout),
             // Graceful shutdown `get_updates()` call (shutdown takes priority over dropping pending
             // updates)
             //
@@ -638,7 +909,7 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
             // set last seen update (offset) and return immediately
             (true, _) => {
                 log::trace!("graceful shutdown `get_updates` call");
-                (this.polling.last_issued_offset, Some(1), Some(0))
+                (watermark, Some(1), Some(0))
             }
             // Drop pending updates
             (_, true) => (-1, Some(1), Some(0)),

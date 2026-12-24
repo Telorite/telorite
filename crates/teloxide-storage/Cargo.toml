@@ -1,6 +1,6 @@
 [package]
 name = "telorite-storage"
-version = "0.1.0"
+version = "0.1.1"
 description = "Storage backends and contracts for Telorite dialogues and applications"
 
 rust-version.workspace = true

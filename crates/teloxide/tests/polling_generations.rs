@@ -674,3 +674,386 @@ async fn uninterrupted_polling_advances_offset_after_each_batch() {
     .await
     .expect("successive batches and final acknowledgement complete");
 }
+
+fn durable_builder(addr: String) -> telorite::update_listeners::PollingBuilder<Bot> {
+    let url = format!("http://{addr}").parse().unwrap();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    Polling::builder(Bot::with_client("123:offline", client).set_api_url(url))
+        .backoff_strategy(|_| Duration::ZERO)
+}
+
+#[tokio::test]
+async fn durable_polling_final_ack_only_covers_confirmed_prefix() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let admitted = Arc::new(Mutex::new(Vec::new()));
+    let mut polling = durable_builder(listener.local_addr().unwrap().to_string())
+        .try_build_durable({
+            let admitted = admitted.clone();
+            move |upd| {
+                admitted.lock().unwrap().push(upd.id.0);
+                std::future::ready(Ok(()))
+            }
+        })
+        .unwrap();
+    let server = tokio::spawn(serve(
+        listener,
+        vec![Exchange::new(0, &[10, 11, 12]), Exchange::graceful(11, &[11])],
+    ));
+    let stop = polling.stop_token();
+    let mut stream = Box::pin(polling.as_stream());
+    let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.id.0, 10);
+    assert_eq!(*admitted.lock().unwrap(), vec![10]);
+    stop.stop();
+    assert!(tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap().is_none());
+    assert!(stream.next().await.is_none());
+    assert_eq!(*admitted.lock().unwrap(), vec![10]);
+    tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn durable_polling_failed_admission_poison_survives_stop_and_generation() {
+    use telorite::update_listeners::{AdmissionUnconfirmed, DurablePollingError};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut polling = durable_builder(listener.local_addr().unwrap().to_string())
+        .try_build_durable(|upd| {
+            std::future::ready(if upd.id.0 == 10 { Ok(()) } else { Err(AdmissionUnconfirmed) })
+        })
+        .unwrap();
+    let server = tokio::spawn(serve(listener, vec![Exchange::new(0, &[10, 11, 12])]));
+    {
+        let stop = polling.stop_token();
+        let mut stream = Box::pin(polling.as_stream());
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), stream.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .id
+                .0,
+            10
+        );
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap(),
+            Some(Err(DurablePollingError::Admission(_)))
+        ));
+        stop.stop();
+        assert!(stream.next().await.is_none());
+    }
+    let mut next = Box::pin(polling.as_stream());
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(5), next.next()).await.unwrap(),
+        Some(Err(DurablePollingError::Admission(_)))
+    ));
+    assert!(next.next().await.is_none());
+    tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn durable_polling_pending_commit_is_poisoned_on_stop_or_drop() {
+    use telorite::update_listeners::DurablePollingError;
+    for stop_pending in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let mut polling = durable_builder(listener.local_addr().unwrap().to_string())
+            .try_build_durable({
+                let entered = entered.clone();
+                move |_upd| {
+                    let entered = entered.clone();
+                    async move {
+                        entered.notify_one();
+                        std::future::pending().await
+                    }
+                }
+            })
+            .unwrap();
+        let server = tokio::spawn(serve(listener, vec![Exchange::new(0, &[10, 11])]));
+        let stop = polling.stop_token();
+        {
+            let mut stream = Box::pin(polling.as_stream());
+            tokio::select! {
+                item = stream.next() => panic!("unexpected admission completion: {item:?}"),
+                result = tokio::time::timeout(Duration::from_secs(5), entered.notified()) => { result.expect("hook did not start"); }
+            }
+            if stop_pending {
+                stop.stop();
+                assert!(matches!(
+                    tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap(),
+                    Some(Err(DurablePollingError::Admission(_)))
+                ));
+                assert!(stream.next().await.is_none());
+            }
+        }
+        let mut next = Box::pin(polling.as_stream());
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(5), next.next()).await.unwrap(),
+            Some(Err(DurablePollingError::Admission(_)))
+        ));
+        assert!(next.next().await.is_none());
+        tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn durable_polling_rejects_non_monotonic_batch_before_hook() {
+    use telorite::update_listeners::DurablePollingError;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut polling = durable_builder(listener.local_addr().unwrap().to_string())
+        .try_build_durable(|_| async { panic!("inadmissible batch must not invoke hook") })
+        .unwrap();
+    let server = tokio::spawn(serve(listener, vec![Exchange::new(0, &[11, 10])]));
+    let mut stream = Box::pin(polling.as_stream());
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap(),
+        Some(Err(DurablePollingError::InvalidBatchOrder))
+    ));
+    assert!(stream.next().await.is_none());
+    tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+}
+
+#[test]
+fn durable_polling_rejects_destructive_initial_drop() {
+    use telorite::update_listeners::PollingConfigError;
+    let result = durable_builder("127.0.0.1:9".into())
+        .drop_pending_updates()
+        .try_build_durable(|_| std::future::ready(Ok(())));
+    assert!(matches!(result, Err(PollingConfigError::DurableDropConflict)));
+}
+
+#[tokio::test]
+async fn durable_polling_fresh_owner_can_replay_and_survive_lost_ack_reply() {
+    use std::collections::BTreeSet;
+    use telorite::update_listeners::DurablePollingError;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let server = tokio::spawn(serve(
+        listener,
+        vec![
+            // First owner admits 10 then disappears before any acknowledgement.
+            Exchange::new(0, &[10, 11]),
+            // Fresh owner replays that committed ID from the same fixture ledger.
+            Exchange::new(0, &[10]),
+            // Ack is received but its response is lost.
+            Exchange::drop_connection(11),
+            // Another fresh owner receives only the unacknowledged suffix.
+            Exchange::new(0, &[11]),
+            Exchange::graceful(12, &[]),
+        ],
+    ));
+    // Represents durable hook's externally recoverable ledger, not proof of
+    // storage durability. The actual Anatase inbox test is a separate gate.
+    let ledger = Arc::new(Mutex::new(BTreeSet::new()));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    for generation in 0..3 {
+        let mut polling = durable_builder(addr.clone())
+            .try_build_durable({
+                let ledger = ledger.clone();
+                let seen = seen.clone();
+                move |upd| {
+                    let fresh = ledger.lock().unwrap().insert(upd.id.0);
+                    seen.lock().unwrap().push((upd.id.0, fresh));
+                    std::future::ready(Ok(()))
+                }
+            })
+            .unwrap();
+        let stop = polling.stop_token();
+        let mut stream = Box::pin(polling.as_stream());
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), stream.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .id
+                .0,
+            if generation == 2 { 11 } else { 10 }
+        );
+        match generation {
+            0 => {}
+            1 => assert!(matches!(
+                tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap(),
+                Some(Err(DurablePollingError::Request(_)))
+            )),
+            _ => {
+                stop.stop();
+                assert!(tokio::time::timeout(Duration::from_secs(5), stream.next())
+                    .await
+                    .unwrap()
+                    .is_none());
+            }
+        }
+    }
+    assert_eq!(*seen.lock().unwrap(), vec![(10, true), (10, false), (11, true)]);
+    assert_eq!(*ledger.lock().unwrap(), BTreeSet::from([10, 11]));
+    tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn durable_polling_panicking_hook_poison_survives_generation() {
+    use futures::FutureExt;
+    use std::panic::AssertUnwindSafe;
+    use telorite::update_listeners::DurablePollingError;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut polling = durable_builder(listener.local_addr().unwrap().to_string())
+        .try_build_durable(|_| async { panic!("synthetic hook panic") })
+        .unwrap();
+    let server = tokio::spawn(serve(listener, vec![Exchange::new(0, &[10, 11])]));
+    {
+        let mut stream = Box::pin(polling.as_stream());
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            AssertUnwindSafe(stream.next()).catch_unwind(),
+        )
+        .await
+        .unwrap();
+        assert!(result.is_err());
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap(),
+            Some(Err(DurablePollingError::Admission(_)))
+        ));
+        assert!(stream.next().await.is_none());
+    }
+    let mut next = Box::pin(polling.as_stream());
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(5), next.next()).await.unwrap(),
+        Some(Err(DurablePollingError::Admission(_)))
+    ));
+    assert!(next.next().await.is_none());
+    tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+}
+
+// The first patch already covers panic while polling a hook future. These
+// two separate boundaries execute the user's synchronous hook constructor
+// and the destructor of an already-ready future. Neither may advance the
+// offset or turn sticky poison into a successful subsequent generation.
+async fn durable_polling_assert_panic_boundary<F, Fut>(hook: F)
+where
+    F: FnMut(telorite::types::Update) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<(), telorite::update_listeners::AdmissionUnconfirmed>>
+        + Send
+        + 'static,
+{
+    use futures::FutureExt;
+    use std::panic::AssertUnwindSafe;
+    use telorite::update_listeners::DurablePollingError;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut polling = durable_builder(listener.local_addr().unwrap().to_string())
+        .try_build_durable(hook)
+        .unwrap();
+    let server = tokio::spawn(serve(listener, vec![Exchange::new(0, &[10, 11])]));
+    {
+        let stop = polling.stop_token();
+        let mut stream = Box::pin(polling.as_stream());
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            AssertUnwindSafe(stream.next()).catch_unwind(),
+        )
+        .await
+        .unwrap();
+        assert!(result.is_err());
+        stop.stop();
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap(),
+            Some(Err(DurablePollingError::Admission(_)))
+        ));
+        assert!(stream.next().await.is_none());
+    }
+    let mut next = Box::pin(polling.as_stream());
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(5), next.next()).await.unwrap(),
+        Some(Err(DurablePollingError::Admission(_)))
+    ));
+    assert!(next.next().await.is_none());
+    tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn durable_polling_panicking_hook_constructor_poison() {
+    use telorite::update_listeners::AdmissionUnconfirmed;
+    durable_polling_assert_panic_boundary(
+        |_| -> std::future::Ready<Result<(), AdmissionUnconfirmed>> {
+            panic!("synthetic hook constructor panic")
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn durable_polling_panicking_ready_future_destructor_poison() {
+    use std::{
+        future::Future,
+        pin::Pin,
+        task::{Context, Poll},
+    };
+    use telorite::update_listeners::AdmissionUnconfirmed;
+    struct PanicOnDrop;
+    impl Future for PanicOnDrop {
+        type Output = Result<(), AdmissionUnconfirmed>;
+        fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
+            Poll::Ready(Ok(()))
+        }
+    }
+    impl Drop for PanicOnDrop {
+        fn drop(&mut self) {
+            panic!("synthetic ready hook destructor panic")
+        }
+    }
+    durable_polling_assert_panic_boundary(|_| PanicOnDrop).await;
+}
+
+#[tokio::test]
+async fn durable_polling_rejects_cross_batch_regression_and_duplicate_before_hook() {
+    use telorite::update_listeners::DurablePollingError;
+    for invalid in [vec![9, 12], vec![11, 11]] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let admitted = Arc::new(Mutex::new(Vec::new()));
+        let mut polling = durable_builder(listener.local_addr().unwrap().to_string())
+            .try_build_durable({
+                let admitted = admitted.clone();
+                move |upd| {
+                    admitted.lock().unwrap().push(upd.id.0);
+                    std::future::ready(Ok(()))
+                }
+            })
+            .unwrap();
+        let server = tokio::spawn(serve(
+            listener,
+            vec![Exchange::new(0, &[10]), Exchange::new(11, &invalid)],
+        ));
+        {
+            let mut stream = Box::pin(polling.as_stream());
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(5), stream.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .id
+                    .0,
+                10
+            );
+            assert!(matches!(
+                tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap(),
+                Some(Err(DurablePollingError::InvalidBatchOrder))
+            ));
+            assert!(stream.next().await.is_none());
+        }
+        let mut next = Box::pin(polling.as_stream());
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(5), next.next()).await.unwrap(),
+            Some(Err(DurablePollingError::InvalidBatchOrder))
+        ));
+        assert!(next.next().await.is_none());
+        assert_eq!(*admitted.lock().unwrap(), vec![10]);
+        tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+    }
+}

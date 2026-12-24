@@ -196,12 +196,14 @@ jobs:
           bash setup-workers.sh
           bash build-workers.sh
           npm ci --ignore-scripts --no-audit --no-fund
+          bash ../../workers-starter/build-starter.sh
       - name: Run Workerd ordinary lifecycle
         run: |
           set -euo pipefail
           node probe-workerd.cjs
           node probe-sqlite.cjs
           node probe-durable-storage.cjs build/index.js
+          MINIFLARE_ROOT="$PWD" node ../../workers-starter/probe-starter.cjs ../../workers-starter/build/index.js
 
   required:
     name: Tier 2 release platforms required

@@ -3,11 +3,11 @@
 The asynchronous Telegram Bot API client behind [Telorite]. It uses
 [`tokio`] and supports [Telegram Bot API] 10.5.
 
-Use a reviewed Git revision while this package is not published on
-crates.io. The explicit alias preserves `teloxide_core::` imports.
+The installation example targets 0.17.1; check [crates.io](https://crates.io/crates/telorite-core)
+for version availability. The explicit alias preserves `teloxide_core::` imports.
 
 ```toml
-teloxide_core = { package = "telorite-core", git = "https://github.com/Telorite/telorite", rev = "b89ae1099604fe0d4de3c484c84c33efed8f7d84" }
+teloxide_core = { package = "telorite-core", version = "0.17.1" }
 ```
 _Compiler support: requires rustc 1.94+_.
 
@@ -24,10 +24,11 @@ buttons, force-reply flags, stopped-generation updates and new service
 messages. See the repository's
 [`MIGRATION_GUIDE.md`](https://github.com/Telorite/telorite/blob/next/MIGRATION_GUIDE.md) for upgrade notes.
 
-The Bot API 10.5 core candidate `0.17.0-rc.3` adds a checked UTF-16 entity
+Core 0.17.0 introduced a checked UTF-16 entity
 offset map and strict entity parsing with indexed diagnostics. The existing
 best-effort parser remains available. See the
-[release notes](https://github.com/Telorite/telorite/blob/next/docs/releases/core-0.17.0-rc.3.md).
+[0.21.1 release notes](https://github.com/Telorite/telorite/blob/master/docs/releases/0.21.1.md)
+for payment-query and managed-bot validation fixes in core 0.17.1.
 
 [Telorite]: https://github.com/Telorite/telorite
 [Telegram Bot API]: https://core.telegram.org/bots/api

@@ -762,3 +762,127 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.floor_signed_split"
 axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_message_actor.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_message_target_observable.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_member_transition.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_member_kind_present.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_reaction_actor.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_fold_keeps.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_fold_base_after.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.EventOpsPolicy.messageActor_user_iff"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.EventOpsPolicy.messageTargetObservable_iff"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.EventOpsPolicy.reactionActor_aggregate_is_anonymous"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.EventOpsPolicy.foldKeeps_mark_needs_base"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+
+# Durable admission: proposed baseline requiring exact kernel measurement;
+# no existing theorem budget changed and no proof status asserted.
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.failed_absorbing"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.invalid_batch_absorbing"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.dropped_pending_refuses"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.interrupted_poll_refuses"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.fresh_idle_allows"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.unconfirmed_preserves"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.confirmed_advances"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.strict_acceptance"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.ack_exact"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.non_idle_no_ack"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.unconfirmed_cannot_raise_ack"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.unconfirmed_suffix_preserves"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.ordered_first"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingAdmission.ordered_every_offset_after"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_polling_admission_event.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_polling_admission_continue.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_polling_admission_order.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_polling_admission_offset.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_polling_admission_ack.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

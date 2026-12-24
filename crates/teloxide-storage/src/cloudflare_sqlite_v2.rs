@@ -1,6 +1,10 @@
 //! Storage V2 over the SQLite database owned by the current Durable Object.
 
-use std::{io, sync::Arc};
+use std::{
+    io,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use futures::future::BoxFuture;
 use worker::{SqlStorage, SqlStorageValue};
@@ -8,8 +12,9 @@ use worker::{SqlStorage, SqlStorageValue};
 use crate::{
     cloudflare_sqlite_cas_policy::admitted_revision,
     v2::{
-        Capabilities, ConditionalOutcome, InsertOutcome, KvStorage, Observed, ScopedKey,
-        StorageError, Version, VersionedStorage,
+        add_duration, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome,
+        InsertOutcome, KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version,
+        VersionedStorage,
     },
 };
 
@@ -19,6 +24,14 @@ const CREATE: &str = "
         entry_key TEXT NOT NULL,
         value BLOB,
         revision INTEGER NOT NULL CHECK (revision > 0),
+        PRIMARY KEY (scope, entry_key)
+    ) STRICT";
+const CREATE_LEASES: &str = "
+    CREATE TABLE IF NOT EXISTS teloxide_storage_v2_leases (
+        scope TEXT NOT NULL,
+        entry_key TEXT NOT NULL,
+        fencing INTEGER NOT NULL CHECK (fencing > 0),
+        deadline_unix_ms INTEGER NOT NULL,
         PRIMARY KEY (scope, entry_key)
     ) STRICT";
 const READ: &str = "
@@ -40,19 +53,45 @@ const REPLACE_IF_VERSION: &str = "
     WHERE scope = ? AND entry_key = ? AND value IS NOT NULL AND revision = CAST(? AS INTEGER)
     RETURNING 1";
 
-/// A scoped byte store with versioned CAS for a **SQLite-backed** Cloudflare
-/// Durable Object on the single-threaded Workers runtime.
+// Deadline and fencing counters cross the JS FFI as decimal TEXT, exactly
+// like revisions: an `i64` near `i64::MAX` cannot round-trip through a
+// JS Number. The shared deadline policy rejects out-of-range TTLs.
+const ACQUIRE_LEASE: &str = "
+    INSERT INTO teloxide_storage_v2_leases (scope, entry_key, fencing, deadline_unix_ms)
+    VALUES (?, ?, 1, CAST(? AS INTEGER))
+    ON CONFLICT(scope, entry_key) DO UPDATE SET
+        fencing = teloxide_storage_v2_leases.fencing + 1,
+        deadline_unix_ms = excluded.deadline_unix_ms
+    WHERE teloxide_storage_v2_leases.deadline_unix_ms <= CAST(? AS INTEGER)
+    RETURNING CAST(fencing AS TEXT)";
+const RENEW_LEASE: &str = "
+    UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = CAST(? AS INTEGER)
+    WHERE scope = ? AND entry_key = ? AND fencing = CAST(? AS INTEGER)
+        AND deadline_unix_ms > CAST(? AS INTEGER)
+    RETURNING 1";
+const RELEASE_LEASE: &str = "
+    UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = 0
+    WHERE scope = ? AND entry_key = ? AND fencing = CAST(? AS INTEGER)
+    RETURNING 1";
+
+/// A scoped byte store with versioned CAS and leases for a **SQLite-backed**
+/// Cloudflare Durable Object on the single-threaded Workers runtime.
 ///
 /// Open this inside a Durable Object with `state.storage().sql()` and keep
 /// the handle for the object's lifetime. This does not open a file, make an
 /// RPC, or access D1. Clones share a version identity; separately opened
 /// handles do not accept each other's tokens, even in the same object.
-/// Values and row revisions survive object restarts; Rust tokens do not.
+/// Values, row revisions and lease fencing counters survive object restarts;
+/// Rust handles do not. The backend implements [`KvStorage`],
+/// [`VersionedStorage`] and [`LeaseStorage`], with persisted millisecond
+/// deadlines and exact decimal-text integer bindings across the JS FFI.
 ///
-/// The backend implements [`KvStorage`] and [`VersionedStorage`] only. It
-/// retains tombstones to prevent ABA and does not implement leases or
-/// caller-controlled transactions. Use a reserved table name; direct writes,
-/// table drops, or point-in-time restores invalidate its version assumptions.
+/// It retains tombstones to prevent ABA and deliberately does not implement
+/// caller-controlled transactions. `SqlStorage.exec` cannot provide the
+/// transactionSync boundary; replaying buffered statements could commit a
+/// partial prefix. Use single-statement autocommit CAS and leases instead.
+/// Use reserved table names; direct writes, table drops, or point-in-time
+/// restores invalidate its version and lease assumptions.
 #[derive(Clone)]
 pub struct DurableObjectSqliteStorage {
     sql: SqlStorage,
@@ -76,6 +115,7 @@ impl DurableObjectSqliteStorage {
     pub fn open(sql: SqlStorage) -> Result<Self, StorageError> {
         let this = Self { sql, identity: Arc::new(()) };
         this.query(CREATE, Vec::new())?;
+        this.query(CREATE_LEASES, Vec::new())?;
         Ok(this)
     }
 
@@ -210,6 +250,10 @@ impl KvStorage for DurableObjectSqliteStorage {
 impl VersionedStorage for DurableObjectSqliteStorage {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { versioned_cas: true, leases: true, transactions: false }
+    }
+
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, Self::Error>> {
         let (this, key) = (self.clone(), key.clone());
         Box::pin(async move {
@@ -257,5 +301,73 @@ impl VersionedStorage for DurableObjectSqliteStorage {
     ) -> BoxFuture<'static, Result<ConditionalOutcome, Self::Error>> {
         let (this, key) = (self.clone(), key.clone());
         Box::pin(async move { this.replace(key, &expected, None) })
+    }
+}
+
+impl LeaseStorage for DurableObjectSqliteStorage {
+    type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        VersionedStorage::capabilities(self)
+    }
+
+    fn acquire(
+        &self,
+        key: ScopedKey,
+        ttl: Duration,
+    ) -> BoxFuture<'static, Result<Option<Lease>, Self::Error>> {
+        let this = self.clone();
+        Box::pin(async move {
+            // Use the same exact positive sub-ms rounding and checked range
+            // policy as other persisted backends, before making any write.
+            let local_now = Instant::now();
+            let now = now_unix_ms();
+            let deadline = deadline_unix_ms(now, ttl)?;
+            let mut bindings = key_bindings(&key);
+            bindings.push(deadline.to_string().into());
+            bindings.push(now.to_string().into());
+            let Some(columns) = this.query(ACQUIRE_LEASE, bindings)? else {
+                return Ok(None);
+            };
+            let row_error = || backend_error("invalid Durable Object SQLite lease row");
+            let [SqlStorageValue::String(raw)] = columns.as_slice() else {
+                return Err(row_error());
+            };
+            let fencing = raw
+                .parse::<i64>()
+                .ok()
+                .and_then(|counter| admitted_revision(true, true, true, counter))
+                .and_then(|counter| u64::try_from(counter).ok())
+                .ok_or_else(row_error)?;
+            Ok(Some(Lease::from_parts(key, fencing, add_duration(local_now, ttl))))
+        })
+    }
+
+    fn renew(&self, lease: &Lease, ttl: Duration) -> BoxFuture<'static, Result<bool, Self::Error>> {
+        let (this, lease) = (self.clone(), lease.clone());
+        Box::pin(async move {
+            let Ok(fencing) = i64::try_from(lease.fencing_token()) else {
+                return Ok(false);
+            };
+            let now = now_unix_ms();
+            let deadline = deadline_unix_ms(now, ttl)?;
+            let mut bindings = vec![deadline.to_string().into()];
+            bindings.extend(key_bindings(lease.key()));
+            bindings.push(fencing.to_string().into());
+            bindings.push(now.to_string().into());
+            Ok(this.query(RENEW_LEASE, bindings)?.is_some())
+        })
+    }
+
+    fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, Self::Error>> {
+        let (this, lease) = (self.clone(), lease.clone());
+        Box::pin(async move {
+            let Ok(fencing) = i64::try_from(lease.fencing_token()) else {
+                return Ok(false);
+            };
+            let mut bindings = key_bindings(lease.key());
+            bindings.push(fencing.to_string().into());
+            Ok(this.query(RELEASE_LEASE, bindings)?.is_some())
+        })
     }
 }

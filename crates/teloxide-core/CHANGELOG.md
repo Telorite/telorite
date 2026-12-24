@@ -3,9 +3,24 @@
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
+[project's pre-1.0 release convention](https://github.com/Telorite/telorite/blob/master/docs/development/release.md#versioning-and-promotion):
+backward-compatible fixes and additive APIs use patch releases, intentional
+public-contract breaks use minor releases.
 
 ## Unreleased
+
+## 0.17.1
+
+### Fixed
+
+- Validate active shipping and pre-checkout answer fields before transport
+  (#957). Empty or missing rejection messages and missing success shipping
+  arrays now produce a local validation error; inactive fields are unchanged.
+- Reject more than ten added user IDs only when managed-bot access is restricted
+  (#959). Unrestricted lists are unchanged.
+
+## 0.17.0
 
 - [**BC**] Public timestamps and expiry ports now use Jiff 1 `Timestamp`,
   and `Seconds::signed_duration()` replaces `chrono_duration()`. Bot API

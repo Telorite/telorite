@@ -41,7 +41,10 @@ mod stateful_listener;
 
 #[allow(deprecated)]
 pub use self::{
-    polling::{polling_default, Polling, PollingBuilder, PollingConfigError, PollingStream},
+    polling::{
+        polling_default, AdmissionUnconfirmed, DurablePolling, DurablePollingError,
+        DurablePollingStream, Polling, PollingBuilder, PollingConfigError, PollingStream,
+    },
     stateful_listener::StatefulListener,
 };
 

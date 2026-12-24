@@ -26,11 +26,13 @@ import Proofs.ChatPermissions
 import Proofs.CommandName
 import Proofs.HelpUsername
 import Proofs.PollingSubscription
+import Proofs.PollingAdmission
 import Proofs.RendererLiteralPolicy
 import Proofs.Percentage
 import Proofs.InaccessibleMessage
 import Proofs.TimestampFloor
 import Proofs.CacheInvalidation
+import Proofs.EventOpsPolicy
 import Proofs.InMemLeaseAdmission
 import Proofs.DispatcherWorker
 import Proofs.DurableObjectCas
@@ -48,6 +50,7 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Proofs.CommandName,
     `Spec.GetOrDefault, `Proofs.GetOrDefault, `Proofs.HelpUsername,
     `Spec.PollingSubscription, `Proofs.PollingSubscription,
+    `Spec.PollingAdmission, `Proofs.PollingAdmission,
     `Spec.RendererLiteral, `Proofs.RendererLiteralPolicy, `Proofs.Percentage, `Proofs.InaccessibleMessage, `Proofs.TimestampFloor,
     `Spec.CacheInvalidation, `Proofs.CacheInvalidation, `Proofs.InMemLeaseAdmission,
     `Spec.DispatcherWorker, `Proofs.DispatcherWorker,
@@ -59,7 +62,8 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.MultipartOccurrence, `Proofs.MultipartOccurrence,
     `Spec.DrafterTimerDeadline, `Proofs.DrafterTimerDeadline,
     `Proofs.UrlPrefix, `Proofs.ServerFailure,
-    `Spec.StorageVersionAdmission, `Proofs.StorageVersionAdmission]
+    `Spec.StorageVersionAdmission, `Proofs.StorageVersionAdmission,
+    `Spec.EventOpsPolicy, `Proofs.EventOpsPolicy]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -243,6 +247,25 @@ run_cmd do
 #print axioms Teloxide.PollingSubscription.drop_rejection_rearms
 #print axioms Teloxide.PollingSubscription.ordinary_request_preserves_drop_permission
 #print axioms teloxide_utf16_verification.model_polling_drop_attempt.proof.refines
+#print axioms Teloxide.PollingAdmission.failed_absorbing
+#print axioms Teloxide.PollingAdmission.invalid_batch_absorbing
+#print axioms Teloxide.PollingAdmission.dropped_pending_refuses
+#print axioms Teloxide.PollingAdmission.interrupted_poll_refuses
+#print axioms Teloxide.PollingAdmission.fresh_idle_allows
+#print axioms Teloxide.PollingAdmission.unconfirmed_preserves
+#print axioms Teloxide.PollingAdmission.confirmed_advances
+#print axioms Teloxide.PollingAdmission.strict_acceptance
+#print axioms Teloxide.PollingAdmission.ack_exact
+#print axioms Teloxide.PollingAdmission.non_idle_no_ack
+#print axioms Teloxide.PollingAdmission.unconfirmed_cannot_raise_ack
+#print axioms Teloxide.PollingAdmission.unconfirmed_suffix_preserves
+#print axioms Teloxide.PollingAdmission.ordered_first
+#print axioms Teloxide.PollingAdmission.ordered_every_offset_after
+#print axioms teloxide_utf16_verification.model_polling_admission_event.proof.refines
+#print axioms teloxide_utf16_verification.model_polling_admission_continue.proof.refines
+#print axioms teloxide_utf16_verification.model_polling_admission_order.proof.refines
+#print axioms teloxide_utf16_verification.model_polling_admission_offset.proof.refines
+#print axioms teloxide_utf16_verification.model_polling_admission_ack.proof.refines
 
 #print axioms teloxide_utf16_verification.model_renderer_markdown_reserved.proof.refines
 #print axioms teloxide_utf16_verification.model_renderer_html_escape_kind.proof.refines
@@ -300,3 +323,14 @@ run_cmd do
 
 #print axioms teloxide_utf16_verification.floor_signed_split
 #print axioms teloxide_utf16_verification.model_timestamp_floor.proof.refines
+#print axioms Teloxide.EventOpsPolicy.messageActor_user_iff
+#print axioms Teloxide.EventOpsPolicy.messageTargetObservable_iff
+#print axioms Teloxide.EventOpsPolicy.reactionActor_aggregate_is_anonymous
+#print axioms Teloxide.EventOpsPolicy.foldKeeps_mark_needs_base
+#print axioms teloxide_utf16_verification.model_message_actor.proof.refines
+#print axioms teloxide_utf16_verification.model_message_target_observable.proof.refines
+#print axioms teloxide_utf16_verification.model_member_transition.proof.refines
+#print axioms teloxide_utf16_verification.model_member_kind_present.proof.refines
+#print axioms teloxide_utf16_verification.model_reaction_actor.proof.refines
+#print axioms teloxide_utf16_verification.model_fold_keeps.proof.refines
+#print axioms teloxide_utf16_verification.model_fold_base_after.proof.refines

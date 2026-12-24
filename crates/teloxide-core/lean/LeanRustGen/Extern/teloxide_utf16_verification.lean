@@ -163,3 +163,39 @@ def teloxide_utf16_verification.model_storage_version_admission.rs : type_of% @t
 
 @[extern "rs:crate::model_timestamp_floor(_,_)"]
 def teloxide_utf16_verification.model_timestamp_floor.rs : type_of% @teloxide_utf16_verification.model_timestamp_floor := @teloxide_utf16_verification.model_timestamp_floor
+
+@[extern "rs:crate::model_message_actor(_,_)"]
+def teloxide_utf16_verification.model_message_actor.rs : type_of% @teloxide_utf16_verification.model_message_actor := @teloxide_utf16_verification.model_message_actor
+
+@[extern "rs:crate::model_message_target_observable(_,_)"]
+def teloxide_utf16_verification.model_message_target_observable.rs : type_of% @teloxide_utf16_verification.model_message_target_observable := @teloxide_utf16_verification.model_message_target_observable
+
+@[extern "rs:crate::model_member_transition(_,_)"]
+def teloxide_utf16_verification.model_member_transition.rs : type_of% @teloxide_utf16_verification.model_member_transition := @teloxide_utf16_verification.model_member_transition
+
+@[extern "rs:crate::model_member_kind_present(_,_)"]
+def teloxide_utf16_verification.model_member_kind_present.rs : type_of% @teloxide_utf16_verification.model_member_kind_present := @teloxide_utf16_verification.model_member_kind_present
+
+@[extern "rs:crate::model_reaction_actor(_,_,_)"]
+def teloxide_utf16_verification.model_reaction_actor.rs : type_of% @teloxide_utf16_verification.model_reaction_actor := @teloxide_utf16_verification.model_reaction_actor
+
+@[extern "rs:crate::model_fold_keeps(_,_)"]
+def teloxide_utf16_verification.model_fold_keeps.rs : type_of% @teloxide_utf16_verification.model_fold_keeps := @teloxide_utf16_verification.model_fold_keeps
+
+@[extern "rs:crate::model_fold_base_after(_,_)"]
+def teloxide_utf16_verification.model_fold_base_after.rs : type_of% @teloxide_utf16_verification.model_fold_base_after := @teloxide_utf16_verification.model_fold_base_after
+
+@[extern "rs:crate::model_polling_admission_event(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_event.rs : type_of% @teloxide_utf16_verification.model_polling_admission_event := @teloxide_utf16_verification.model_polling_admission_event
+
+@[extern "rs:crate::model_polling_admission_continue(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_continue.rs : type_of% @teloxide_utf16_verification.model_polling_admission_continue := @teloxide_utf16_verification.model_polling_admission_continue
+
+@[extern "rs:crate::model_polling_admission_order(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_order.rs : type_of% @teloxide_utf16_verification.model_polling_admission_order := @teloxide_utf16_verification.model_polling_admission_order
+
+@[extern "rs:crate::model_polling_admission_offset(_,_,_)"]
+def teloxide_utf16_verification.model_polling_admission_offset.rs : type_of% @teloxide_utf16_verification.model_polling_admission_offset := @teloxide_utf16_verification.model_polling_admission_offset
+
+@[extern "rs:crate::model_polling_admission_ack(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_ack.rs : type_of% @teloxide_utf16_verification.model_polling_admission_ack := @teloxide_utf16_verification.model_polling_admission_ack

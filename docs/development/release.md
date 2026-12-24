@@ -26,13 +26,45 @@ Before starting new feature work, verify `next` contains the latest applicable t
 
 ## Versioning and promotion
 
-`teloxide`, `teloxide-core` and `teloxide-macros` are independently versioned. At 1.0 or above: patch for compatible fixes/refactors, minor for compatible additions, major for breaking changes. Under the existing fork policy for 0.y.z: patch for compatible fixes/refactors, minor for public additions or breaking changes; 1.0 is a deliberate milestone. Pre-release numbering and package dependency requirements follow the approved release plan. Telegram Bot API version is a separate axis. An authorized change on `next` need not bump a published version until promotion.
+Each published crate is independently versioned. Before 1.0, use the following
+release cycle starting with the 0.21.1 train:
 
-1. Create `release/<release-id>` for a multi-package train, `release/<package>-vX.Y.Z` for a single package, or `hotfix/<package>-vX.Y.Z` for a package-specific hotfix. Package keys: `teloxide`, `core`, `macros`.
+- **Patch (`0.y.(z+1)`)**: backward-compatible fixes, refactors and additive
+  public APIs, including new opt-in features. Reviewed correctness fixes may
+  change behavior that violated the documented contract or the applicable
+  Telegram Bot API; describe the divergence and affected consumers.
+- **Minor (`0.(y+1).0`)**: intentional breaks to public contracts, with a
+  documented compatibility decision and migration path where feasible.
+- **1.0**: a deliberate maintainer decision. At 1.0 or above, use ordinary
+  SemVer: patch for compatible fixes/refactors, minor for compatible additions,
+  major for breaking changes.
+
+This is the project's compatibility convention for the SemVer 0.x development
+series, which SemVer itself does not promise to be stable. Cargo's usual
+pre-1.0 caret compatibility groups releases by the first nonzero version
+component; a patch must not hide a break from existing consumers. An additive
+change is not automatically compatible: check exhaustive enum matches, trait
+implementations, name or type-inference conflicts, macro grammar, wire and
+persistence contracts, MSRV, dependency constraints and public type identity.
+A patch must preserve existing default features and behavior, supported MSRV,
+and existing dependency and feature combinations; new behavior must be opt-in
+when it would otherwise alter the contract. Check feature unification and
+registry-only downstream builds when dependencies change, including exact pins.
+A dependency change that intentionally breaks a supported combination belongs
+in a minor release, not a patch. Record the compatibility evidence and any
+correctness divergence in the release notes.
+
+Pre-release numbering and package dependency requirements follow the approved
+release plan. Telegram Bot API version is a separate axis. An authorized change
+on `next` need not bump a published version until promotion. These versioning
+rules do not change the required CI, Formal, package or release-platform gates,
+and do not reinterpret historical releases.
+
+1. Create `release/<release-id>` for a multi-package train, `release/<package>-vX.Y.Z` for a single package, or `hotfix/<package>-vX.Y.Z` for a package-specific hotfix. Package keys include `teloxide`, `core`, `macros`, and `storage`; use the package release metadata where applicable.
 2. Record base/tag provenance, target package versions, Telegram API version, changelog, affected dependency graph, generated changes, compatibility divergence decisions and exact tag plan. Update each affected crate's own manifest.
 3. Run complete release validation, review API/behavioral diffs, proofs, package contents, generated output, lockfile and downstream effects. Green CI alone is insufficient.
 4. Only with explicit merge authorization, promote the reviewed release PR to `master`; its merge commit is the release source. No further ordinary development there.
-5. Only with explicit tag authorization, create immutable annotated tags on that exact commit for affected packages: `vX.Y.Z`, `core-vX.Y.Z`, `macros-vX.Y.Z`. Never move or reuse published tags. Do not retag unaffected packages.
+5. Only with explicit tag authorization, create immutable annotated tags on that exact commit for affected packages: `vX.Y.Z`, `core-vX.Y.Z`, `macros-vX.Y.Z`, `storage-vX.Y.Z`. Never move or reuse published tags. Do not retag unaffected packages.
 6. Only with explicit publication authorization and confirmed registry rights, publish crates from their tagged source; publish GitHub releases according to the approved plan. If rights are unavailable, record the blocker and distinguish Git-tag distribution from crates.io publication. A successful dry-run is not authorization.
 7. Reconcile `next` with the release commit and governance state before the next cycle, using a reviewed integration PR.
 

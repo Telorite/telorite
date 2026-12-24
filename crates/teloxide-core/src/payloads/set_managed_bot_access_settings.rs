@@ -5,6 +5,7 @@ use serde::Serialize;
 use crate::types::{True, UserId};
 
 impl_payload! {
+    @[validate = crate::requests::validation::validate_set_managed_bot_access_settings]
     /// Use this method to change the access settings of a managed bot. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub SetManagedBotAccessSettings (SetManagedBotAccessSettingsSetters) => True {

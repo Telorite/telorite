@@ -26,6 +26,18 @@ impl DpHandlerDescription {
     }
 }
 
+// Hot-reload replacement must preserve both halves of the declared interest
+// summary, including the kinds passed to an enclosing continuation. Comparing
+// only allowed_updates() (observed) would miss changes to composition.
+impl PartialEq for DpHandlerDescription {
+    fn eq(&self, other: &Self) -> bool {
+        self.allowed.observed == other.allowed.observed
+            && self.allowed.filtered == other.allowed.filtered
+    }
+}
+
+impl Eq for DpHandlerDescription {}
+
 impl HandlerDescription for DpHandlerDescription {
     fn entry() -> Self {
         Self { allowed: HandlerDescription::entry() }
@@ -118,6 +130,25 @@ mod tests {
     #[command(rename_rule = "lowercase")]
     enum Cmd {
         B,
+    }
+
+    #[test]
+    fn equality_compares_observed_and_filtered_interest_sets() {
+        use super::{DpHandlerDescription, InterestSet, Kind};
+        use teloxide_core::types::AllowedUpdate::{self, CallbackQuery, EditedMessage, Message};
+
+        let description =
+            |observed: &[AllowedUpdate], filtered: &[AllowedUpdate]| DpHandlerDescription {
+                allowed: InterestSet {
+                    observed: observed.iter().copied().map(Kind).collect(),
+                    filtered: filtered.iter().copied().map(Kind).collect(),
+                },
+            };
+
+        let expected = description(&[Message, EditedMessage], &[Message, CallbackQuery]);
+        assert_eq!(expected, description(&[EditedMessage, Message], &[CallbackQuery, Message]));
+        assert_ne!(expected, description(&[Message], &[Message, CallbackQuery]));
+        assert_ne!(expected, description(&[Message, EditedMessage], &[Message]));
     }
 
     // <https://github.com/teloxide/teloxide/discussions/648>

@@ -1985,7 +1985,7 @@ checksum = "20f34339676cdcab560c9a82300c4c2581f68b9369aedf0fae86f2ff9565ff3e"
 
 [[package]]
 name = "telorite"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "either",
  "futures",
@@ -2022,7 +2022,7 @@ dependencies = [
 
 [[package]]
 name = "telorite-core"
-version = "0.17.0"
+version = "0.17.1"
 dependencies = [
  "bitflags",
  "bytes",
@@ -2053,9 +2053,9 @@ dependencies = [
 
 [[package]]
 name = "telorite-dptree"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ff7d9952e4710756ca5c09d718105e5de5bac68e12b099d1b83a406d532a4fd"
+checksum = "ebdd6fd889b9cd1939cb867f62c82d23365ef45cd6a48a57c8b7e11975c28ad2"
 
 [[package]]
 name = "telorite-renderer"
@@ -2077,7 +2077,7 @@ dependencies = [
 
 [[package]]
 name = "telorite-storage"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures",
  "log",

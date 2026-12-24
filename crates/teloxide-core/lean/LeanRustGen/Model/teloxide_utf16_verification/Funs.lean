@@ -184,6 +184,107 @@ def ephemeral_address_policy.EphemeralSendMode.from_address
       then ok ephemeral_address_policy.EphemeralSendMode.CallbackReply
       else ok ephemeral_address_policy.EphemeralSendMode.EmptyParameters
 
+/-- [teloxide_utf16_verification::event_ops_policy::message_actor]:
+    Source: 'src/event_ops_policy.rs', lines 28:0-36:1
+    Visibility: public -/
+def event_ops_policy.message_actor
+  (from_present : Bool) (sender_chat_present : Bool) :
+  Result event_ops_policy.MessageActor
+  := do
+  if from_present
+  then ok event_ops_policy.MessageActor.User
+  else
+    if sender_chat_present
+    then ok event_ops_policy.MessageActor.AnonymousViaSenderChat
+    else ok event_ops_policy.MessageActor.None
+
+/-- [teloxide_utf16_verification::event_ops_policy::message_target_observable]:
+    Source: 'src/event_ops_policy.rs', lines 41:0-43:1
+    Visibility: public -/
+def event_ops_policy.message_target_observable
+  (reply_author_present : Bool) (is_self_reply : Bool) : Result Bool := do
+  if reply_author_present
+  then ok (¬ is_self_reply)
+  else ok false
+
+/-- [teloxide_utf16_verification::event_ops_policy::member_transition]:
+    Source: 'src/event_ops_policy.rs', lines 58:0-64:1
+    Visibility: public -/
+def event_ops_policy.member_transition
+  (was_present : Bool) (is_present : Bool) :
+  Result event_ops_policy.MemberTransition
+  := do
+  if was_present
+  then
+    if is_present
+    then ok event_ops_policy.MemberTransition.None
+    else ok event_ops_policy.MemberTransition.Left
+  else
+    if is_present
+    then ok event_ops_policy.MemberTransition.Joined
+    else ok event_ops_policy.MemberTransition.None
+
+/-- [teloxide_utf16_verification::event_ops_policy::member_kind_present]:
+    Source: 'src/event_ops_policy.rs', lines 71:0-73:1
+    Visibility: public -/
+def event_ops_policy.member_kind_present
+  (kind_code : Std.U8) (restricted_is_member : Bool) : Result Bool := do
+  if kind_code = 0#u8
+  then ok true
+  else
+    if kind_code = 1#u8
+    then ok true
+    else
+      if kind_code = 2#u8
+      then ok true
+      else if kind_code = 3#u8
+           then ok restricted_is_member
+           else ok false
+
+/-- [teloxide_utf16_verification::event_ops_policy::reaction_actor]:
+    Source: 'src/event_ops_policy.rs', lines 90:0-104:1
+    Visibility: public -/
+def event_ops_policy.reaction_actor
+  (aggregate : Bool) (user_present : Bool) (chat_present : Bool) :
+  Result event_ops_policy.ReactionActor
+  := do
+  if aggregate
+  then ok event_ops_policy.ReactionActor.AnonymousAggregate
+  else
+    if user_present
+    then ok event_ops_policy.ReactionActor.Attributed
+    else
+      if chat_present
+      then ok event_ops_policy.ReactionActor.ViaSenderChat
+      else ok event_ops_policy.ReactionActor.AnonymousAggregate
+
+/-- [teloxide_utf16_verification::event_ops_policy::fold_keeps]:
+    Source: 'src/event_ops_policy.rs', lines 122:0-128:1
+    Visibility: public -/
+def event_ops_policy.fold_keeps
+  (have_base : Bool) («class» : event_ops_policy.FoldClass) :
+  Result Bool
+  := do
+  match «class» with
+  | event_ops_policy.FoldClass.Letter => ok true
+  | event_ops_policy.FoldClass.Mark => ok have_base
+  | event_ops_policy.FoldClass.Other => ok false
+
+/-- [teloxide_utf16_verification::event_ops_policy::fold_base_after]:
+    Source: 'src/event_ops_policy.rs', lines 133:0-135:1
+    Visibility: public -/
+def event_ops_policy.fold_base_after
+  (have_base : Bool) («class» : event_ops_policy.FoldClass) :
+  Result Bool
+  := do
+  if have_base
+  then ok true
+  else
+    match «class» with
+    | event_ops_policy.FoldClass.Letter => ok true
+    | event_ops_policy.FoldClass.Mark => ok false
+    | event_ops_policy.FoldClass.Other => ok false
+
 /-- [teloxide_utf16_verification::game_score_policy::admissible_game_score]:
     Source: 'src/game_score_policy.rs', lines 2:0-4:1 -/
 def game_score_policy.admissible_game_score
@@ -2051,5 +2152,677 @@ def timestamp_floor_policy.floor_seconds
 def model_timestamp_floor
   (seconds : Std.I64) (nanos : Std.I32) : Result Std.I64 := do
   timestamp_floor_policy.floor_seconds seconds nanos
+
+/-- [teloxide_utf16_verification::model_message_actor]:
+    Source: 'src/lib.rs', lines 1192:0-1198:1
+    Visibility: public -/
+def model_message_actor
+  (from_present : Bool) (sender_chat_present : Bool) : Result Std.U8 := do
+  let ma ← event_ops_policy.message_actor from_present sender_chat_present
+  match ma with
+  | event_ops_policy.MessageActor.User => ok 0#u8
+  | event_ops_policy.MessageActor.AnonymousViaSenderChat => ok 1#u8
+  | event_ops_policy.MessageActor.None => ok 2#u8
+
+/-- [teloxide_utf16_verification::model_message_target_observable]:
+    Source: 'src/lib.rs', lines 1201:0-1203:1
+    Visibility: public -/
+def model_message_target_observable
+  (reply_author_present : Bool) (self_reply : Bool) : Result Bool := do
+  event_ops_policy.message_target_observable reply_author_present self_reply
+
+/-- [teloxide_utf16_verification::model_member_transition]:
+    Source: 'src/lib.rs', lines 1206:0-1212:1
+    Visibility: public -/
+def model_member_transition
+  (was_present : Bool) (is_present : Bool) : Result Std.U8 := do
+  let mt ← event_ops_policy.member_transition was_present is_present
+  match mt with
+  | event_ops_policy.MemberTransition.None => ok 0#u8
+  | event_ops_policy.MemberTransition.Joined => ok 1#u8
+  | event_ops_policy.MemberTransition.Left => ok 2#u8
+
+/-- [teloxide_utf16_verification::model_member_kind_present]:
+    Source: 'src/lib.rs', lines 1215:0-1217:1
+    Visibility: public -/
+def model_member_kind_present
+  (kind : Std.U8) (restricted_is_member : Bool) : Result Bool := do
+  event_ops_policy.member_kind_present kind restricted_is_member
+
+/-- [teloxide_utf16_verification::model_reaction_actor]:
+    Source: 'src/lib.rs', lines 1220:0-1226:1
+    Visibility: public -/
+def model_reaction_actor
+  (aggregate : Bool) (user_present : Bool) (chat_present : Bool) :
+  Result Std.U8
+  := do
+  let ra ←
+    event_ops_policy.reaction_actor aggregate user_present chat_present
+  match ra with
+  | event_ops_policy.ReactionActor.Attributed => ok 0#u8
+  | event_ops_policy.ReactionActor.ViaSenderChat => ok 1#u8
+  | event_ops_policy.ReactionActor.AnonymousAggregate => ok 2#u8
+
+/-- [teloxide_utf16_verification::model_fold_keeps]:
+    Source: 'src/lib.rs', lines 1229:0-1238:1
+    Visibility: public -/
+def model_fold_keeps (have_base : Bool) (cls : Std.U8) : Result Bool := do
+  let «class» ←
+    if cls = 0#u8
+    then ok event_ops_policy.FoldClass.Letter
+    else
+      if cls = 1#u8
+      then ok event_ops_policy.FoldClass.Mark
+      else ok event_ops_policy.FoldClass.Other
+  event_ops_policy.fold_keeps have_base «class»
+
+/-- [teloxide_utf16_verification::model_fold_base_after]:
+    Source: 'src/lib.rs', lines 1241:0-1250:1
+    Visibility: public -/
+def model_fold_base_after (have_base : Bool) (cls : Std.U8) : Result Bool := do
+  let «class» ←
+    if cls = 0#u8
+    then ok event_ops_policy.FoldClass.Letter
+    else
+      if cls = 1#u8
+      then ok event_ops_policy.FoldClass.Mark
+      else ok event_ops_policy.FoldClass.Other
+  event_ops_policy.fold_base_after have_base «class»
+
+/-- [teloxide_utf16_verification::polling_admission_policy::after_event]:
+    Source: 'src/polling_admission_policy.rs', lines 20:0-38:1 -/
+def polling_admission_policy.after_event
+  (phase : Std.U8) (event : Std.U8) : Result Std.U8 := do
+  if phase = 0#u8
+  then
+    if event = 0#u8
+    then ok 1#u8
+    else
+      if phase = 1#u8
+      then
+        if event = 1#u8
+        then ok 4#u8
+        else
+          if phase = 4#u8
+          then
+            if event = 2#u8
+            then ok 1#u8
+            else
+              if phase = 4#u8
+              then
+                if event = 3#u8
+                then ok 0#u8
+                else
+                  if phase = 1#u8
+                  then
+                    if event = 4#u8
+                    then ok 2#u8
+                    else
+                      if phase = 0#u8
+                      then if event = 5#u8
+                           then ok 3#u8
+                           else ok phase
+                      else ok phase
+                  else
+                    if phase = 4#u8
+                    then
+                      if event = 4#u8
+                      then ok 2#u8
+                      else
+                        if phase = 0#u8
+                        then if event = 5#u8
+                             then ok 3#u8
+                             else ok phase
+                        else ok phase
+                    else
+                      if phase = 0#u8
+                      then if event = 5#u8
+                           then ok 3#u8
+                           else ok phase
+                      else ok phase
+              else
+                if phase = 1#u8
+                then
+                  if event = 4#u8
+                  then ok 2#u8
+                  else
+                    if phase = 0#u8
+                    then if event = 5#u8
+                         then ok 3#u8
+                         else ok phase
+                    else ok phase
+                else
+                  if phase = 4#u8
+                  then
+                    if event = 4#u8
+                    then ok 2#u8
+                    else
+                      if phase = 0#u8
+                      then if event = 5#u8
+                           then ok 3#u8
+                           else ok phase
+                      else ok phase
+                  else
+                    if phase = 0#u8
+                    then if event = 5#u8
+                         then ok 3#u8
+                         else ok phase
+                    else ok phase
+          else
+            if phase = 4#u8
+            then
+              if event = 3#u8
+              then ok 0#u8
+              else
+                if phase = 1#u8
+                then
+                  if event = 4#u8
+                  then ok 2#u8
+                  else
+                    if phase = 0#u8
+                    then if event = 5#u8
+                         then ok 3#u8
+                         else ok phase
+                    else ok phase
+                else
+                  if phase = 4#u8
+                  then
+                    if event = 4#u8
+                    then ok 2#u8
+                    else
+                      if phase = 0#u8
+                      then if event = 5#u8
+                           then ok 3#u8
+                           else ok phase
+                      else ok phase
+                  else
+                    if phase = 0#u8
+                    then if event = 5#u8
+                         then ok 3#u8
+                         else ok phase
+                    else ok phase
+            else
+              if phase = 1#u8
+              then
+                if event = 4#u8
+                then ok 2#u8
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+              else
+                if phase = 4#u8
+                then
+                  if event = 4#u8
+                  then ok 2#u8
+                  else
+                    if phase = 0#u8
+                    then if event = 5#u8
+                         then ok 3#u8
+                         else ok phase
+                    else ok phase
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+      else
+        if phase = 4#u8
+        then
+          if event = 2#u8
+          then ok 1#u8
+          else
+            if phase = 4#u8
+            then
+              if event = 3#u8
+              then ok 0#u8
+              else
+                if phase = 1#u8
+                then
+                  if event = 4#u8
+                  then ok 2#u8
+                  else
+                    if phase = 0#u8
+                    then if event = 5#u8
+                         then ok 3#u8
+                         else ok phase
+                    else ok phase
+                else
+                  if phase = 4#u8
+                  then
+                    if event = 4#u8
+                    then ok 2#u8
+                    else
+                      if phase = 0#u8
+                      then if event = 5#u8
+                           then ok 3#u8
+                           else ok phase
+                      else ok phase
+                  else
+                    if phase = 0#u8
+                    then if event = 5#u8
+                         then ok 3#u8
+                         else ok phase
+                    else ok phase
+            else
+              if phase = 1#u8
+              then
+                if event = 4#u8
+                then ok 2#u8
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+              else
+                if phase = 4#u8
+                then
+                  if event = 4#u8
+                  then ok 2#u8
+                  else
+                    if phase = 0#u8
+                    then if event = 5#u8
+                         then ok 3#u8
+                         else ok phase
+                    else ok phase
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+        else
+          if phase = 4#u8
+          then
+            if event = 3#u8
+            then ok 0#u8
+            else
+              if phase = 1#u8
+              then
+                if event = 4#u8
+                then ok 2#u8
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+              else
+                if phase = 4#u8
+                then
+                  if event = 4#u8
+                  then ok 2#u8
+                  else
+                    if phase = 0#u8
+                    then if event = 5#u8
+                         then ok 3#u8
+                         else ok phase
+                    else ok phase
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+          else
+            if phase = 1#u8
+            then
+              if event = 4#u8
+              then ok 2#u8
+              else
+                if phase = 0#u8
+                then if event = 5#u8
+                     then ok 3#u8
+                     else ok phase
+                else ok phase
+            else
+              if phase = 4#u8
+              then
+                if event = 4#u8
+                then ok 2#u8
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+              else
+                if phase = 0#u8
+                then if event = 5#u8
+                     then ok 3#u8
+                     else ok phase
+                else ok phase
+  else
+    if phase = 1#u8
+    then
+      if event = 1#u8
+      then ok 4#u8
+      else
+        if phase = 4#u8
+        then
+          if event = 2#u8
+          then ok 1#u8
+          else
+            if phase = 4#u8
+            then
+              if event = 3#u8
+              then ok 0#u8
+              else
+                if phase = 1#u8
+                then
+                  if event = 4#u8
+                  then ok 2#u8
+                  else
+                    if phase = 0#u8
+                    then if event = 5#u8
+                         then ok 3#u8
+                         else ok phase
+                    else ok phase
+                else
+                  if phase = 4#u8
+                  then
+                    if event = 4#u8
+                    then ok 2#u8
+                    else
+                      if phase = 0#u8
+                      then if event = 5#u8
+                           then ok 3#u8
+                           else ok phase
+                      else ok phase
+                  else
+                    if phase = 0#u8
+                    then if event = 5#u8
+                         then ok 3#u8
+                         else ok phase
+                    else ok phase
+            else
+              if phase = 1#u8
+              then
+                if event = 4#u8
+                then ok 2#u8
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+              else
+                if phase = 4#u8
+                then
+                  if event = 4#u8
+                  then ok 2#u8
+                  else
+                    if phase = 0#u8
+                    then if event = 5#u8
+                         then ok 3#u8
+                         else ok phase
+                    else ok phase
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+        else
+          if phase = 4#u8
+          then
+            if event = 3#u8
+            then ok 0#u8
+            else
+              if phase = 1#u8
+              then
+                if event = 4#u8
+                then ok 2#u8
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+              else
+                if phase = 4#u8
+                then
+                  if event = 4#u8
+                  then ok 2#u8
+                  else
+                    if phase = 0#u8
+                    then if event = 5#u8
+                         then ok 3#u8
+                         else ok phase
+                    else ok phase
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+          else
+            if phase = 1#u8
+            then
+              if event = 4#u8
+              then ok 2#u8
+              else
+                if phase = 0#u8
+                then if event = 5#u8
+                     then ok 3#u8
+                     else ok phase
+                else ok phase
+            else
+              if phase = 4#u8
+              then
+                if event = 4#u8
+                then ok 2#u8
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+              else
+                if phase = 0#u8
+                then if event = 5#u8
+                     then ok 3#u8
+                     else ok phase
+                else ok phase
+    else
+      if phase = 4#u8
+      then
+        if event = 2#u8
+        then ok 1#u8
+        else
+          if phase = 4#u8
+          then
+            if event = 3#u8
+            then ok 0#u8
+            else
+              if phase = 1#u8
+              then
+                if event = 4#u8
+                then ok 2#u8
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+              else
+                if phase = 4#u8
+                then
+                  if event = 4#u8
+                  then ok 2#u8
+                  else
+                    if phase = 0#u8
+                    then if event = 5#u8
+                         then ok 3#u8
+                         else ok phase
+                    else ok phase
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+          else
+            if phase = 1#u8
+            then
+              if event = 4#u8
+              then ok 2#u8
+              else
+                if phase = 0#u8
+                then if event = 5#u8
+                     then ok 3#u8
+                     else ok phase
+                else ok phase
+            else
+              if phase = 4#u8
+              then
+                if event = 4#u8
+                then ok 2#u8
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+              else
+                if phase = 0#u8
+                then if event = 5#u8
+                     then ok 3#u8
+                     else ok phase
+                else ok phase
+      else
+        if phase = 4#u8
+        then
+          if event = 3#u8
+          then ok 0#u8
+          else
+            if phase = 1#u8
+            then
+              if event = 4#u8
+              then ok 2#u8
+              else
+                if phase = 0#u8
+                then if event = 5#u8
+                     then ok 3#u8
+                     else ok phase
+                else ok phase
+            else
+              if phase = 4#u8
+              then
+                if event = 4#u8
+                then ok 2#u8
+                else
+                  if phase = 0#u8
+                  then if event = 5#u8
+                       then ok 3#u8
+                       else ok phase
+                  else ok phase
+              else
+                if phase = 0#u8
+                then if event = 5#u8
+                     then ok 3#u8
+                     else ok phase
+                else ok phase
+        else
+          if phase = 1#u8
+          then
+            if event = 4#u8
+            then ok 2#u8
+            else
+              if phase = 0#u8
+              then if event = 5#u8
+                   then ok 3#u8
+                   else ok phase
+              else ok phase
+          else
+            if phase = 4#u8
+            then
+              if event = 4#u8
+              then ok 2#u8
+              else
+                if phase = 0#u8
+                then if event = 5#u8
+                     then ok 3#u8
+                     else ok phase
+                else ok phase
+            else
+              if phase = 0#u8
+              then if event = 5#u8
+                   then ok 3#u8
+                   else ok phase
+              else ok phase
+
+/-- [teloxide_utf16_verification::model_polling_admission_event]:
+    Source: 'src/lib.rs', lines 1280:0-1282:1
+    Visibility: public -/
+def model_polling_admission_event
+  (phase : Std.U8) (event : Std.U8) : Result Std.U8 := do
+  polling_admission_policy.after_event phase event
+
+/-- [teloxide_utf16_verification::polling_admission_policy::may_continue]:
+    Source: 'src/polling_admission_policy.rs', lines 43:0-49:1 -/
+def polling_admission_policy.may_continue
+  (phase : Std.U8) (has_future : Bool) : Result Bool := do
+  if has_future
+  then ok (phase = 1#u8)
+  else ok (phase = 0#u8)
+
+/-- [teloxide_utf16_verification::model_polling_admission_continue]:
+    Source: 'src/lib.rs', lines 1285:0-1287:1
+    Visibility: public -/
+def model_polling_admission_continue
+  (phase : Std.U8) (owned_future : Bool) : Result Bool := do
+  polling_admission_policy.may_continue phase owned_future
+
+/-- [teloxide_utf16_verification::polling_admission_policy::strictly_increasing]:
+    Source: 'src/polling_admission_policy.rs', lines 54:0-56:1 -/
+def polling_admission_policy.strictly_increasing
+  (previous : Std.I64) (candidate : Std.I64) : Result Bool := do
+  ok (previous < candidate)
+
+/-- [teloxide_utf16_verification::model_polling_admission_order]:
+    Source: 'src/lib.rs', lines 1290:0-1292:1
+    Visibility: public -/
+def model_polling_admission_order
+  (previous : Std.I64) (candidate : Std.I64) : Result Bool := do
+  polling_admission_policy.strictly_increasing previous candidate
+
+/-- [teloxide_utf16_verification::polling_admission_policy::offset_after]:
+    Source: 'src/polling_admission_policy.rs', lines 62:0-68:1 -/
+def polling_admission_policy.offset_after
+  (previous : Std.I64) (candidate : Std.I64) (confirmed : Bool) :
+  Result Std.I64
+  := do
+  if confirmed
+  then ok candidate
+  else ok previous
+
+/-- [teloxide_utf16_verification::model_polling_admission_offset]:
+    Source: 'src/lib.rs', lines 1295:0-1297:1
+    Visibility: public -/
+def model_polling_admission_offset
+  (previous : Std.I64) (candidate : Std.I64) (confirmed : Bool) :
+  Result Std.I64
+  := do
+  polling_admission_policy.offset_after previous candidate confirmed
+
+/-- [teloxide_utf16_verification::polling_admission_policy::ack_offset]:
+    Source: 'src/polling_admission_policy.rs', lines 73:0-79:1 -/
+def polling_admission_policy.ack_offset
+  (phase : Std.U8) (admitted : Std.I64) : Result (Option Std.I64) := do
+  if phase = 0#u8
+  then ok (some admitted)
+  else ok none
+
+/-- [teloxide_utf16_verification::model_polling_admission_ack]:
+    Source: 'src/lib.rs', lines 1300:0-1302:1
+    Visibility: public -/
+def model_polling_admission_ack
+  (phase : Std.U8) (admitted : Std.I64) : Result (Option Std.I64) := do
+  polling_admission_policy.ack_offset phase admitted
 
 end teloxide_utf16_verification

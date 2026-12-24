@@ -10,6 +10,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_p
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_timer_deadline_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.durable_object_cas_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.event_ops_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.game_score_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.get_or_default_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.help_username_spec
@@ -26,6 +27,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.outbound_
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.outbox_heartbeat_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.percentage_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.polling_admission_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.polling_subscription_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_literal_policy_spec
@@ -337,3 +339,75 @@ def teloxide_utf16_verification.model_server_failure_code.impl : type_of% @serve
 def teloxide_utf16_verification.model_storage_version_admission.impl : type_of% @storage_version_admission_spec.admits := @storage_version_admission_spec.admits
 
 @[csimp] theorem teloxide_utf16_verification.model_storage_version_admission.csimp : @storage_version_admission_spec.admits = @teloxide_utf16_verification.model_storage_version_admission.impl := rfl
+
+/-- `event_ops_spec.message_actor` runs the Rust function `crate::model_message_actor`: `teloxide_utf16_verification.model_message_actor.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_message_actor(_,_)"]
+def teloxide_utf16_verification.model_message_actor.impl : type_of% @event_ops_spec.message_actor := @event_ops_spec.message_actor
+
+@[csimp] theorem teloxide_utf16_verification.model_message_actor.csimp : @event_ops_spec.message_actor = @teloxide_utf16_verification.model_message_actor.impl := rfl
+
+/-- `event_ops_spec.message_target_observable` runs the Rust function `crate::model_message_target_observable`: `teloxide_utf16_verification.model_message_target_observable.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_message_target_observable(_,_)"]
+def teloxide_utf16_verification.model_message_target_observable.impl : type_of% @event_ops_spec.message_target_observable := @event_ops_spec.message_target_observable
+
+@[csimp] theorem teloxide_utf16_verification.model_message_target_observable.csimp : @event_ops_spec.message_target_observable = @teloxide_utf16_verification.model_message_target_observable.impl := rfl
+
+/-- `event_ops_spec.member_transition` runs the Rust function `crate::model_member_transition`: `teloxide_utf16_verification.model_member_transition.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_member_transition(_,_)"]
+def teloxide_utf16_verification.model_member_transition.impl : type_of% @event_ops_spec.member_transition := @event_ops_spec.member_transition
+
+@[csimp] theorem teloxide_utf16_verification.model_member_transition.csimp : @event_ops_spec.member_transition = @teloxide_utf16_verification.model_member_transition.impl := rfl
+
+/-- `event_ops_spec.member_kind_present` runs the Rust function `crate::model_member_kind_present`: `teloxide_utf16_verification.model_member_kind_present.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_member_kind_present(_,_)"]
+def teloxide_utf16_verification.model_member_kind_present.impl : type_of% @event_ops_spec.member_kind_present := @event_ops_spec.member_kind_present
+
+@[csimp] theorem teloxide_utf16_verification.model_member_kind_present.csimp : @event_ops_spec.member_kind_present = @teloxide_utf16_verification.model_member_kind_present.impl := rfl
+
+/-- `event_ops_spec.reaction_actor` runs the Rust function `crate::model_reaction_actor`: `teloxide_utf16_verification.model_reaction_actor.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_reaction_actor(_,_,_)"]
+def teloxide_utf16_verification.model_reaction_actor.impl : type_of% @event_ops_spec.reaction_actor := @event_ops_spec.reaction_actor
+
+@[csimp] theorem teloxide_utf16_verification.model_reaction_actor.csimp : @event_ops_spec.reaction_actor = @teloxide_utf16_verification.model_reaction_actor.impl := rfl
+
+/-- `event_ops_spec.fold_keeps` runs the Rust function `crate::model_fold_keeps`: `teloxide_utf16_verification.model_fold_keeps.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_fold_keeps(_,_)"]
+def teloxide_utf16_verification.model_fold_keeps.impl : type_of% @event_ops_spec.fold_keeps := @event_ops_spec.fold_keeps
+
+@[csimp] theorem teloxide_utf16_verification.model_fold_keeps.csimp : @event_ops_spec.fold_keeps = @teloxide_utf16_verification.model_fold_keeps.impl := rfl
+
+/-- `event_ops_spec.fold_base_after` runs the Rust function `crate::model_fold_base_after`: `teloxide_utf16_verification.model_fold_base_after.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_fold_base_after(_,_)"]
+def teloxide_utf16_verification.model_fold_base_after.impl : type_of% @event_ops_spec.fold_base_after := @event_ops_spec.fold_base_after
+
+@[csimp] theorem teloxide_utf16_verification.model_fold_base_after.csimp : @event_ops_spec.fold_base_after = @teloxide_utf16_verification.model_fold_base_after.impl := rfl
+
+/-- `polling_admission_spec.after_event` runs the Rust function `crate::model_polling_admission_event`: `teloxide_utf16_verification.model_polling_admission_event.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_polling_admission_event(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_event.impl : type_of% @polling_admission_spec.after_event := @polling_admission_spec.after_event
+
+@[csimp] theorem teloxide_utf16_verification.model_polling_admission_event.csimp : @polling_admission_spec.after_event = @teloxide_utf16_verification.model_polling_admission_event.impl := rfl
+
+/-- `polling_admission_spec.may_continue` runs the Rust function `crate::model_polling_admission_continue`: `teloxide_utf16_verification.model_polling_admission_continue.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_polling_admission_continue(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_continue.impl : type_of% @polling_admission_spec.may_continue := @polling_admission_spec.may_continue
+
+@[csimp] theorem teloxide_utf16_verification.model_polling_admission_continue.csimp : @polling_admission_spec.may_continue = @teloxide_utf16_verification.model_polling_admission_continue.impl := rfl
+
+/-- `polling_admission_spec.strictly_increasing` runs the Rust function `crate::model_polling_admission_order`: `teloxide_utf16_verification.model_polling_admission_order.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_polling_admission_order(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_order.impl : type_of% @polling_admission_spec.strictly_increasing := @polling_admission_spec.strictly_increasing
+
+@[csimp] theorem teloxide_utf16_verification.model_polling_admission_order.csimp : @polling_admission_spec.strictly_increasing = @teloxide_utf16_verification.model_polling_admission_order.impl := rfl
+
+/-- `polling_admission_spec.offset_after` runs the Rust function `crate::model_polling_admission_offset`: `teloxide_utf16_verification.model_polling_admission_offset.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_polling_admission_offset(_,_,_)"]
+def teloxide_utf16_verification.model_polling_admission_offset.impl : type_of% @polling_admission_spec.offset_after := @polling_admission_spec.offset_after
+
+@[csimp] theorem teloxide_utf16_verification.model_polling_admission_offset.csimp : @polling_admission_spec.offset_after = @teloxide_utf16_verification.model_polling_admission_offset.impl := rfl
+
+/-- `polling_admission_spec.ack_offset` runs the Rust function `crate::model_polling_admission_ack`: `teloxide_utf16_verification.model_polling_admission_ack.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_polling_admission_ack(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_ack.impl : type_of% @polling_admission_spec.ack_offset := @polling_admission_spec.ack_offset
+
+@[csimp] theorem teloxide_utf16_verification.model_polling_admission_ack.csimp : @polling_admission_spec.ack_offset = @teloxide_utf16_verification.model_polling_admission_ack.impl := rfl

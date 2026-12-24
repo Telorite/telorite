@@ -2,9 +2,42 @@
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
+[project's pre-1.0 release convention](https://github.com/Telorite/telorite/blob/master/docs/development/release.md#versioning-and-promotion):
+backward-compatible fixes and additive APIs use patch releases, intentional
+public-contract breaks use minor releases.
 
 ## Unreleased
+
+## 0.21.1
+
+### Added
+
+- Opt-in `event-ops` normalized update envelopes, operation catalog, help and
+  TypeScript declarations for declarative rules (#966). No change to ordinary
+  dispatcher routing.
+- Opt-in durable polling admission before yielding or acknowledging updates
+  (#967). Confirmation comes from the application's storage; this is not an
+  exactly-once handler guarantee. Ordinary polling is unchanged.
+
+### Fixed
+
+- Validate active shipping and pre-checkout answer fields before transport (#957).
+- Enforce the managed-bot access-list limit only when access is restricted (#959).
+- Compare dispatcher handler descriptions by both observed and filtered update
+  kinds, so `UpdateHandler` supports dptree 0.6.1 opt-in hot reload without
+  adding any default feature or dependency.
+- Workerd expansion (#818): additive DO SQLite autocommit leases with
+  persisted fencing and checked deadlines, and a local webhook starter.
+  Caller-controlled DO transactions are still unsupported; no changes to
+  default features or public future bounds.
+
+### Tests
+
+- Cover public URL encoding, mention/time links and channel-link canonicalization (#958).
+
+The facade pins the published `telorite-dptree` 0.6.1 registry package.
+See the [release notes](docs/releases/0.21.1.md).
 
 ## 0.21.0
 

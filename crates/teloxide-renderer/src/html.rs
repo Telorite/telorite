@@ -70,7 +70,7 @@ pub fn strike(s: &str) -> String {
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn link(url: &str, text: &str) -> String {
-    format!("<a href=\"{}\">{}</a>", escape(url), escape(text))
+    format!("<a href=\"{}\">{}</a>", escape(url).replace('"', "&quot;"), escape(text))
 }
 
 /// Builds an inline user mention link with an anchor.
@@ -185,6 +185,14 @@ mod tests {
         assert_eq!(
             link("https://www.google.com/?q=foo&l=ru", "<google>"),
             "<a href=\"https://www.google.com/?q=foo&amp;l=ru\">&lt;google&gt;</a>",
+        );
+    }
+
+    #[test]
+    fn test_link_escapes_attribute_quotes_but_preserves_text_quotes() {
+        assert_eq!(
+            link("https://example.invalid/?q=\"hello\"&lang=en", "\"Hello\" & world"),
+            "<a href=\"https://example.invalid/?q=&quot;hello&quot;&amp;lang=en\">\"Hello\" &amp; world</a>"
         );
     }
 

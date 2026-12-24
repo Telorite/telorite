@@ -60,11 +60,11 @@ on `next` need not bump a published version until promotion. These versioning
 rules do not change the required CI, Formal, package or release-platform gates,
 and do not reinterpret historical releases.
 
-1. Create `release/<release-id>` for a multi-package train, `release/<package>-vX.Y.Z` for a single package, or `hotfix/<package>-vX.Y.Z` for a package-specific hotfix. Package keys: `teloxide`, `core`, `macros`.
+1. Create `release/<release-id>` for a multi-package train, `release/<package>-vX.Y.Z` for a single package, or `hotfix/<package>-vX.Y.Z` for a package-specific hotfix. Package keys include `teloxide`, `core`, `macros`, and `storage`; use the package release metadata where applicable.
 2. Record base/tag provenance, target package versions, Telegram API version, changelog, affected dependency graph, generated changes, compatibility divergence decisions and exact tag plan. Update each affected crate's own manifest.
 3. Run complete release validation, review API/behavioral diffs, proofs, package contents, generated output, lockfile and downstream effects. Green CI alone is insufficient.
 4. Only with explicit merge authorization, promote the reviewed release PR to `master`; its merge commit is the release source. No further ordinary development there.
-5. Only with explicit tag authorization, create immutable annotated tags on that exact commit for affected packages: `vX.Y.Z`, `core-vX.Y.Z`, `macros-vX.Y.Z`. Never move or reuse published tags. Do not retag unaffected packages.
+5. Only with explicit tag authorization, create immutable annotated tags on that exact commit for affected packages: `vX.Y.Z`, `core-vX.Y.Z`, `macros-vX.Y.Z`, `storage-vX.Y.Z`. Never move or reuse published tags. Do not retag unaffected packages.
 6. Only with explicit publication authorization and confirmed registry rights, publish crates from their tagged source; publish GitHub releases according to the approved plan. If rights are unavailable, record the blocker and distinguish Git-tag distribution from crates.io publication. A successful dry-run is not authorization.
 7. Reconcile `next` with the release commit and governance state before the next cycle, using a reviewed integration PR.
 

@@ -232,18 +232,20 @@ where
     /// interrupted hook terminates the listener, including future stream
     /// generations; reconstruct a new listener only after storage recovery.
     ///
-    /// The hook receives an owned copy; the original update is yielded unchanged.
-    /// This does not guarantee completion of downstream handlers or exactly-once
-    /// external effects. Every received update (including unknown kinds) must
-    /// be admitted, even if the application records only a durable discard
-    /// disposition. The existing allowed-update subscription policy is unchanged;
-    /// configure it to match the application's admission policy.
+    /// The hook receives an owned copy; the original update is yielded
+    /// unchanged. This does not guarantee completion of downstream handlers
+    /// or exactly-once external effects. Every received update (including
+    /// unknown kinds) must be admitted, even if the application records
+    /// only a durable discard disposition. The existing allowed-update
+    /// subscription policy is unchanged; configure it to match the
+    /// application's admission policy.
     ///
     /// This does not persist the offset independently of the hook's storage.
-    /// A fresh listener requires idempotent durable admission and an application
-    /// policy for the server's update-ID epoch changes (for example after a long
-    /// idle period). This listener refuses a non-increasing received batch; it
-    /// does not infer a new epoch or silently rewind an existing owner.
+    /// A fresh listener requires idempotent durable admission and an
+    /// application policy for the server's update-ID epoch changes (for
+    /// example after a long idle period). This listener refuses a
+    /// non-increasing received batch; it does not infer a new epoch or
+    /// silently rewind an existing owner.
     ///
     /// # Errors
     /// Returns configuration errors, including the incompatible destructive
@@ -460,7 +462,8 @@ pub struct AdmissionUnconfirmed;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum DurablePollingError<E> {
-    /// An ordinary Bot API or transport failure; normal polling retry policy applies.
+    /// An ordinary Bot API or transport failure; normal polling retry policy
+    /// applies.
     #[error("polling request failed: {0}")]
     Request(E),
     /// Durable storage commit was not confirmed (including interruption).

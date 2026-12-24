@@ -22,6 +22,10 @@ public-contract breaks use minor releases.
 - Compare dispatcher handler descriptions by both observed and filtered update
   kinds, so `UpdateHandler` supports dptree 0.6.1 opt-in hot reload without
   adding any default feature or dependency.
+- Planned Workerd expansion: additive DO SQLite autocommit leases with
+  persisted fencing and checked deadlines, and a local webhook starter.
+  Caller-controlled DO transactions are still unsupported. Runtime qualification
+  remains required; no changes to default features or public future bounds.
 
 ### Tests
 

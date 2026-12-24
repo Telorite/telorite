@@ -19,7 +19,11 @@ CI or imply that unlisted CPU architectures are exercised.
 [Native CI](../../.github/workflows/ci.yml) and the
 [WASM workflow](../../.github/workflows/experimental-cloudflare-tokio.yml)
 cover different paths. Workerd remains a required check for relevant changes;
-it does not replace primary native release validation.
+it does not replace primary native release validation. The 0.21.1 Workerd
+candidate additionally exercises scheduler windows and controlled Throttle
+requests, DO leases and the [webhook starter](../../workers-starter/README.md)
+in real local Miniflare/Workerd. The checked-in release matrix requires these
+runtime checks; compile-only plain WASM does not substitute for them.
 
 ## Fast local loop
 

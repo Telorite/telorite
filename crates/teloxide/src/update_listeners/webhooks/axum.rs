@@ -55,6 +55,20 @@ impl<'a, L: AsUpdateStream<'a>> AsUpdateStream<'a> for StopOnDropListener<L> {
 /// queue.
 pub const DEFAULT_QUEUE_CAPACITY: usize = 256;
 
+fn webhook_secret_matches(provided: Option<&[u8]>, expected: Option<&str>) -> bool {
+    use subtle::ConstantTimeEq;
+
+    match (provided, expected) {
+        // Both slices contain validated token bytes. The audited equality
+        // primitive compares equal-length contents without a prefix-dependent
+        // early exit; differing lengths are rejected.
+        (Some(provided), Some(expected)) => provided.ct_eq(expected.as_bytes()).into(),
+        // Keep the legacy externally authenticated/manual route contract.
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 fn validate_queue_capacity(capacity: usize) {
     assert!(
         (1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&capacity),
@@ -541,8 +555,7 @@ fn axum_no_setup_inner(
         secret_header: XTelegramBotApiSecretToken,
         input: String,
     ) -> impl IntoResponse {
-        // FIXME: use constant time comparison here
-        if secret_header.0.as_deref() != secret.as_deref().map(str::as_bytes) {
+        if !webhook_secret_matches(secret_header.0.as_deref(), secret.as_deref()) {
             return StatusCode::UNAUTHORIZED;
         }
 
@@ -790,6 +803,16 @@ impl<S> FromRequestParts<S> for XTelegramBotApiSecretToken {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webhook_secret_comparison_preserves_configuration_semantics() {
+        assert!(webhook_secret_matches(Some(b"fixture"), Some("fixture")));
+        assert!(!webhook_secret_matches(Some(b"fixture"), Some("another")));
+        assert!(!webhook_secret_matches(Some(b"fixture-long"), Some("fixture")));
+        assert!(!webhook_secret_matches(None, Some("fixture")));
+        assert!(!webhook_secret_matches(Some(b"fixture"), None));
+        assert!(webhook_secret_matches(None, None));
+    }
 
     #[test]
     fn strict_manual_webhook_validates_configuration_before_construction() {

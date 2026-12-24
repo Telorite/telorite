@@ -9,7 +9,6 @@ use teloxide::{
         WindowLimit,
     },
     prelude::*,
-    requests::Request as _,
 };
 use worker::{Error, Response, Result};
 

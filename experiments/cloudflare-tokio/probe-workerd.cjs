@@ -288,6 +288,7 @@ async function procMemory() {
       samples.push(ms);
     }
     let network;
+    let components;
     if (live) {
       // Report both attempts even when DNS or one transport is unavailable.
       const checks = await Promise.allSettled([
@@ -385,6 +386,7 @@ async function procMemory() {
         messages_per_min_channel_or_supergroup: 600, messages_per_sec_overall: 30,
       });
       assert.deepEqual(componentMethods, ["SendMessage"]);
+      components = { outbound, throttle, controlled_bot_requests: componentMethods.length };
       const [transport] = await request("/probe/fetch-fixture");
       assert.deepEqual(transport, [
         "json", "document", "photo", "download",
@@ -407,7 +409,8 @@ async function procMemory() {
     assert(sizes.length > 0);
     console.log(JSON.stringify({
       launch_to_first_response_ms: coldToFirstResponseMs,
-      dispatch_fixture_round_trip_ms: { samples: samples.length, p50: percentile(samples, 0.50), p95: percentile(samples, 0.95) },
+      dispatch_fixture_round_trip_ms: { samples: samples.length, p50: percentile(samples, 0.50), p95: percentile(samples, 0.95), p99: percentile(samples, 0.99) },
+      components,
       in_memory_leases: leaseEvidence,
       workerd_process_memory: await procMemory(),
       worker_wasm_sizes: sizes,

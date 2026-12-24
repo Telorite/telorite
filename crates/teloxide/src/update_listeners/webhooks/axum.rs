@@ -499,7 +499,8 @@ pub enum ManualWebhookConfigError {
 ///
 /// Register the webhook separately with the same secret. No network request
 /// is made by this constructor; invalid configuration returns an error before
-/// any router or listener is constructed. See [`axum_no_setup`] for delivery
+/// any router or listener is constructed. The request body is bounded to
+/// 2 MiB, matching Axum's default string-extractor limit. See [`axum_no_setup`] for delivery
 /// and stop semantics and [`try_axum_no_setup_with_queue_capacity`] for a custom
 /// queue capacity.
 ///
@@ -531,7 +532,11 @@ pub fn try_axum_no_setup_with_queue_capacity(
     if !(1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&capacity) {
         return Err(ManualWebhookConfigError::InvalidQueueCapacity);
     }
-    Ok(axum_no_setup_inner(options, capacity, true))
+    let (listener, stop, router) = axum_no_setup_inner(options, capacity, true);
+    // Pin the existing Axum String-extractor default for this new strict
+    // constructor only; retain legacy router behavior for current callers.
+    let router = router.layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024));
+    Ok((listener, stop, router))
 }
 
 fn axum_no_setup_inner(

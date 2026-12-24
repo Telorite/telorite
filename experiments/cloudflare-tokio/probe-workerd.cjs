@@ -19,6 +19,7 @@ let waiting = [];
 let arrivals = 0;
 const transportReceipts = [];
 const botMethods = [];
+const componentMethods = [];
 const from = { id: 8, is_bot: false, first_name: "Fixture user" };
 const fixtureMe = {
   id: 7, is_bot: true, first_name: "Fixture bot", username: "fixture_bot",
@@ -92,6 +93,12 @@ async function botApiFixture(request, method, recordMethod = true) {
 
 async function outboundFixture(request) {
   const url = new URL(request.url);
+  if (url.origin === "https://telorite-probe.invalid" && url.pathname === "/botcomponent-fixture/SendMessage") {
+    assert.equal(request.method, "POST");
+    assert.deepEqual(await request.json(), { chat_id: 42, text: "throttle-pong" });
+    componentMethods.push("SendMessage");
+    return Response.json({ ok: true, result: fixtureMessage });
+  }
   if (url.origin === "https://telorite-probe.invalid" && url.pathname.startsWith("/botfixture/")) {
     const method = url.pathname.slice("/botfixture/".length);
     try {
@@ -363,6 +370,21 @@ async function procMemory() {
       assert.deepEqual(botMethods.slice(6), ["GetMe", "AnswerCallbackQuery", "GetMe", "GetMe", "GetMe"]);
       assert.equal((await dispatchFixture("x".repeat(8193))).status, 413);
       assert.equal(botMethods.length, 11);
+      const [outbound] = await request("/probe/components/outbound");
+      assert.equal(outbound.in_flight_after_grant, 1);
+      assert.equal(outbound.in_flight_after_complete, 0);
+      assert.equal(outbound.second_granted_after_window, true);
+      assert.ok(outbound.second_wait_ms >= 50);
+      assert.equal(outbound.actor_exited, true);
+      const [throttle] = await request("/probe/components/throttle");
+      assert.equal(throttle.message_id, 73);
+      assert.equal(throttle.chat_id, 42);
+      assert.equal(throttle.actor_exited, true);
+      assert.deepEqual(throttle.limits_roundtrip, {
+        messages_per_sec_chat: 30, messages_per_min_chat: 600,
+        messages_per_min_channel_or_supergroup: 600, messages_per_sec_overall: 30,
+      });
+      assert.deepEqual(componentMethods, ["SendMessage"]);
       const [transport] = await request("/probe/fetch-fixture");
       assert.deepEqual(transport, [
         "json", "document", "photo", "download",

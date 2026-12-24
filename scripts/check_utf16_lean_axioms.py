@@ -163,15 +163,18 @@ def main() -> None:
         )
 
     allowed = sorted(manifest.get("allowed_standard_axioms", []))
+    errors = []
     for entry in expected:
         name = entry["name"]
         observed = actual[name]
         reviewed = sorted(entry.get("axioms", []))
         if observed != reviewed:
-            fail(f"{name} axiom mismatch: reviewed={reviewed!r}, Lean={observed!r}")
+            errors.append(f"{name} axiom mismatch: reviewed={reviewed!r}, Lean={observed!r}")
         unapproved = sorted(set(observed) - set(allowed))
         if unapproved:
-            fail(f"{name} depends on unapproved axioms {unapproved!r}")
+            errors.append(f"{name} depends on unapproved axioms {unapproved!r}")
+    if errors:
+        fail("\n".join(errors))
 
     print(
         f"PASS: kernel-reported axioms match the allowlist for "

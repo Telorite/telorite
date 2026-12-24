@@ -817,19 +817,19 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "Teloxide.PollingAdmission.invalid_batch_absorbing"
-axioms = []
+axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "Teloxide.PollingAdmission.dropped_pending_refuses"
-axioms = []
+axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "Teloxide.PollingAdmission.interrupted_poll_refuses"
-axioms = []
+axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "Teloxide.PollingAdmission.fresh_idle_allows"
-axioms = []
+axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "Teloxide.PollingAdmission.unconfirmed_preserves"
@@ -841,23 +841,23 @@ axioms = []
 
 [[theorem]]
 name = "Teloxide.PollingAdmission.strict_acceptance"
-axioms = []
+axioms = ["propext"]
 
 [[theorem]]
 name = "Teloxide.PollingAdmission.ack_exact"
-axioms = []
+axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "Teloxide.PollingAdmission.non_idle_no_ack"
-axioms = []
+axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "Teloxide.PollingAdmission.unconfirmed_cannot_raise_ack"
-axioms = []
+axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "Teloxide.PollingAdmission.unconfirmed_suffix_preserves"
-axioms = []
+axioms = ["propext"]
 
 [[theorem]]
 name = "Teloxide.PollingAdmission.ordered_first"
@@ -865,7 +865,7 @@ axioms = []
 
 [[theorem]]
 name = "Teloxide.PollingAdmission.ordered_every_offset_after"
-axioms = []
+axioms = ["propext"]
 
 [[theorem]]
 name = "teloxide_utf16_verification.model_polling_admission_event.proof.refines"

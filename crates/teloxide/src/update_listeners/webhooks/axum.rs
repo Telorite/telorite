@@ -371,6 +371,12 @@ where
 /// Webhook implementation based on the [mod@axum] framework that doesn't
 /// perform any setup work.
 ///
+/// Prefer [`try_axum_no_setup`] when registering a webhook manually: it
+/// requires a valid secret token before constructing the router. This legacy
+/// constructor permits an unset secret for compatibility with callers that
+/// authenticate requests externally. That configuration does not authenticate
+/// requests in this webhook router and must not be exposed directly.
+///
 /// ## Composing with an application router
 ///
 /// The webhook router has no remaining state requirements. Supply its unit
@@ -380,7 +386,7 @@ where
 ///
 /// ```
 /// use axum::{extract::State, routing::get, Router};
-/// use telorite::update_listeners::webhooks::{axum_no_setup, Options};
+/// use telorite::update_listeners::webhooks::{try_axum_no_setup, Options};
 ///
 /// #[derive(Clone)]
 /// struct AppState {
@@ -398,9 +404,10 @@ where
 ///     certificate: None,
 ///     max_connections: None,
 ///     drop_pending_updates: false,
-///     secret_token: None,
+///     // Use the same secret as the manually registered webhook.
+///     secret_token: Some("fixture-webhook-secret".into()),
 /// };
-/// let (_listener, _stop, webhook_router) = axum_no_setup(options);
+/// let (_listener, _stop, webhook_router) = try_axum_no_setup(options).unwrap();
 /// let app: Router<AppState> = Router::new()
 ///     .route("/health", get(health))
 ///     .merge(webhook_router.with_state::<AppState>(()));
@@ -447,7 +454,70 @@ pub fn axum_no_setup_with_queue_capacity(
     options: Options,
     capacity: usize,
 ) -> (impl UpdateListener<Err = Infallible>, impl Future<Output = ()>, axum::Router) {
+    match options.secret_token.as_deref() {
+        None => log::warn!(
+            "Manual webhook router has no secret token; configure external authentication or use try_axum_no_setup"
+        ),
+        Some(secret) if super::check_secret(secret.as_bytes()).is_err() => log::warn!(
+            "Manual webhook router has invalid secret configuration; use try_axum_no_setup"
+        ),
+        Some(_) => {}
+    }
     axum_no_setup_inner(options, capacity, true)
+}
+
+/// Invalid configuration for an authenticated manual webhook router.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ManualWebhookConfigError {
+    /// A manually registered webhook must provide its matching secret.
+    #[error("manual webhook secret token is required")]
+    MissingSecretToken,
+    /// The secret must satisfy the Telegram Bot API token format.
+    #[error("manual webhook secret token is invalid")]
+    InvalidSecretToken,
+    /// The queue capacity is outside the supported range.
+    #[error("manual webhook queue capacity is invalid")]
+    InvalidQueueCapacity,
+}
+
+/// Constructs a manual webhook router requiring a valid Telegram secret token.
+///
+/// Register the webhook separately with the same secret. No network request
+/// is made by this constructor; invalid configuration returns an error before
+/// any router or listener is constructed. See [`axum_no_setup`] for delivery
+/// and stop semantics and [`try_axum_no_setup_with_queue_capacity`] for a custom
+/// queue capacity.
+///
+/// # Panics
+/// Panics if Axum rejects the configured route.
+pub fn try_axum_no_setup(
+    options: Options,
+) -> Result<
+    (impl UpdateListener<Err = Infallible>, impl Future<Output = ()>, axum::Router),
+    ManualWebhookConfigError,
+> {
+    try_axum_no_setup_with_queue_capacity(options, DEFAULT_QUEUE_CAPACITY)
+}
+
+/// Like [`try_axum_no_setup`], with an explicit bounded queue capacity.
+///
+/// # Panics
+/// Panics if Axum rejects the configured route.
+pub fn try_axum_no_setup_with_queue_capacity(
+    options: Options,
+    capacity: usize,
+) -> Result<
+    (impl UpdateListener<Err = Infallible>, impl Future<Output = ()>, axum::Router),
+    ManualWebhookConfigError,
+> {
+    let secret = options.secret_token.as_deref().ok_or(ManualWebhookConfigError::MissingSecretToken)?;
+    super::check_secret(secret.as_bytes())
+        .map_err(|_| ManualWebhookConfigError::InvalidSecretToken)?;
+    if !(1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&capacity) {
+        return Err(ManualWebhookConfigError::InvalidQueueCapacity);
+    }
+    Ok(axum_no_setup_inner(options, capacity, true))
 }
 
 fn axum_no_setup_inner(
@@ -720,6 +790,33 @@ impl<S> FromRequestParts<S> for XTelegramBotApiSecretToken {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strict_manual_webhook_validates_configuration_before_construction() {
+        let options = || {
+            Options::new(
+                "127.0.0.1:8080".parse().unwrap(),
+                "https://example.invalid/telegram".parse().unwrap(),
+            )
+        };
+        assert!(matches!(
+            try_axum_no_setup(options()),
+            Err(ManualWebhookConfigError::MissingSecretToken)
+        ));
+        for invalid in [String::new(), "fixture secret".into(), "a".repeat(257)] {
+            let mut configured = options();
+            configured.secret_token = Some(invalid);
+            assert!(matches!(
+                try_axum_no_setup(configured),
+                Err(ManualWebhookConfigError::InvalidSecretToken)
+            ));
+        }
+        assert!(matches!(
+            try_axum_no_setup_with_queue_capacity(options().secret_token("fixture".into()), 0),
+            Err(ManualWebhookConfigError::InvalidQueueCapacity)
+        ));
+        assert!(try_axum_no_setup(options().secret_token("fixture".into())).is_ok());
+    }
 
     #[tokio::test]
     async fn webhook_router_merges_with_application_state() {

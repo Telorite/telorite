@@ -1,6 +1,6 @@
 [package]
 name = "telorite-core"
-version = "0.17.0"
+version = "0.17.1"
 description = "Telegram Bot API client for Telorite"
 
 rust-version.workspace = true

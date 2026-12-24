@@ -1,7 +1,9 @@
 This document describes breaking changes in Telorite and its historical Teloxide releases, as well as the ways to update code.
 Note that the list of required changes is not fully exhaustive and it may lack something in rare cases.
 
-## Unreleased (0.21.1 draft)
+## Unreleased
+
+## 0.21.1 (release draft; not yet published)
 
 The [0.21.1 release draft](docs/releases/0.21.1.md) describes the planned
 upgrade. Ordinary polling and dispatcher routing remain unchanged. When the

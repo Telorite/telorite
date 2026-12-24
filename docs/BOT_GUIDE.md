@@ -237,6 +237,8 @@ telorite = { version = "0.21.0", features = ["macros", "drafter", "rich-text"] }
 ```
 
 Keep `Cargo.lock` and update it deliberately when upgrading the application.
+The [0.21.1 draft](releases/0.21.1.md) is not published yet; these installation
+examples use the current 0.21.0 registry release.
 
 ## API overview
 

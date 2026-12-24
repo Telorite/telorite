@@ -8,7 +8,9 @@ and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 backward-compatible fixes and additive APIs use patch releases, intentional
 public-contract breaks use minor releases.
 
-## Unreleased (0.17.1 draft)
+## Unreleased
+
+## 0.17.1 (release draft; not yet published)
 
 ### Fixed
 

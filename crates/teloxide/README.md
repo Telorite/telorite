@@ -13,6 +13,9 @@ updates and sends replies.
 Telorite 0.21.0 is published on crates.io. The quick start uses that stable
 release line. See the [0.21.0 release plan](docs/releases/0.21.0.md) and the
 [0.21.1 draft](docs/releases/0.21.1.md) for the next compatible update.
+The candidate adds opt-in event operations and durable polling admission,
+payment and managed-bot validation fixes, and prepares dptree hot reload.
+The new versions are not yet published; the installation example remains 0.21.0.
 
 | Area | What's new |
 | --- | --- |

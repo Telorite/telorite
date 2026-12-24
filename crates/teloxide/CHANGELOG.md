@@ -7,13 +7,18 @@ and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 backward-compatible fixes and additive APIs use patch releases, intentional
 public-contract breaks use minor releases.
 
-## Unreleased (0.21.1 draft)
+## Unreleased
+
+## 0.21.1 (release draft; not yet published)
 
 ### Added
 
 - Opt-in `event-ops` normalized update envelopes, operation catalog, help and
   TypeScript declarations for declarative rules (#966). No change to ordinary
   dispatcher routing.
+- Opt-in durable polling admission before yielding or acknowledging updates
+  (#967). Confirmation comes from the application's storage; this is not an
+  exactly-once handler guarantee. Ordinary polling is unchanged.
 
 ### Fixed
 
@@ -31,8 +36,8 @@ public-contract breaks use minor releases.
 
 - Cover public URL encoding, mention/time links and channel-link canonicalization (#958).
 
-The planned durable polling hook (#967) and `telorite-dptree` 0.6.1 upgrade
-are pending qualification; see the [release draft](docs/releases/0.21.1.md).
+The planned `telorite-dptree` 0.6.1 registry upgrade and final release gates
+are pending; see the [release draft](docs/releases/0.21.1.md).
 
 ## 0.21.0
 

@@ -1497,7 +1497,7 @@ checksum = "ebdd6fd889b9cd1939cb867f62c82d23365ef45cd6a48a57c8b7e11975c28ad2"
 
 [[package]]
 name = "telorite-renderer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "telorite-core",
  "telorite-url",
@@ -1530,7 +1530,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

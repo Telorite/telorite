@@ -470,7 +470,8 @@ pub fn axum_no_setup_with_queue_capacity(
 ) -> (impl UpdateListener<Err = Infallible>, impl Future<Output = ()>, axum::Router) {
     match options.secret_token.as_deref() {
         None => log::warn!(
-            "Manual webhook router has no secret token; configure external authentication or use try_axum_no_setup"
+            "Manual webhook router has no secret token; configure external authentication or use \
+             try_axum_no_setup"
         ),
         Some(secret) if super::check_secret(secret.as_bytes()).is_err() => log::warn!(
             "Manual webhook router has invalid secret configuration; use try_axum_no_setup"
@@ -500,9 +501,9 @@ pub enum ManualWebhookConfigError {
 /// Register the webhook separately with the same secret. No network request
 /// is made by this constructor; invalid configuration returns an error before
 /// any router or listener is constructed. The request body is bounded to
-/// 2 MiB, matching Axum's default string-extractor limit. See [`axum_no_setup`] for delivery
-/// and stop semantics and [`try_axum_no_setup_with_queue_capacity`] for a custom
-/// queue capacity.
+/// 2 MiB, matching Axum's default string-extractor limit. See [`axum_no_setup`]
+/// for delivery and stop semantics and
+/// [`try_axum_no_setup_with_queue_capacity`] for a custom queue capacity.
 ///
 /// # Panics
 /// Panics if Axum rejects the configured route.
@@ -526,7 +527,8 @@ pub fn try_axum_no_setup_with_queue_capacity(
     (impl UpdateListener<Err = Infallible>, impl Future<Output = ()>, axum::Router),
     ManualWebhookConfigError,
 > {
-    let secret = options.secret_token.as_deref().ok_or(ManualWebhookConfigError::MissingSecretToken)?;
+    let secret =
+        options.secret_token.as_deref().ok_or(ManualWebhookConfigError::MissingSecretToken)?;
     super::check_secret(secret.as_bytes())
         .map_err(|_| ManualWebhookConfigError::InvalidSecretToken)?;
     if !(1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&capacity) {

@@ -192,7 +192,8 @@ mod tests {
     fn test_link_escapes_attribute_quotes_but_preserves_text_quotes() {
         assert_eq!(
             link("https://example.invalid/?q=\"hello\"&lang=en", "\"Hello\" & world"),
-            "<a href=\"https://example.invalid/?q=&quot;hello&quot;&amp;lang=en\">\"Hello\" &amp; world</a>"
+            "<a href=\"https://example.invalid/?q=&quot;hello&quot;&amp;lang=en\">\"Hello\" &amp; \
+             world</a>"
         );
     }
 

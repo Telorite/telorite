@@ -44,7 +44,8 @@ use crate::version_admission_policy::admit_version;
     feature = "postgres-storage-nativetls",
     feature = "postgres-storage-rustls",
     feature = "redis-storage",
-    feature = "turso-storage"
+    feature = "turso-storage",
+    all(feature = "cloudflare-sqlite-storage", target_os = "emscripten")
 ))]
 pub(crate) fn now_unix_ms() -> i64 {
     std::time::SystemTime::now()
@@ -58,7 +59,8 @@ pub(crate) fn now_unix_ms() -> i64 {
     feature = "postgres-storage-nativetls",
     feature = "postgres-storage-rustls",
     feature = "redis-storage",
-    feature = "turso-storage"
+    feature = "turso-storage",
+    all(feature = "cloudflare-sqlite-storage", target_os = "emscripten")
 ))]
 pub(crate) fn deadline_unix_ms(now_ms: i64, ttl: Duration) -> Result<i64, StorageError> {
     // Storage only has millisecond resolution. Keep zero immediate, but
@@ -76,7 +78,8 @@ pub(crate) fn deadline_unix_ms(now_ms: i64, ttl: Duration) -> Result<i64, Storag
     feature = "postgres-storage-nativetls",
     feature = "postgres-storage-rustls",
     feature = "redis-storage",
-    feature = "turso-storage"
+    feature = "turso-storage",
+    all(feature = "cloudflare-sqlite-storage", target_os = "emscripten")
 ))]
 #[test]
 fn persisted_lease_deadline_rounds_up_and_rejects_unrepresentable_values() {

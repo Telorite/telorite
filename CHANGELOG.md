@@ -7,7 +7,25 @@ and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 backward-compatible fixes and additive APIs use patch releases, intentional
 public-contract breaks use minor releases.
 
-## Unreleased
+## Unreleased (0.21.1 draft)
+
+### Added
+
+- Opt-in `event-ops` normalized update envelopes, operation catalog, help and
+  TypeScript declarations for declarative rules (#966). No change to ordinary
+  dispatcher routing.
+
+### Fixed
+
+- Validate active shipping and pre-checkout answer fields before transport (#957).
+- Enforce the managed-bot access-list limit only when access is restricted (#959).
+
+### Tests
+
+- Cover public URL encoding, mention/time links and channel-link canonicalization (#958).
+
+The planned durable polling hook (#967) and `telorite-dptree` 0.6.1 upgrade
+are pending qualification; see the [release draft](docs/releases/0.21.1.md).
 
 ## 0.21.0
 

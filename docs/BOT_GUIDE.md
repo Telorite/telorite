@@ -86,7 +86,7 @@ parser landmarks, not safe message-segmentation boundaries.
 Enable only the layer an application needs:
 
 ```toml
-telorite = { git = "https://github.com/Telorite/telorite", rev = "34589d0d37cd506b25d18ecc9b074b6acddbb3d4", features = ["macros", "drafter", "rich-text"] }
+telorite = { version = "0.21.0", features = ["macros", "drafter", "rich-text"] }
 ```
 
 The Drafter example requires the feature explicitly:
@@ -106,7 +106,7 @@ module rustdoc and the time renderer API docs.
 
 ### Telegram Bot API 10.5
 
-The 0.21.0-rc.2 candidate includes Bot API 10.5: bot settings via `setMySettings`,
+The 0.21.0 release includes Bot API 10.5: bot settings via `setMySettings`,
 the `BotFullInfo` response from `getMe`, invited-user write-access events and
 expandable rich quotes containing arbitrary blocks. See the
 [official-source audit](https://github.com/Telorite/telorite/blob/next/docs/bot-api-10.5/README.md) and
@@ -223,21 +223,20 @@ $ rustup override set nightly
  5. Run `cargo new my_bot`, enter the directory and put these lines into your `Cargo.toml`:
 ```toml
 [dependencies]
-telorite = { git = "https://github.com/Telorite/telorite", rev = "34589d0d37cd506b25d18ecc9b074b6acddbb3d4", features = ["macros"] }
+telorite = { version = "0.21.0", features = ["macros"] }
 log = "0.4"
 pretty_env_logger = "0.5"
 tokio = { version =  "1.39", features = ["rt-multi-thread", "macros"] }
 ```
 
-The fork-only features are not supplied by the upstream crates.io release. Pin a
-full commit when consuming them from an application:
+The features specific to this fork are available in the published `telorite`
+package, not the upstream `teloxide` distribution:
 
 ```toml
-telorite = { git = "https://github.com/Telorite/telorite", rev = "34589d0d37cd506b25d18ecc9b074b6acddbb3d4", features = ["macros", "drafter", "rich-text"] }
+telorite = { version = "0.21.0", features = ["macros", "drafter", "rich-text"] }
 ```
 
-The `rev` above is an example of a full fork revision, not a floating branch;
-applications should update it deliberately together with `Cargo.lock`.
+Keep `Cargo.lock` and update it deliberately when upgrading the application.
 
 ## API overview
 

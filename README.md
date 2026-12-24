@@ -10,9 +10,9 @@ updates and sends replies.
 
 ## What's new in 0.21
 
-This is the 0.21 release line. The quick start below uses an immutable
-development revision, not a published 0.21 release. The stable package installation and
-publication order are recorded in the [0.21.0 release plan](docs/releases/0.21.0.md).
+Telorite 0.21.0 is published on crates.io. The quick start uses that stable
+release line. See the [0.21.0 release plan](docs/releases/0.21.0.md) and the
+[0.21.1 draft](docs/releases/0.21.1.md) for the next compatible update.
 
 | Area | What's new |
 | --- | --- |
@@ -21,7 +21,7 @@ publication order are recorded in the [0.21.0 release plan](docs/releases/0.21.0
 | **Outgoing messages** | Opt-in outbound scheduling and Outbox, safer budget and lease handling, and text or rich Drafter previews. An accepted preview without a usable message ID is not treated as an editable message or automatically sent again. Multipart attachments keep distinct part names; ambiguous API errors do not authorize a retry. |
 | **State and persistence** | Dialogue backends live in `telorite-storage`; atomic initialization is opt-in. Storage V2 provides scoped keys, versioned compare-and-set, transactions and fenced leases, with InMem, SQLite, PostgreSQL and optional Turso backends. Redis remains available for dialogues. Check existing SQLite paths and versioned binary dialogue state before migration. |
 | **Text and links** | Checked UTF-16 offsets and entity parsing, improved HTML/MarkdownV2 and rich rendering, and `telorite-url` for Telegram links, deep links and text extraction. Unknown entity data can be archived without being accepted for sending. |
-| **Wire compatibility and fixes** | Preserves replies on typed Invoice and Dice messages, retains unfamiliar update and poll tags for archival paths, and aligns Passport discriminators, payment amounts, media payloads and file metadata with their respective contracts. The main changelog lists **78 fix entries** under `Unreleased → Fixed`; this is a changelog count, not a count of distinct GitHub bugs. |
+| **Wire compatibility and fixes** | Preserves replies on typed Invoice and Dice messages, retains unfamiliar update and poll tags for archival paths, and aligns Passport discriminators, payment amounts, media payloads and file metadata with their respective contracts. See the changelog for the fixes included in 0.21.0. |
 | **Dates and durations** | Public Bot API timestamps and moderation expiries now use Jiff 1. Unix-second wire fields and their zero sentinels keep their format; applications that construct dates or store raw Chrono types should follow the migration guide. |
 | **Packages and platforms** | The facade is now `telorite`; support crates are `telorite-*`. Rust 1.94 or newer. Linux is Tier 1; macOS, Windows, FreeBSD and WASM are Tier 2. Workerd covers selected scenarios, not full native runtime parity. Statistics is experimental. |
 
@@ -34,7 +34,7 @@ Telorite requires Rust **1.94 or newer**. Add the dependencies below to your new
 
 ```toml
 [dependencies]
-telorite = { git = "https://github.com/Telorite/telorite", rev = "34589d0d37cd506b25d18ecc9b074b6acddbb3d4" }
+telorite = { version = "0.21.0" }
 tokio = { version = "1.39", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -57,8 +57,8 @@ Set `TELOXIDE_TOKEN` in your environment, then run `cargo run`. Keep your
 token out of source control. The [bot guide](https://github.com/Telorite/telorite/blob/next/docs/BOT_GUIDE.md#getting-started)
 has setup instructions for Linux, macOS and Windows.
 
-This installs the fork from an immutable Git revision, not from crates.io.
-The upstream `teloxide` package is a different distribution.
+This installs `telorite` from crates.io. The upstream `teloxide` package is a
+different distribution. Keep `Cargo.lock` to reproduce your dependency set.
 
 ## What you can build with it
 

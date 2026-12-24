@@ -1,7 +1,19 @@
 This document describes breaking changes in Telorite and its historical Teloxide releases, as well as the ways to update code.
 Note that the list of required changes is not fully exhaustive and it may lack something in rare cases.
 
-## Unreleased
+## Unreleased (0.21.1 draft)
+
+The [0.21.1 release draft](docs/releases/0.21.1.md) describes the planned
+upgrade. Ordinary polling and dispatcher routing remain unchanged. When the
+new exact dptree dependency is published, direct dptree imports must use the
+same package and version as the facade; prefer `telorite::dptree`. The current
+stable 0.21.0 instructions below remain valid until that update.
+
+Previously invalid payment and restricted managed-bot requests may return a
+local validation error rather than a Telegram API error. Correct the payload;
+no change to valid request signatures or serialization is required.
+
+## 0.21.0
 
 Migrating from upstream Teloxide? Start with the
 [Teloxide to Telorite 0.21 walkthrough](docs/releases/0.21-upstream-migration.md).

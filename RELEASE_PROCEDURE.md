@@ -76,9 +76,9 @@ These records do not authorize any tag or imply crates.io publication.
 
 A source RC distributes the reviewed repository at immutable tags. A source
 RC does not publish any main-workspace crate or imply that Cargo can resolve
-unpublished sibling versions from crates.io. The facade uses the already
-published `telorite-dptree` `=0.6.0` registry package as `dptree`; do not
-substitute the old Git-only fork or the upstream crate identity.
+unpublished sibling versions from crates.io. The facade for 0.21.1 uses the published `telorite-dptree` `=0.6.1`
+registry package as `dptree` (0.21.0 used `=0.6.0`); do not substitute
+the old Git-only fork or the upstream crate identity.
 
 Before promoting the source RC, resolve the PRs targeting `next` and the
 release bug issues under the agreed scope. Performance- or RSS-only items

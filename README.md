@@ -10,17 +10,15 @@ updates and sends replies.
 
 ## What's new in 0.21
 
-Telorite 0.21.0 is published on crates.io. The quick start uses that stable
-release line. See the [0.21.0 release plan](docs/releases/0.21.0.md) and the
-[0.21.1 draft](docs/releases/0.21.1.md) for the next compatible update.
-The candidate adds opt-in event operations and durable polling admission,
-payment and managed-bot validation fixes, and prepares dptree hot reload.
-The new versions are not yet published; the installation example remains 0.21.0.
+The [0.21.1 release notes](https://github.com/Telorite/telorite/blob/master/docs/releases/0.21.1.md) cover opt-in event operations, durable polling admission,
+payment and managed-bot validation fixes, dptree hot reload, and persistent
+Workerd SQLite leases. Check [crates.io](https://crates.io/crates/telorite)
+for registry availability; the quick start targets 0.21.1.
 
 | Area | What's new |
 | --- | --- |
 | **Telegram Bot API 10.5** | Typed requests and updates for the new API surface: bot settings, rich messages and inline rich results, draft Stop and ephemeral edits. HTML widgets, shared widgets, guest queries and TON/Stars support are documented in the API guides. The [10.5 audit](https://github.com/Telorite/telorite/blob/next/docs/bot-api-10.5/README.md) records what is covered and where the contracts differ. |
-| **Dispatcher and dptree** | Uses `telorite-dptree` 0.6.0; the Rust import remains `dptree`. Adds checked dispatcher and polling configuration, opt-in typed reply routing and command cleanup, and explicit Axum webhook update subscriptions. Fixes polling offset, cancellation and shutdown behavior. |
+| **Dispatcher and dptree** | Uses `telorite-dptree` 0.6.1; the Rust import remains `dptree`. Adds checked dispatcher and polling configuration, opt-in typed reply routing and command cleanup, and explicit Axum webhook update subscriptions. Fixes polling offset, cancellation and shutdown behavior. |
 | **Outgoing messages** | Opt-in outbound scheduling and Outbox, safer budget and lease handling, and text or rich Drafter previews. An accepted preview without a usable message ID is not treated as an editable message or automatically sent again. Multipart attachments keep distinct part names; ambiguous API errors do not authorize a retry. |
 | **State and persistence** | Dialogue backends live in `telorite-storage`; atomic initialization is opt-in. Storage V2 provides scoped keys, versioned compare-and-set, transactions and fenced leases, with InMem, SQLite, PostgreSQL and optional Turso backends. Redis remains available for dialogues. Check existing SQLite paths and versioned binary dialogue state before migration. |
 | **Text and links** | Checked UTF-16 offsets and entity parsing, improved HTML/MarkdownV2 and rich rendering, and `telorite-url` for Telegram links, deep links and text extraction. Unknown entity data can be archived without being accepted for sending. |
@@ -37,7 +35,7 @@ Telorite requires Rust **1.94 or newer**. Add the dependencies below to your new
 
 ```toml
 [dependencies]
-telorite = { version = "0.21.0" }
+telorite = { version = "0.21.1" }
 tokio = { version = "1.39", features = ["macros", "rt-multi-thread"] }
 ```
 

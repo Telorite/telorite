@@ -41,9 +41,9 @@ If `dptree` doesn't find any handler that fits, Telorite will execute the [defau
 
 ## Opt-in hot reload (Telorite 0.21.1)
 
-This example targets the unpublished 0.21.1 draft. Once the matching
-`telorite-dptree` 0.6.1 registry dependency is available, applications
-can opt in directly without changing Telorite's default features:
+The 0.21.1 facade pins the published `telorite-dptree` 0.6.1 registry
+dependency. Applications can opt in directly without changing Telorite's
+default features:
 
 ```toml
 dptree = { package = "telorite-dptree", version = "=0.6.1", features = ["hot-reload"] }

@@ -33,7 +33,8 @@ actual direct dependency, including arbitrary Cargo aliases.
 - Before a separately authorized publication, confirm ownership/name availability
   and verify archives with resolved registry dependencies. The published
   `telorite-dptree =0.6.0` did not need republishing for 0.21.0. The
-  [0.21.1 draft](0.21.1.md) plans a different, explicit dependency update.
+  [0.21.1 release notes](0.21.1.md) describe the explicit upgrade to
+  the published dptree 0.6.1 registry dependency.
   One valid order for the nine workspace packages is:
 
   1. `telorite-url`, `telorite-macros`, `telorite-moderation`.

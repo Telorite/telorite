@@ -9,7 +9,7 @@ public-contract breaks use minor releases.
 
 ## Unreleased
 
-## 0.21.1 (release draft; not yet published)
+## 0.21.1
 
 ### Added
 
@@ -27,17 +27,17 @@ public-contract breaks use minor releases.
 - Compare dispatcher handler descriptions by both observed and filtered update
   kinds, so `UpdateHandler` supports dptree 0.6.1 opt-in hot reload without
   adding any default feature or dependency.
-- Planned Workerd expansion: additive DO SQLite autocommit leases with
+- Workerd expansion (#818): additive DO SQLite autocommit leases with
   persisted fencing and checked deadlines, and a local webhook starter.
-  Caller-controlled DO transactions are still unsupported. Runtime qualification
-  remains required; no changes to default features or public future bounds.
+  Caller-controlled DO transactions are still unsupported; no changes to
+  default features or public future bounds.
 
 ### Tests
 
 - Cover public URL encoding, mention/time links and channel-link canonicalization (#958).
 
-The planned `telorite-dptree` 0.6.1 registry upgrade and final release gates
-are pending; see the [release draft](docs/releases/0.21.1.md).
+The facade pins the published `telorite-dptree` 0.6.1 registry package.
+See the [release notes](docs/releases/0.21.1.md).
 
 ## 0.21.0
 

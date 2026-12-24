@@ -10,7 +10,7 @@ public-contract breaks use minor releases.
 
 ## Unreleased
 
-## 0.17.1 (release draft; not yet published)
+## 0.17.1
 
 ### Fixed
 

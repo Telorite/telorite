@@ -139,7 +139,7 @@ teloxide-macros = { package = "telorite-macros", path = "../teloxide-macros", ve
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 
-dptree = { package = "telorite-dptree", version = "=0.6.0" }
+dptree = { package = "telorite-dptree", version = "=0.6.1" }
 
 tokio-stream = "0.1.8"
 

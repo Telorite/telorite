@@ -80,7 +80,7 @@ on both the in-memory backend and its transactions.
 | Plain WASM | Execute Storage V2 and auth/storage logic in Node; not Workers/Tokio networking. |
 | Emscripten + local workerd | Hosted Tokio event loop, cancellable tasks, local futures, timers and channels. |
 | Actual Teloxide | The fixture calls real `Bot::get_me`, exercises a bounded webhook batch through the existing Dispatcher, edits with rendered HTML, and sends memory document/photo multipart. The recorder verifies serialized request bodies, matching attachment references and bytes, and exact API method count. |
-| SQLite | One fixture persists a dispatch receipt. The separate `DurableObjectSqliteStorage` fixture exercises Storage V2 byte operations and versioned CAS in a SQLite Durable Object: namespaces, binary/empty values, stale and foreign tokens, competing same-token writes and persistence after restart. The 0.21.1 candidate adds persisted autocommit leases with fencing, expiry and restart checks. No D1, SQLx, public RPC or caller transactions. |
+| SQLite | One fixture persists a dispatch receipt. The separate `DurableObjectSqliteStorage` fixture exercises Storage V2 byte operations and versioned CAS in a SQLite Durable Object: namespaces, binary/empty values, stale and foreign tokens, competing same-token writes and persistence after restart. The 0.21.1 release adds persisted autocommit leases with fencing, expiry and restart checks. No D1, SQLx, public RPC or caller transactions. |
 | Concurrent network I/O | Controlled Fetch response barrier plus three actual parallel Tokio TCP connections to a loopback HTTP server. |
 | Live network | Optional external TCP and HTTPS checks. No deployed Worker, real bot token or live Telegram calls are part of the test. |
 

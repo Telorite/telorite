@@ -86,7 +86,7 @@ parser landmarks, not safe message-segmentation boundaries.
 Enable only the layer an application needs:
 
 ```toml
-telorite = { version = "0.21.0", features = ["macros", "drafter", "rich-text"] }
+telorite = { version = "0.21.1", features = ["macros", "drafter", "rich-text"] }
 ```
 
 The Drafter example requires the feature explicitly:
@@ -223,7 +223,7 @@ $ rustup override set nightly
  5. Run `cargo new my_bot`, enter the directory and put these lines into your `Cargo.toml`:
 ```toml
 [dependencies]
-telorite = { version = "0.21.0", features = ["macros"] }
+telorite = { version = "0.21.1", features = ["macros"] }
 log = "0.4"
 pretty_env_logger = "0.5"
 tokio = { version =  "1.39", features = ["rt-multi-thread", "macros"] }
@@ -233,12 +233,12 @@ The features specific to this fork are available in the published `telorite`
 package, not the upstream `teloxide` distribution:
 
 ```toml
-telorite = { version = "0.21.0", features = ["macros", "drafter", "rich-text"] }
+telorite = { version = "0.21.1", features = ["macros", "drafter", "rich-text"] }
 ```
 
 Keep `Cargo.lock` and update it deliberately when upgrading the application.
-The [0.21.1 draft](releases/0.21.1.md) is not published yet; these installation
-examples use the current 0.21.0 registry release.
+The installation examples target 0.21.1; see the [release notes](releases/0.21.1.md)
+and check [crates.io](https://crates.io/crates/telorite) for version availability.
 
 ## API overview
 

@@ -131,6 +131,7 @@ jobs:
         run: rm -rf -- crates/teloxide-core/lean/.lake/packages
 
       - name: Extract, check and require the pinned Aeneas proof
+        id: pinned-aeneas
         if: steps.formal-inputs.outputs.skip != 'true'
         run: |
           nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
@@ -153,6 +154,7 @@ jobs:
               "$GITHUB_WORKSPACE"
             LEAN_RUST_REQUIRE=proved cargo build --locked
             python3 "$GITHUB_WORKSPACE/scripts/check_utf16_lean_axioms.py"
+            echo "audited_generation=true" >> "$GITHUB_OUTPUT"
 
             cd "$GITHUB_WORKSPACE"
             if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
@@ -161,6 +163,20 @@ jobs:
               exit 1
             fi
           '
+      # Recover only genuinely generated source and lock evidence after the
+      # full proof and kernel audit, when the unchanged clean-tree gate failed.
+      # This remains a failed check; committing the artifact and rerunning the
+      # entire workflow on the resulting exact SHA are still required.
+      - name: Upload audited generated proof source on dirty tree failure
+        if: failure() && steps.pinned-aeneas.outputs.audited_generation == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: utf16-audited-generation-${{ github.sha }}
+          path: |
+            crates/teloxide-core/lean/LeanRustGen/**/*.lean
+            verification/utf16/lean-rust.lock
+          if-no-files-found: error
+          retention-days: 7
       - name: Prove the compiled configuration admission rules
         if: steps.formal-inputs.outputs.skip != 'true'
         run: |

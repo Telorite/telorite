@@ -210,19 +210,25 @@ jobs:
         env:
           TELOXIDE_STORAGE_LEAN_ORACLE: ${{ github.workspace }}/verification/storage/oracle/.lake/build/bin/storageOracle
         run: cargo test --locked -p telorite-storage --test scope_lean_differential -- --ignored
+      # The extraction toolchain above is pinned independently of the
+      # application MSRV. Exercise both deep runtime checks on release PRs
+      # as well as manual/scheduled runs, before promotion to master.
+      - name: Provision pinned Rust for deep runtime checks
+        if: steps.formal-inputs.outputs.skip != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'master'))
+        run: rustup toolchain install 1.94.0 --profile minimal
       - name: Exhaustive Unicode scalar-space verification
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: steps.formal-inputs.outputs.skip != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'master'))
         run: |
-          cargo +nightly-2025-06-12 test --locked -p telorite-core --features full --lib \
+          cargo +1.94.0 test --locked -p telorite-core --features full --lib \
             -- --ignored types::message_entity::tests::exhaustive_unicode_scalar_space_lengths_boundaries_and_ranges
       - name: Multi-seed deep Lean differential
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: steps.formal-inputs.outputs.skip != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'master'))
         env:
           TELOXIDE_DEEP_TESTING: "1"
           TELOXIDE_UTF16_SEEDS: "0x55544631365f4c4e,0x0123456789abcdef,0xfeedfacecafebeef"
           TELOXIDE_UTF16_LEAN_ORACLE: ${{ github.workspace }}/verification/utf16/oracle/.lake/build/bin/utf16Oracle
         run: |
-          cargo +nightly-2025-06-12 test --locked -p telorite-core --features full \
+          cargo +1.94.0 test --locked -p telorite-core --features full \
             --test utf16_lean_differential -- --ignored
       - name: Upload minimized UTF-16 differential failures
         if: failure()

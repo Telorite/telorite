@@ -813,7 +813,7 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "Teloxide.PollingAdmission.failed_absorbing"
-axioms = []
+axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "Teloxide.PollingAdmission.invalid_batch_absorbing"

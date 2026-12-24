@@ -3,7 +3,10 @@
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
+[project's pre-1.0 release convention](https://github.com/Telorite/telorite/blob/master/docs/development/release.md#versioning-and-promotion):
+backward-compatible fixes and additive APIs use patch releases, intentional
+public-contract breaks use minor releases.
 
 ## Unreleased
 

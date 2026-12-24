@@ -9,11 +9,13 @@ examples below are historical, not authorization or the current tag plan.
 
 1. Fetch `origin` and create a clean `release/<release-id>` branch from the
    exact reviewed `origin/next` commit.
-2. Choose an independent semver for every changed crate. For Bot API 10.4, the
-   first release candidate is `teloxide 0.21.0-rc.1`,
-   `teloxide-core 0.17.0-rc.1` and `teloxide-macros 0.11.2-rc.1`. The first
-   two crates take a minor bump for the breaking/public additions in the 0.x
-   line; the macro bug fix takes a patch bump.
+2. Choose an independent version for every affected crate according to the
+   [current versioning policy](docs/development/release.md#versioning-and-promotion).
+   In the 0.x series, backward-compatible additions and fixes use patch releases;
+   intentional contract breaks use minor releases. The Bot API 10.4 candidate
+   versions (`teloxide 0.21.0-rc.1`, `teloxide-core 0.17.0-rc.1`,
+   `teloxide-macros 0.11.2-rc.1`) are historical examples under the previous
+   policy, not a rule for subsequent releases.
 3. Update each affected manifest, path dependency version, lockfile, changelog,
    `MIGRATION_GUIDE.md`, README install examples and release notes.
    After updating the root README and changelog, run

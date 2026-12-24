@@ -19,6 +19,9 @@ public-contract breaks use minor releases.
 
 - Validate active shipping and pre-checkout answer fields before transport (#957).
 - Enforce the managed-bot access-list limit only when access is restricted (#959).
+- Compare dispatcher handler descriptions by both observed and filtered update
+  kinds, so `UpdateHandler` supports dptree 0.6.1 opt-in hot reload without
+  adding any default feature or dependency.
 
 ### Tests
 

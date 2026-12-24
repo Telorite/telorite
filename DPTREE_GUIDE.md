@@ -39,6 +39,22 @@ If `dptree` doesn't find any handler that fits, Telorite will execute the [defau
 
 [default handler]: https://github.com/Telorite/telorite/blob/next/crates/teloxide/src/dispatching/dispatcher.rs
 
+## Opt-in hot reload (Telorite 0.21.1)
+
+With the matching `telorite-dptree` 0.6.1 registry dependency, applications
+can opt in directly without changing Telorite's default features:
+
+```toml
+dptree = { package = "telorite-dptree", version = "=0.6.1", features = ["hot-reload"] }
+```
+
+Call `reloadable()` on a prepared `UpdateHandler`, pass the stable route to
+the dispatcher, and keep the returned reload handle. Replacements must
+preserve the declared dependency signature and both observed and filtered
+update kinds, and must not exceed the initial composition depth. In-flight
+calls complete on their entry generation. See the [dptree hot-reload contract](https://github.com/Telorite/dptree/blob/f4f3a087250085d06e89cb4a9aa3f8717e91e2c3/src/handler/reload.rs).
+Use one matching package source/version throughout the application.
+
 ## Filters
 
 To filter the updates that are coming in, there are a few relevant methods. The most convenient ones are the build-in filters like `Update::filter_message()` and `Message::filter_text()`. They work like this:

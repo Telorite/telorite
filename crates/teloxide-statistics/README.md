@@ -26,12 +26,13 @@ The opt-in `storage` feature adds backend-neutral persistence over
 
 ## Getting started
 
-The default feature is `render`. Enable the four computation modules from
-a reviewed monorepo revision as shown below. The explicit dependency alias
+The default feature is `render`. This example also enables `sentiment`,
+`engagement` and `reputation` from the exact published source tag
+`statistics-v0.2.0`. The explicit dependency alias
 preserves the `teloxide_statistics::` import.
 
 ```toml
-teloxide_statistics = { package = "telorite-statistics", git = "https://github.com/Telorite/telorite", rev = "b89ae1099604fe0d4de3c484c84c33efed8f7d84", features = ["sentiment", "engagement", "reputation"] }
+teloxide_statistics = { package = "telorite-statistics", git = "https://github.com/Telorite/telorite", rev = "f32101e8bab662798100ce1bdf9feb700d7b5c67", features = ["sentiment", "engagement", "reputation"] }
 ```
 
 Reaction sentiment tables are inspired by ChatKeeper's public

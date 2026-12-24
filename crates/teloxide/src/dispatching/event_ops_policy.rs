@@ -69,10 +69,7 @@ pub const fn member_transition(was_present: bool, is_present: bool) -> MemberTra
 /// (presence is the `is_member` flag), `4` left, `5` banned.
 #[must_use]
 pub const fn member_kind_present(kind_code: u8, restricted_is_member: bool) -> bool {
-    kind_code == 0
-        || kind_code == 1
-        || kind_code == 2
-        || (kind_code == 3 && restricted_is_member)
+    kind_code == 0 || kind_code == 1 || kind_code == 2 || (kind_code == 3 && restricted_is_member)
 }
 
 /// Who may be recorded as the actor of a reaction event.

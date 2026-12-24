@@ -206,6 +206,16 @@ jobs:
         run: |
             exit 0
 
+      - name: Check isolated storage feature forwarding on MSRV
+        if: ${{ matrix.rust == 'msrv' }}
+        run: |
+          # Library-only checks exclude the facade's native-TLS SQLx dev-dependency.
+          # Each Cargo invocation resolves its own production feature graph.
+          for feature in sqlite-storage-rustls postgres-storage-rustls sqlx; do
+            cargo +${{ matrix.toolchain }} check --locked -p telorite \
+              --lib --no-default-features --features "$feature"
+          done
+
       # NB. Don't test (build) examples so we can use non-msrv features in them (--tests/--doc)
       - name: Compile
         run: |

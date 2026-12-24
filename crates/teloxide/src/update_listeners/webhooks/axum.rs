@@ -847,6 +847,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn strict_manual_webhook_enforces_documented_body_boundary() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+
+        let options = Options::new(
+            "127.0.0.1:8080".parse().unwrap(),
+            "https://example.invalid/telegram".parse().unwrap(),
+        )
+        .secret_token("fixture".into());
+        let (_listener, _stop, router) = try_axum_no_setup(options).unwrap();
+        // In-process router only: the body is inert fixture text and no
+        // network request or update dispatch is performed.
+        let request = Request::builder()
+            .method("POST")
+            .uri("/telegram")
+            .header("X-Telegram-Bot-Api-Secret-Token", "fixture")
+            .body(Body::from(vec![b' '; 2 * 1024 * 1024 + 1]))
+            .unwrap();
+        let response = router.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[tokio::test]
     async fn webhook_router_merges_with_application_state() {
         use axum::{body::Body, http::Request, routing::get, Router};
         use futures::{FutureExt, StreamExt};

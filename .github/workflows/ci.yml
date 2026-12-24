@@ -251,6 +251,42 @@ jobs:
           cargo +${{ matrix.toolchain }} test --locked -p telorite --no-default-features \
             --features command-cleanup,native-tls --lib dispatching::command_cleanup::tests
 
+      - name: Test opt-in event operations
+        if: ${{ matrix.rust == 'stable' || matrix.rust == 'msrv' }}
+        shell: bash
+        env:
+          EVENT_OPS_TOOLCHAIN: ${{ matrix.toolchain }}
+          EVENT_OPS_LANE: ${{ matrix.rust }}
+        run: |
+          set -euo pipefail
+          case "$EVENT_OPS_LANE" in
+            stable) features=(--features full,event-ops) ;;
+            msrv) features=(--no-default-features --features event-ops) ;;
+            *) exit 1 ;;
+          esac
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          cargo "+$EVENT_OPS_TOOLCHAIN" test --locked -p telorite \
+            "${features[@]}" --lib dispatching::event_ops -- --format pretty | tee "$log"
+          # A passing filter with zero/ignored tests is not runtime evidence.
+          for test_name in \
+            dispatching::event_ops::tests::fold_keeps_letters_and_marks_drops_rest \
+            dispatching::event_ops::tests::fold_needle_rejects_empty_after_folding \
+            dispatching::event_ops::tests::fold_drops_orphan_marks_and_emoji_only_needles \
+            dispatching::event_ops::tests::raw_arguments_are_normalised_inside_predicates \
+            dispatching::event_ops::tests::dts_interface_matches_normalized_event_fields \
+            dispatching::event_ops::tests::ops_match_bundle_semantics \
+            dispatching::event_ops::tests::anonymous_and_self_replies_miss_explicitly \
+            dispatching::event_ops::tests::command_list_validation \
+            dispatching::event_ops::tests::catalog_is_consistent_and_dts_matches_asset \
+            dispatching::event_ops::tests::from_update_covers_message_edit_reply_topic_anon_member_and_reactions \
+            dispatching::event_ops_policy::tests::actor_shapes_follow_the_contract \
+            dispatching::event_ops_policy::tests::membership_and_reaction_shapes_follow_the_contract \
+            dispatching::event_ops_policy::tests::fold_never_emits_orphan_marks
+          do
+            grep -Fx "test $test_name ... ok" "$log"
+          done
+
       - name: Test opt-in atomic dialogue storage
         if: ${{ matrix.rust == 'stable' }}
         run: |

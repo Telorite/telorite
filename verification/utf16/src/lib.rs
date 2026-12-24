@@ -1155,3 +1155,54 @@ lean_rust::lean! {
 pub fn model_timestamp_floor(seconds: i64, nanos: i32) -> i64 {
     timestamp_floor_policy::floor_seconds(seconds, nanos)
 }
+
+#[path = "polling_admission_policy.rs"]
+mod polling_admission_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.PollingAdmission"])]
+    pub mod polling_admission_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def after_event (phase event : U8) : U8 :=
+      Teloxide.PollingAdmission.afterEvent phase event
+
+    def may_continue (phase : U8) (ownedFuture : Bool) : Bool :=
+      Teloxide.PollingAdmission.mayContinue phase ownedFuture
+
+    def strictly_increasing (previous candidate : I64) : Bool :=
+      Teloxide.PollingAdmission.strictlyIncreasing previous candidate
+
+    def offset_after (previous candidate : I64) (confirmed : Bool) : I64 :=
+      Teloxide.PollingAdmission.offsetAfter previous candidate confirmed
+
+    def ack_offset (phase : U8) (admitted : I64) : Option I64 :=
+      Teloxide.PollingAdmission.ackOffset phase admitted
+    "#
+}
+
+#[lean_rust::model(refines = polling_admission_spec::after_event)]
+pub fn model_polling_admission_event(phase: u8, event: u8) -> u8 {
+    polling_admission_policy::after_event(phase, event)
+}
+
+#[lean_rust::model(refines = polling_admission_spec::may_continue)]
+pub fn model_polling_admission_continue(phase: u8, owned_future: bool) -> bool {
+    polling_admission_policy::may_continue(phase, owned_future)
+}
+
+#[lean_rust::model(refines = polling_admission_spec::strictly_increasing)]
+pub fn model_polling_admission_order(previous: i64, candidate: i64) -> bool {
+    polling_admission_policy::strictly_increasing(previous, candidate)
+}
+
+#[lean_rust::model(refines = polling_admission_spec::offset_after)]
+pub fn model_polling_admission_offset(previous: i64, candidate: i64, confirmed: bool) -> i64 {
+    polling_admission_policy::offset_after(previous, candidate, confirmed)
+}
+
+#[lean_rust::model(refines = polling_admission_spec::ack_offset)]
+pub fn model_polling_admission_ack(phase: u8, admitted: i64) -> Option<i64> {
+    polling_admission_policy::ack_offset(phase, admitted)
+}

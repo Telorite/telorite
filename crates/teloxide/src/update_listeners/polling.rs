@@ -26,7 +26,13 @@ use crate::{
     update_listeners::{assert_update_listener, AsUpdateStream, UpdateListener},
 };
 
+mod admission_policy;
 mod subscription;
+
+use admission_policy::{
+    ADMISSION_IDLE, ADMISSION_INVALID_BATCH, EVENT_BEGIN, EVENT_CONFIRMED, EVENT_INVALID_BATCH,
+    EVENT_POLL, EVENT_UNCONFIRMED, EVENT_WAIT,
+};
 
 /// Invalid long polling configuration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -424,18 +430,22 @@ pub struct Polling<B: Requester> {
     admission: Option<Admission>,
 }
 
-const ADMISSION_IDLE: u8 = 0;
-const ADMISSION_PENDING: u8 = 1;
-const ADMISSION_FAILED: u8 = 2;
-const ADMISSION_INVALID_BATCH: u8 = 3;
-const ADMISSION_POLLING: u8 = 4;
-
 type AdmissionFuture = Pin<Box<dyn Future<Output = Result<(), AdmissionUnconfirmed>> + Send>>;
 type AdmissionHook = Box<dyn FnMut(Update) -> AdmissionFuture + Send>;
 
 struct Admission {
     hook: AdmissionHook,
     state: Arc<AtomicU8>,
+}
+
+impl Admission {
+    // The Rust &mut Polling borrow gives the sole transition writer. The
+    // wrapper's acquire load observes its terminal outcome; do not mutate
+    // this owner outside the guarded asynchronous event boundaries.
+    fn on_event(&self, event: u8) {
+        let phase = self.state.load(Ordering::Acquire);
+        self.state.store(admission_policy::after_event(phase, event), Ordering::Release);
+    }
 }
 
 /// A failed or not conclusively confirmed durable admission.
@@ -675,7 +685,7 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
             if let Some((_, future)) = this.pending_admission {
                 // A panic inside poll/drop leaves the owner poisoned, even
                 // if the consumer catches the unwind and repolls this stream.
-                if admission.state.load(Ordering::Acquire) != ADMISSION_PENDING {
+                if !admission_policy::may_continue(admission.state.load(Ordering::Acquire), true) {
                     *this.force_stop = true;
                     return Ready(None);
                 }
@@ -683,15 +693,15 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                 // cancellation can leave storage commit uncertain: do not
                 // issue the final acknowledgement, even for the older prefix.
                 if matches!(this.flag.as_mut().poll(cx), Poll::Ready(())) {
-                    admission.state.store(ADMISSION_FAILED, Ordering::Release);
+                    admission.on_event(EVENT_UNCONFIRMED);
                     *this.force_stop = true;
                     *this.pending_admission = None;
                     return Ready(None);
                 }
-                admission.state.store(ADMISSION_POLLING, Ordering::Release);
+                admission.on_event(EVENT_POLL);
                 let result = match future.as_mut().poll(cx) {
                     Poll::Pending => {
-                        admission.state.store(ADMISSION_PENDING, Ordering::Release);
+                        admission.on_event(EVENT_WAIT);
                         return Poll::Pending;
                     }
                     Ready(result) => result,
@@ -700,20 +710,26 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                 // Drop the future while still poisoned: its destructor can
                 // also panic, and must not leave the offset advanced.
                 drop(completed);
-                if result.is_err() {
-                    admission.state.store(ADMISSION_FAILED, Ordering::Release);
+                let confirmed = result.is_ok();
+                let offset = admission_policy::offset_after(
+                    this.polling.last_issued_offset,
+                    upd.id.as_offset(),
+                    confirmed,
+                );
+                if !confirmed {
+                    admission.on_event(EVENT_UNCONFIRMED);
                     *this.force_stop = true;
                     return Ready(None);
                 }
                 // No await or external request between confirmed admission,
                 // advancement, and yielding the original update.
-                this.polling.last_issued_offset = upd.id.as_offset();
-                admission.state.store(ADMISSION_IDLE, Ordering::Release);
+                this.polling.last_issued_offset = offset;
+                admission.on_event(EVENT_CONFIRMED);
                 return Ready(Some(Ok(upd)));
             }
             // A previous generation may have been dropped while awaiting
             // commit. The owner remains poisoned until it is destroyed.
-            if admission.state.load(Ordering::Acquire) != ADMISSION_IDLE {
+            if !admission_policy::may_continue(admission.state.load(Ordering::Acquire), false) {
                 *this.force_stop = true;
                 return Ready(None);
             }
@@ -724,7 +740,7 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
             }
             if let Some(upd) = this.buffer.next() {
                 // Arm poison before invoking even a synchronous hook body.
-                admission.state.store(ADMISSION_PENDING, Ordering::Release);
+                admission.on_event(EVENT_BEGIN);
                 let future = (admission.hook)(upd.clone());
                 *this.pending_admission = Some((upd, future));
                 cx.waker().wake_by_ref();
@@ -790,12 +806,18 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                         // unadmitted lower ID. Reject before admitting anything.
                         if let Some(admission) = &this.polling.admission {
                             let invalid = updates.first().is_some_and(|upd| {
-                                upd.id.as_offset() <= this.polling.last_issued_offset
-                            }) || updates
-                                .windows(2)
-                                .any(|pair| pair[0].id.as_offset() >= pair[1].id.as_offset());
+                                !admission_policy::strictly_increasing(
+                                    this.polling.last_issued_offset,
+                                    upd.id.as_offset(),
+                                )
+                            }) || updates.windows(2).any(|pair| {
+                                !admission_policy::strictly_increasing(
+                                    pair[0].id.as_offset(),
+                                    pair[1].id.as_offset(),
+                                )
+                            });
                             if invalid {
-                                admission.state.store(ADMISSION_INVALID_BATCH, Ordering::Release);
+                                admission.on_event(EVENT_INVALID_BATCH);
                                 *this.force_stop = true;
                                 return Ready(None);
                             }
@@ -859,10 +881,24 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
 
         let initial_drop =
             !*this.stopping && this.polling.drop_pending_updates && !this.polling.initial_drop_done;
+        let watermark = if let Some(admission) = &this.polling.admission {
+            match admission_policy::ack_offset(
+                admission.state.load(Ordering::Acquire),
+                this.polling.last_issued_offset,
+            ) {
+                Some(offset) => offset,
+                None => {
+                    *this.force_stop = true;
+                    return Ready(None);
+                }
+            }
+        } else {
+            this.polling.last_issued_offset
+        };
         let (offset, limit, timeout) = match (this.stopping, initial_drop) {
             // Normal `get_updates()` call: offset is the parent watermark
             // (last issued update + 1), shared across generations.
-            (false, false) => (this.polling.last_issued_offset, this.polling.limit, *this.timeout),
+            (false, false) => (watermark, this.polling.limit, *this.timeout),
             // Graceful shutdown `get_updates()` call (shutdown takes priority over dropping pending
             // updates)
             //
@@ -870,7 +906,7 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
             // set last seen update (offset) and return immediately
             (true, _) => {
                 log::trace!("graceful shutdown `get_updates` call");
-                (this.polling.last_issued_offset, Some(1), Some(0))
+                (watermark, Some(1), Some(0))
             }
             // Drop pending updates
             (_, true) => (-1, Some(1), Some(0)),

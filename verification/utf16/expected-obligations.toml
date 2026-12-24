@@ -521,3 +521,46 @@ items = [
 label = "refines"
 spec = "timestamp_floor_spec.floor_seconds"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+# Durable admission candidate: proposed strict axiom baseline; kernel audit
+# and generated lock intentionally pending pinned toolchain qualification.
+
+[[obligation]]
+rust_model = "crate::model_polling_admission_event"
+lean_model = "teloxide_utf16_verification.model_polling_admission_event"
+items = ["crate::model_polling_admission_event", "crate::polling_admission_policy::after_event"]
+label = "refines"
+spec = "polling_admission_spec.after_event"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_polling_admission_continue"
+lean_model = "teloxide_utf16_verification.model_polling_admission_continue"
+items = ["crate::model_polling_admission_continue", "crate::polling_admission_policy::may_continue"]
+label = "refines"
+spec = "polling_admission_spec.may_continue"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_polling_admission_order"
+lean_model = "teloxide_utf16_verification.model_polling_admission_order"
+items = ["crate::model_polling_admission_order", "crate::polling_admission_policy::strictly_increasing"]
+label = "refines"
+spec = "polling_admission_spec.strictly_increasing"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_polling_admission_offset"
+lean_model = "teloxide_utf16_verification.model_polling_admission_offset"
+items = ["crate::model_polling_admission_offset", "crate::polling_admission_policy::offset_after"]
+label = "refines"
+spec = "polling_admission_spec.offset_after"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_polling_admission_ack"
+lean_model = "teloxide_utf16_verification.model_polling_admission_ack"
+items = ["crate::model_polling_admission_ack", "crate::polling_admission_policy::ack_offset"]
+label = "refines"
+spec = "polling_admission_spec.ack_offset"
+axioms = ["Quot.sound", "propext"]

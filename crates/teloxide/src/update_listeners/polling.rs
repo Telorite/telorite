@@ -1015,7 +1015,7 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
         } else {
             this.polling.last_issued_offset
         };
-        let (offset, limit, timeout) = match (this.stopping, initial_drop) {
+        let (offset, limit, timeout) = match (*this.stopping, initial_drop) {
             // Normal `get_updates()` call: offset is the parent watermark
             // (last issued update + 1), shared across generations.
             (false, false) => (watermark, this.polling.limit, *this.timeout),

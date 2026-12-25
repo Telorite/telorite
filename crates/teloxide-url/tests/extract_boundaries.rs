@@ -1,7 +1,7 @@
 //! Fixed public extraction/parser boundaries. All inputs are inert strings;
 //! these tests perform no network access.
 
-use teloxide_url::{MAX_TEXT_BYTES, find_urls, is_email_address, parse_url, parse_whatwg_url};
+use teloxide_url::{find_urls, is_email_address, parse_url, parse_whatwg_url, MAX_TEXT_BYTES};
 
 #[test]
 fn extraction_text_byte_limit_is_independently_pinned() {
@@ -25,14 +25,8 @@ fn scheme_requires_both_initial_ascii_letter_and_scheme_characters() {
     // These are already supported scheme-less generic syntax with synthetic
     // userinfo, not unknown URI schemes. No target is fetched.
     for (raw, expected) in [
-        (
-            "123:label@example.invalid",
-            "https://123:label@example.invalid/",
-        ),
-        (
-            "sample_label:plain@example.invalid",
-            "https://sample_label:plain@example.invalid/",
-        ),
+        ("123:label@example.invalid", "https://123:label@example.invalid/"),
+        ("sample_label:plain@example.invalid", "https://sample_label:plain@example.invalid/"),
     ] {
         assert_eq!(parse_url(raw).as_ref().map(|u| u.as_str()), Some(expected));
     }
@@ -65,9 +59,7 @@ fn email_segments_measure_relative_length_and_count_each_separator() {
     assert!(is_email_address(&format!("{local}@example.org")));
     for sep in ['.', '+'] {
         let too_long = "a".repeat(27);
-        assert!(!is_email_address(&format!(
-            "{max_segment}{sep}{too_long}{sep}b@example.org"
-        )));
+        assert!(!is_email_address(&format!("{max_segment}{sep}{too_long}{sep}b@example.org")));
     }
 
     // Eleven parts (10 intermediate segments of length 26, plus the
@@ -82,10 +74,7 @@ fn email_segments_measure_relative_length_and_count_each_separator() {
         assert!(is_email_address(&eleven));
         assert!(!is_email_address(&twelve));
     }
-    assert!(!is_email_address(&format!(
-        "{}@example.org",
-        "b".repeat(36)
-    )));
+    assert!(!is_email_address(&format!("{}@example.org", "b".repeat(36))));
 }
 
 #[test]
@@ -94,9 +83,6 @@ fn email_rejects_empty_or_repeated_delimiters_and_oversized_local_parts() {
         assert!(!is_email_address(raw), "{raw}");
     }
     for len in [511, 512, 513] {
-        assert!(!is_email_address(&format!(
-            "{}@example.org",
-            "a".repeat(len)
-        )));
+        assert!(!is_email_address(&format!("{}@example.org", "a".repeat(len))));
     }
 }

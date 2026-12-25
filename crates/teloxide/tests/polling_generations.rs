@@ -1057,3 +1057,336 @@ async fn durable_polling_rejects_cross_batch_regression_and_duplicate_before_hoo
         tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
     }
 }
+
+// Request-time fence tests use only the existing offline Bot and TCP fixture.
+// The independent epoch/cursor authority is represented by explicit synthetic
+// values; the library must neither infer it nor choose a substitute offset.
+#[tokio::test]
+async fn guarded_durable_refuses_stale_initial_offset_stickily_without_wire() {
+    use telorite::update_listeners::{DurablePollingError, RequestPermitUnconfirmed};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut polling = durable_builder(listener.local_addr().unwrap().to_string())
+        .try_build_guarded_durable(901, |_| std::future::ready(Ok(())), {
+            let seen = seen.clone();
+            move |request| {
+                seen.lock().unwrap().push(request);
+                Err(RequestPermitUnconfirmed)
+            }
+        })
+        .unwrap();
+    for _ in 0..2 {
+        let mut stream = Box::pin(polling.as_stream());
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap(),
+            Some(Err(DurablePollingError::RequestPermit(_)))
+        ));
+        assert!(stream.next().await.is_none());
+    }
+    let requests = seen.lock().unwrap().clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].offset, 901);
+    assert!(!requests[0].final_ack);
+    assert!(tokio::time::timeout(Duration::from_millis(100), listener.accept()).await.is_err());
+}
+
+#[tokio::test]
+async fn guarded_durable_rechecks_lazy_request_before_first_poll() {
+    use telorite::update_listeners::{DurablePollingError, RequestPermitUnconfirmed};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut checks = 0;
+    let mut polling = durable_builder(listener.local_addr().unwrap().to_string())
+        .try_build_guarded_durable(
+            0,
+            |_| std::future::ready(Ok(())),
+            move |request| {
+                assert_eq!(request.offset, 0);
+                checks += 1;
+                if checks == 1 {
+                    Ok(())
+                } else {
+                    Err(RequestPermitUnconfirmed)
+                }
+            },
+        )
+        .unwrap();
+    let mut stream = Box::pin(polling.as_stream());
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap(),
+        Some(Err(DurablePollingError::RequestPermit(_)))
+    ));
+    assert!(stream.next().await.is_none());
+    assert!(tokio::time::timeout(Duration::from_millis(100), listener.accept()).await.is_err());
+}
+
+#[tokio::test]
+async fn guarded_durable_lost_reply_retry_refuses_old_epoch_and_new_owner_discovers() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use telorite::update_listeners::{DurablePollingError, RequestPermitUnconfirmed};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let server = tokio::spawn(serve(
+        listener,
+        vec![
+            Exchange::new(0, &[900]),
+            Exchange::drop_connection(901),
+            // New independently selected epoch. The lower ID must be seen
+            // via an explicit zero-offset discovery, never old high offset.
+            Exchange::new(0, &[2]),
+            Exchange::graceful(3, &[]),
+        ],
+    ));
+    let epoch = Arc::new(AtomicU64::new(1));
+    let cursor = Arc::new(AtomicU64::new(0));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    for generation in 1..=2 {
+        let mut polling = durable_builder(addr.clone())
+            .try_build_guarded_durable(
+                0,
+                {
+                    let cursor = cursor.clone();
+                    move |upd| {
+                        cursor.store(u64::from(upd.id.0) + 1, Ordering::Release);
+                        std::future::ready(Ok(()))
+                    }
+                },
+                {
+                    let epoch = epoch.clone();
+                    let cursor = cursor.clone();
+                    let seen = seen.clone();
+                    move |request| {
+                        seen.lock().unwrap().push((generation, request));
+                        if epoch.load(Ordering::Acquire) == generation
+                            && u64::try_from(request.offset).ok()
+                                == Some(cursor.load(Ordering::Acquire))
+                        {
+                            Ok(())
+                        } else {
+                            Err(RequestPermitUnconfirmed)
+                        }
+                    }
+                },
+            )
+            .unwrap();
+        let stop = polling.stop_token();
+        {
+            let mut stream = Box::pin(polling.as_stream());
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(5), stream.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .id
+                    .0,
+                if generation == 1 { 900 } else { 2 }
+            );
+            if generation == 1 {
+                assert!(matches!(
+                    tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap(),
+                    Some(Err(DurablePollingError::Request(_)))
+                ));
+                // A delivered ACK with missing reply is not evidence that
+                // the old physical/current owner is still authorized.
+                epoch.store(2, Ordering::Release);
+                assert!(matches!(
+                    tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap(),
+                    Some(Err(DurablePollingError::RequestPermit(_)))
+                ));
+                stop.stop();
+                assert!(stream.next().await.is_none());
+            } else {
+                stop.stop();
+                assert!(tokio::time::timeout(Duration::from_secs(5), stream.next())
+                    .await
+                    .unwrap()
+                    .is_none());
+            }
+        }
+        if generation == 1 {
+            let mut next = Box::pin(polling.as_stream());
+            assert!(matches!(
+                tokio::time::timeout(Duration::from_secs(5), next.next()).await.unwrap(),
+                Some(Err(DurablePollingError::RequestPermit(_)))
+            ));
+            // Synthetic independent recovery chooses discovery for new
+            // epoch; the library has no API to rewind an existing owner.
+            cursor.store(0, Ordering::Release);
+        }
+    }
+    let seen = seen.lock().unwrap();
+    assert!(seen.iter().any(|(generation, request)| *generation == 1 && request.offset == 901));
+    assert!(seen.iter().any(|(generation, request)| *generation == 2 && request.offset == 0));
+    assert!(seen
+        .iter()
+        .any(|(generation, request)| *generation == 2 && request.offset == 3 && request.final_ack));
+    drop(seen);
+    tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn guarded_durable_refuses_stale_final_ack_without_wire() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use telorite::update_listeners::{DurablePollingError, RequestPermitUnconfirmed};
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let observer = TcpListener::from_std(socket.try_clone().unwrap()).unwrap();
+    let listener = TcpListener::from_std(socket).unwrap();
+    let mut polling = {
+        let current = Arc::new(AtomicBool::new(true));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut polling = durable_builder(listener.local_addr().unwrap().to_string())
+            .try_build_guarded_durable(0, |_| std::future::ready(Ok(())), {
+                let current = current.clone();
+                let seen = seen.clone();
+                move |request| {
+                    seen.lock().unwrap().push(request);
+                    if current.load(Ordering::Acquire) {
+                        Ok(())
+                    } else {
+                        Err(RequestPermitUnconfirmed)
+                    }
+                }
+            })
+            .unwrap();
+        let server = tokio::spawn(serve(listener, vec![Exchange::new(0, &[10, 11])]));
+        let stop = polling.stop_token();
+        {
+            let mut stream = Box::pin(polling.as_stream());
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(5), stream.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .id
+                    .0,
+                10
+            );
+            current.store(false, Ordering::Release);
+            stop.stop();
+            assert!(matches!(
+                tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap(),
+                Some(Err(DurablePollingError::RequestPermit(_)))
+            ));
+            assert!(stream.next().await.is_none());
+        }
+        assert!(seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| request.offset == 11 && request.final_ack));
+        tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+        polling
+    };
+    let mut next = Box::pin(polling.as_stream());
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(5), next.next()).await.unwrap(),
+        Some(Err(DurablePollingError::RequestPermit(_)))
+    ));
+    assert!(next.next().await.is_none());
+    assert!(tokio::time::timeout(Duration::from_millis(100), observer.accept()).await.is_err());
+}
+
+#[tokio::test]
+async fn guarded_durable_permit_panic_is_sticky_before_wire() {
+    use futures::FutureExt;
+    use std::panic::AssertUnwindSafe;
+    use telorite::update_listeners::DurablePollingError;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut polling = durable_builder(listener.local_addr().unwrap().to_string())
+        .try_build_guarded_durable(
+            0,
+            |_| std::future::ready(Ok(())),
+            |_| panic!("synthetic permit panic"),
+        )
+        .unwrap();
+    {
+        let mut stream = Box::pin(polling.as_stream());
+        assert!(tokio::time::timeout(
+            Duration::from_secs(5),
+            AssertUnwindSafe(stream.next()).catch_unwind()
+        )
+        .await
+        .unwrap()
+        .is_err());
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap(),
+            Some(Err(DurablePollingError::RequestPermit(_)))
+        ));
+    }
+    let mut next = Box::pin(polling.as_stream());
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(5), next.next()).await.unwrap(),
+        Some(Err(DurablePollingError::RequestPermit(_)))
+    ));
+    assert!(next.next().await.is_none());
+    assert!(tokio::time::timeout(Duration::from_millis(100), listener.accept()).await.is_err());
+}
+
+#[test]
+fn guarded_durable_rejects_negative_offset_and_destructive_drop() {
+    use telorite::update_listeners::PollingConfigError;
+    assert!(matches!(
+        durable_builder("127.0.0.1:9".into()).try_build_guarded_durable(
+            -1,
+            |_| std::future::ready(Ok(())),
+            |_| Ok(())
+        ),
+        Err(PollingConfigError::NegativeDurableOffset)
+    ));
+    assert!(matches!(
+        durable_builder("127.0.0.1:9".into()).drop_pending_updates().try_build_guarded_durable(
+            0,
+            |_| std::future::ready(Ok(())),
+            |_| Ok(())
+        ),
+        Err(PollingConfigError::DurableDropConflict)
+    ));
+}
+
+#[tokio::test]
+async fn guarded_durable_current_positive_cursor_survives_empty_reply_and_final_ack() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use telorite::update_listeners::RequestPermitUnconfirmed;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cursor = Arc::new(AtomicU64::new(71));
+    let mut polling = durable_builder(listener.local_addr().unwrap().to_string())
+        .try_build_guarded_durable(
+            71,
+            {
+                let cursor = cursor.clone();
+                move |upd| {
+                    cursor.store(u64::from(upd.id.0) + 1, Ordering::Release);
+                    std::future::ready(Ok(()))
+                }
+            },
+            move |request| {
+                if u64::try_from(request.offset).ok() == Some(cursor.load(Ordering::Acquire)) {
+                    Ok(())
+                } else {
+                    Err(RequestPermitUnconfirmed)
+                }
+            },
+        )
+        .unwrap();
+    let server = tokio::spawn(serve(
+        listener,
+        vec![Exchange::new(71, &[]), Exchange::new(71, &[71]), Exchange::graceful(72, &[])],
+    ));
+    let stop = polling.stop_token();
+    let mut stream = Box::pin(polling.as_stream());
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .id
+            .0,
+        71
+    );
+    stop.stop();
+    assert!(tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap().is_none());
+    tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+}

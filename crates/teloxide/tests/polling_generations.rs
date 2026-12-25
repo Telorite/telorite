@@ -1214,13 +1214,14 @@ async fn guarded_durable_lost_reply_retry_refuses_old_epoch_and_new_owner_discov
             cursor.store(0, Ordering::Release);
         }
     }
-    let seen = seen.lock().unwrap();
-    assert!(seen.iter().any(|(generation, request)| *generation == 1 && request.offset == 901));
-    assert!(seen.iter().any(|(generation, request)| *generation == 2 && request.offset == 0));
-    assert!(seen
-        .iter()
-        .any(|(generation, request)| *generation == 2 && request.offset == 3 && request.final_ack));
-    drop(seen);
+    {
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().any(|(generation, request)| *generation == 1 && request.offset == 901));
+        assert!(seen.iter().any(|(generation, request)| *generation == 2 && request.offset == 0));
+        assert!(seen.iter().any(|(generation, request)| *generation == 2
+            && request.offset == 3
+            && request.final_ack));
+    }
     tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
 }
 
@@ -1518,11 +1519,12 @@ async fn observed_guarded_durable_empty_error_and_lost_reply_do_not_observe() {
     );
     stop.stop();
     assert!(tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap().is_none());
-    let observations = observed.lock().unwrap();
-    assert_eq!(observations.len(), 1);
-    assert_eq!(observations[0].ordinal(), 0);
-    assert_eq!(observations[0].ordered_update_ids()[0].0, 71);
-    drop(observations);
+    {
+        let observations = observed.lock().unwrap();
+        assert_eq!(observations.len(), 1);
+        assert_eq!(observations[0].ordinal(), 0);
+        assert_eq!(observations[0].ordered_update_ids()[0].0, 71);
+    }
     tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
 }
 
@@ -1587,14 +1589,15 @@ async fn observed_guarded_durable_stop_discards_suffix_and_final_ack_response() 
                 .unwrap()
                 .is_none());
         }
-        let observations = observed.lock().unwrap();
-        assert_eq!(observations.len(), 1);
-        assert_eq!(observations[0].ordinal(), 0);
-        assert_eq!(
-            observations[0].ordered_update_ids().iter().map(|id| id.0).collect::<Vec<_>>(),
-            vec![10, 13, 16]
-        );
-        drop(observations);
+        {
+            let observations = observed.lock().unwrap();
+            assert_eq!(observations.len(), 1);
+            assert_eq!(observations[0].ordinal(), 0);
+            assert_eq!(
+                observations[0].ordered_update_ids().iter().map(|id| id.0).collect::<Vec<_>>(),
+                vec![10, 13, 16]
+            );
+        }
         tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
         assert!(tokio::time::timeout(Duration::from_millis(100), observer.accept()).await.is_err());
     }

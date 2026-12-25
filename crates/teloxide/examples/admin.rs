@@ -1,7 +1,11 @@
 use std::str::FromStr;
 
 use jiff::{SignedDuration, Timestamp};
-use telorite::{prelude::*, types::ChatPermissions, utils::command::BotCommands};
+use telorite::{
+    prelude::*,
+    types::{ChatMember, ChatPermissions, UserId},
+    utils::command::BotCommands,
+};
 
 // Derive BotCommands to parse text with a command into this enumeration.
 //
@@ -61,7 +65,39 @@ async fn main() {
     Command::repl(bot, action).await;
 }
 
+// Only a directly identified, non-bot user in a group can request moderation.
+// A sender chat (including anonymous administrators) is not an authenticated
+// individual actor for this example.
+fn moderation_actor(msg: &Message) -> Option<UserId> {
+    if !(msg.chat.is_group() || msg.chat.is_supergroup()) || msg.sender_chat.is_some() {
+        return None;
+    }
+    msg.from.as_ref().filter(|user| !user.is_bot).map(|user| user.id)
+}
+
+fn can_moderate(member: &ChatMember, actor: UserId) -> bool {
+    member.user.id == actor && member.kind.can_restrict_members()
+}
+
 async fn action(bot: Bot, msg: Message, cmd: Command) -> ResponseResult<()> {
+    // Help remains available to everyone. Require the caller's current
+    // restriction capability, not merely the bot's own privileges, for every
+    // mutating command. An unavailable membership lookup is a denial.
+    if !matches!(&cmd, Command::Help) {
+        let authorized = match moderation_actor(&msg) {
+            Some(actor) => bot
+                .get_chat_member(msg.chat.id, actor)
+                .await
+                .is_ok_and(|member| can_moderate(&member, actor)),
+            None => false,
+        };
+        if !authorized {
+            bot.send_message("You do not have verified permission to restrict members.")
+                .chat_id(msg.chat.id)
+                .await?;
+            return Ok(());
+        }
+    }
     let ban = matches!(cmd, Command::Ban { .. });
     match cmd {
         Command::Help => {
@@ -153,4 +189,45 @@ fn calc_restrict_time(time: u64, unit: UnitOfTime) -> Option<SignedDuration> {
         UnitOfTime::Hours => 3600,
     };
     Some(SignedDuration::from_secs(i64::try_from(time.checked_mul(factor)?).ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn moderation_requires_matching_actor_with_restriction_capability() {
+        let user = json!({"id": 7, "is_bot": false, "first_name": "Fixture"});
+        let owner: ChatMember = serde_json::from_value(json!({
+            "user": user.clone(), "status": "creator", "is_anonymous": false
+        }))
+        .unwrap();
+        let member: ChatMember =
+            serde_json::from_value(json!({"user": user, "status": "member"})).unwrap();
+        assert!(can_moderate(&owner, UserId(7)));
+        assert!(!can_moderate(&owner, UserId(8)));
+        assert!(!can_moderate(&member, UserId(7)));
+    }
+
+    #[test]
+    fn moderation_requires_a_direct_group_actor() {
+        let base = json!({
+            "message_id": 1, "date": 1,
+            "chat": {"id": -7, "type": "group", "title": "Fixture"},
+            "from": {"id": 7, "is_bot": false, "first_name": "Fixture"},
+            "text": "/help"
+        });
+        let parse = |value| serde_json::from_value::<Message>(value).unwrap();
+        assert_eq!(moderation_actor(&parse(base.clone())), Some(UserId(7)));
+        let mut anonymous = base.clone();
+        anonymous["sender_chat"] = json!({"id": -7, "type": "group", "title": "Fixture"});
+        assert_eq!(moderation_actor(&parse(anonymous)), None);
+        let mut missing = base.clone();
+        missing.as_object_mut().unwrap().remove("from");
+        assert_eq!(moderation_actor(&parse(missing)), None);
+        let mut bot = base;
+        bot["from"]["is_bot"] = json!(true);
+        assert_eq!(moderation_actor(&parse(bot)), None);
+    }
 }

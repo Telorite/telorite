@@ -32,6 +32,22 @@ use super::{
     OutboundMetadata, OutboundQueue, OutboundScope,
 };
 
+// Production lease time is wall-clock time, not the monotonic timer clock.
+// A scoped test can advance both clocks together under a paused Tokio runtime.
+#[cfg(test)]
+std::thread_local! {
+    static PAUSED_OUTBOX_WALL_CLOCK: std::cell::Cell<Option<(SystemTime, tokio::time::Instant)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn outbox_wall_now() -> SystemTime {
+    #[cfg(test)]
+    if let Some((wall, timer)) = PAUSED_OUTBOX_WALL_CLOCK.with(|clock| clock.get()) {
+        return wall + timer.elapsed();
+    }
+    SystemTime::now()
+}
+
 /// Stable identity of an outbox record.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct OutboxId(u64);
@@ -134,7 +150,7 @@ impl NewOutboxRequest {
             payload,
             payload_version: 1,
             metadata,
-            available_at: SystemTime::now(),
+            available_at: outbox_wall_now(),
             max_attempts: NonZeroU32::new(5).expect("five is non-zero"),
         }
     }
@@ -216,9 +232,12 @@ pub enum OutboxAttemptStart {
 /// Store abstraction for durable outbox records.
 ///
 /// Implementations should make lease-token checks atomic with their status
-/// mutation. A PostgreSQL implementation can map `claim_due` to
-/// `FOR UPDATE SKIP LOCKED` and the lease-aware mutations to a token/owner
-/// predicate.
+/// mutation and check expiry against a consistent authoritative wall-clock
+/// domain. The `now` supplied to `claim_due` and the absolute `until` values
+/// must use that domain. Persisted wall-clock deadlines are not monotonic
+/// elapsed-time guarantees across clock adjustments. A PostgreSQL
+/// implementation can map `claim_due` to `FOR UPDATE SKIP LOCKED` and
+/// the lease-aware mutations to a token/owner predicate.
 pub trait OutboxStore: Send + Sync + 'static {
     type Error: Error + Send + Sync + 'static;
 
@@ -316,6 +335,10 @@ pub struct OutboxWorkerSettings {
     /// renewal period as resets, without Tokio's far-future relative sleep cap.
     pub lease_for: Duration,
     pub poll_interval: Duration,
+    /// Delay after a retryable scheduler acquisition failure, before a
+    /// delivery attempt starts. It does not consume `max_attempts`.
+    /// Persistent scheduler unavailability can keep a record pending;
+    /// this setting is a delay, not a deadline or total retry budget.
     pub scheduler_retry_delay: Duration,
     pub transient_backoff_base: Duration,
     pub transient_backoff_max: Duration,
@@ -460,10 +483,11 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
             tokio::select! {
                 result = &mut future => return Ok(result),
                 _ = &mut self.timer => {
-                    // Never renew with an already-expired lease: an
-                    // unrepresentable expiry is a configuration error,
-                    // surfaced before any store mutation (#329).
-                    let Some(until) = SystemTime::now().checked_add(self.lease_for) else {
+                    // The store authoritatively checks whether its current
+                    // lease can be renewed. An unrepresentable expiry is a
+                    // configuration error surfaced before any store
+                    // mutation (#329).
+                    let Some(until) = outbox_wall_now().checked_add(self.lease_for) else {
                         return Err(OutboxWorkerError::InvalidLeaseDuration);
                     };
                     // Validate before the durable mutation as well as after
@@ -532,7 +556,7 @@ where
     /// delays derived from settings must be representable. Zero retry
     /// delays remain supported (immediate retry).
     fn validate_timing(&self) -> Result<(), OutboxWorkerError<S::Error>> {
-        let now = SystemTime::now();
+        let now = outbox_wall_now();
         let lease = self.settings.lease_for;
         if lease.is_zero()
             || now.checked_add(lease).is_none()
@@ -556,7 +580,7 @@ where
             .store
             .claim_due(
                 self.settings.worker,
-                SystemTime::now(),
+                outbox_wall_now(),
                 self.settings.lease_for,
                 self.settings.max_in_flight,
             )
@@ -703,7 +727,7 @@ where
                 heartbeat.drive(permit.complete_and_await(OutboundCompletion::Success)).await?;
                 let lease = heartbeat.lease();
                 heartbeat
-                    .drive(store.complete(id, lease, SystemTime::now()))
+                    .drive(store.complete(id, lease, outbox_wall_now()))
                     .await?
                     .map_err(OutboxWorkerError::Store)?;
                 Ok(())
@@ -770,7 +794,7 @@ where
         // immediate retry: reject it before the reschedule mutation.
         // The record stays claimed under its current lease and becomes
         // reclaimable at expiry (#329).
-        let Some(available_at) = SystemTime::now().checked_add(delay) else {
+        let Some(available_at) = outbox_wall_now().checked_add(delay) else {
             return Err(OutboxWorkerError::InvalidRetryDelay);
         };
         heartbeat
@@ -817,9 +841,28 @@ struct InMemoryState {
     /// Ordered index of exactly the `Claimed` records, keyed by
     /// `(lease.until, id)` for the expiry sweep in `claim_due`.
     expiring: BTreeSet<(SystemTime, OutboxId)>,
+    clock: LeaseClock,
     fail_next_complete: bool,
     #[cfg(test)]
     delay_next_complete: Option<Duration>,
+}
+
+// Production still samples SystemTime only at the lease validity check.
+// Tests may freeze that clock independently of the caller's claim_due input.
+#[derive(Clone, Copy, Default)]
+struct LeaseClock {
+    #[cfg(test)]
+    fixed: Option<SystemTime>,
+}
+
+impl LeaseClock {
+    fn now(self) -> SystemTime {
+        #[cfg(test)]
+        if let Some(now) = self.fixed {
+            return now;
+        }
+        outbox_wall_now()
+    }
 }
 
 impl InMemoryState {
@@ -1006,13 +1049,13 @@ fn same_request(left: &NewOutboxRequest, right: &NewOutboxRequest) -> bool {
         && left.max_attempts == right.max_attempts
 }
 
-fn lease_is_current(status: &InMemoryStatus, lease: OutboxLease) -> bool {
+fn lease_is_current(status: &InMemoryStatus, lease: OutboxLease, clock: LeaseClock) -> bool {
     matches!(
         status,
         InMemoryStatus::Claimed(current)
             if current.worker == lease.worker
                 && current.token == lease.token
-                && current.until > SystemTime::now()
+                && current.until > clock.now()
     )
 }
 
@@ -1130,9 +1173,10 @@ impl OutboxStore for InMemoryOutboxStore {
     ) -> BoxFuture<'_, Result<OutboxLease, Self::Error>> {
         Box::pin(async move {
             let mut state = self.lock()?;
+            let clock = state.clock;
             let current = {
                 let record = state.records.get(&id).ok_or(InMemoryOutboxError::NotFound { id })?;
-                if !lease_is_current(&record.status, lease) {
+                if !lease_is_current(&record.status, lease, clock) {
                     return Err(InMemoryOutboxError::LeaseMismatch { id });
                 }
                 match &record.status {
@@ -1159,8 +1203,9 @@ impl OutboxStore for InMemoryOutboxStore {
     ) -> BoxFuture<'_, Result<OutboxAttemptStart, Self::Error>> {
         Box::pin(async move {
             let mut state = self.lock()?;
+            let clock = state.clock;
             let record = state.records.get_mut(&id).ok_or(InMemoryOutboxError::NotFound { id })?;
-            if !lease_is_current(&record.status, lease) {
+            if !lease_is_current(&record.status, lease, clock) {
                 return Err(InMemoryOutboxError::LeaseMismatch { id });
             }
             if record.attempt >= record.request.max_attempts.get() {
@@ -1184,13 +1229,14 @@ impl OutboxStore for InMemoryOutboxStore {
             }
 
             let mut state = self.lock()?;
+            let clock = state.clock;
             if state.fail_next_complete {
                 state.fail_next_complete = false;
                 return Err(InMemoryOutboxError::InjectedFailure);
             }
             let old_until = {
                 let record = state.records.get(&id).ok_or(InMemoryOutboxError::NotFound { id })?;
-                if !lease_is_current(&record.status, lease) {
+                if !lease_is_current(&record.status, lease, clock) {
                     return Err(InMemoryOutboxError::LeaseMismatch { id });
                 }
                 match &record.status {
@@ -1212,9 +1258,10 @@ impl OutboxStore for InMemoryOutboxStore {
     ) -> BoxFuture<'_, Result<(), Self::Error>> {
         Box::pin(async move {
             let mut state = self.lock()?;
+            let clock = state.clock;
             let old_until = {
                 let record = state.records.get(&id).ok_or(InMemoryOutboxError::NotFound { id })?;
-                if !lease_is_current(&record.status, lease) {
+                if !lease_is_current(&record.status, lease, clock) {
                     return Err(InMemoryOutboxError::LeaseMismatch { id });
                 }
                 match &record.status {
@@ -1242,9 +1289,10 @@ impl OutboxStore for InMemoryOutboxStore {
     ) -> BoxFuture<'_, Result<(), Self::Error>> {
         Box::pin(async move {
             let mut state = self.lock()?;
+            let clock = state.clock;
             let old_until = {
                 let record = state.records.get(&id).ok_or(InMemoryOutboxError::NotFound { id })?;
-                if !lease_is_current(&record.status, lease) {
+                if !lease_is_current(&record.status, lease, clock) {
                     return Err(InMemoryOutboxError::LeaseMismatch { id });
                 }
                 match &record.status {
@@ -1274,6 +1322,29 @@ mod tests {
         sync::atomic::{AtomicUsize, Ordering},
         time::Duration,
     };
+
+    // Only the three heartbeat tests and the missed-renewal control use
+    // this clock, on their own current-thread paused Tokio runtimes.
+    struct PausedOutboxWallClock;
+
+    impl PausedOutboxWallClock {
+        fn start() -> Self {
+            PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+                assert!(clock.get().is_none());
+                clock.set(Some((
+                    SystemTime::UNIX_EPOCH + Duration::from_secs(100),
+                    tokio::time::Instant::now(),
+                )));
+            });
+            Self
+        }
+    }
+
+    impl Drop for PausedOutboxWallClock {
+        fn drop(&mut self) {
+            PAUSED_OUTBOX_WALL_CLOCK.with(|clock| clock.set(None));
+        }
+    }
 
     fn metadata() -> OutboundMetadata {
         OutboundMetadata {
@@ -1481,8 +1552,9 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn lease_heartbeat_renews_during_slow_executor() {
+        let _clock = PausedOutboxWallClock::start();
         let store = InMemoryOutboxStore::new();
         let id = match store.enqueue(request("slow-executor")).await.unwrap() {
             OutboxEnqueueResult::Inserted(id) => id,
@@ -1495,17 +1567,20 @@ mod tests {
         let executor = DelayedExecutor { delay: Duration::from_millis(120) };
         let worker = OutboundOutbox::new(store.clone(), executor, queue(), settings);
 
+        let started_at = tokio::time::Instant::now();
         assert_eq!(
             tokio::time::timeout(Duration::from_secs(2), worker.run_once()).await.unwrap().unwrap(),
             1
         );
+        assert!(started_at.elapsed() >= Duration::from_millis(120));
         let snapshot = store.get(id).unwrap().unwrap();
         assert_eq!(snapshot.status, OutboxStatus::Completed);
         assert_eq!(snapshot.attempt, 1);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn lease_heartbeat_does_not_fence_slow_store_mutation() {
+        let _clock = PausedOutboxWallClock::start();
         let store = InMemoryOutboxStore::new();
         let id = match store.enqueue(request("slow-store")).await.unwrap() {
             OutboxEnqueueResult::Inserted(id) => id,
@@ -1522,15 +1597,18 @@ mod tests {
         };
         let worker = OutboundOutbox::new(store.clone(), executor, queue(), settings);
 
+        let started_at = tokio::time::Instant::now();
         assert_eq!(
             tokio::time::timeout(Duration::from_secs(2), worker.run_once()).await.unwrap().unwrap(),
             1
         );
+        assert!(started_at.elapsed() >= Duration::from_millis(120));
         assert_eq!(store.get(id).unwrap().unwrap().status, OutboxStatus::Completed);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn lease_heartbeat_renews_during_scheduler_wait() {
+        let _clock = PausedOutboxWallClock::start();
         let queue = OutboundQueue::new_spawn(OutboundSettings {
             queue_capacity: 8,
             limits: crate::outbound::OutboundLimits {
@@ -1562,11 +1640,42 @@ mod tests {
         };
         let worker = OutboundOutbox::new(store.clone(), executor, queue, settings);
 
+        let started_at = tokio::time::Instant::now();
         assert_eq!(
             tokio::time::timeout(Duration::from_secs(2), worker.run_once()).await.unwrap().unwrap(),
             1
         );
+        assert!(started_at.elapsed() >= Duration::from_millis(120));
         assert_eq!(store.get(id).unwrap().unwrap().status, OutboxStatus::Completed);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn paused_wall_clock_fences_completion_without_renewal() {
+        let _clock = PausedOutboxWallClock::start();
+        let store = InMemoryOutboxStore::new();
+        let id = match store.enqueue(request("no-heartbeat")).await.unwrap() {
+            OutboxEnqueueResult::Inserted(id) => id,
+            OutboxEnqueueResult::Existing(_) => unreachable!(),
+        };
+        let lease = store
+            .claim_due(
+                OutboxWorkerId::new(1),
+                outbox_wall_now(),
+                Duration::from_millis(30),
+                NonZeroUsize::new(1).unwrap(),
+            )
+            .await
+            .unwrap()[0]
+            .lease;
+        let before = store.get(id).unwrap();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(outbox_wall_now() > lease.until);
+        assert!(matches!(
+            store.complete(id, lease, outbox_wall_now()).await,
+            Err(InMemoryOutboxError::LeaseMismatch { .. })
+        ));
+        assert_eq!(store.get(id).unwrap(), before);
+        assert_indexes(&store);
     }
 
     struct OrderedExecutor {
@@ -2293,6 +2402,72 @@ mod tests {
             Ok(OutboxAttemptStart::Started { attempt: 1 })
         ));
         assert_eq!(store.get(id).unwrap().unwrap().claim_count, u32::MAX);
+    }
+
+    #[tokio::test]
+    async fn fixed_wall_clock_enforces_current_lease_boundary() {
+        let store = InMemoryOutboxStore::new();
+        let id = match store.enqueue(request("fixed-clock")).await.unwrap() {
+            OutboxEnqueueResult::Inserted(id) => id,
+            OutboxEnqueueResult::Existing(_) => unreachable!(),
+        };
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        let duration = Duration::from_secs(30);
+        let limit = NonZeroUsize::new(1).unwrap();
+        let w1 = OutboxWorkerId::new(1);
+        let w2 = OutboxWorkerId::new(2);
+        store.lock().unwrap().clock.fixed = Some(now);
+
+        let first = store.claim_due(w1, now, duration, limit).await.unwrap()[0].lease;
+        let renewed = store.renew_lease(id, first, now + duration * 2).await.unwrap();
+        // A backward adjustment must not shorten a renewal already stored.
+        store.lock().unwrap().clock.fixed = Some(now - Duration::from_secs(1));
+        assert_eq!(store.renew_lease(id, first, now + duration).await.unwrap(), renewed);
+        // An older lease snapshot with the same fencing token remains
+        // valid before the *stored* expiry, even if its own expiry passed.
+        store.lock().unwrap().clock.fixed = Some(renewed.until - Duration::from_nanos(1));
+        assert_eq!(store.renew_lease(id, first, first.until).await.unwrap(), renewed);
+        let before = store.get(id).unwrap();
+        assert_eq!(before.as_ref().unwrap().attempt, 0);
+
+        // Equality with the authoritative stored expiry excludes in-place
+        // mutations. They leave the previous durable state untouched.
+        store.lock().unwrap().clock.fixed = Some(renewed.until);
+        let failure = OutboxFailure::new(OutboxFailureKind::Transient);
+        assert!(matches!(
+            store.renew_lease(id, renewed, renewed.until + duration).await,
+            Err(InMemoryOutboxError::LeaseMismatch { .. })
+        ));
+        assert!(matches!(
+            store.begin_attempt(id, renewed).await,
+            Err(InMemoryOutboxError::LeaseMismatch { .. })
+        ));
+        assert!(matches!(
+            store.complete(id, renewed, renewed.until).await,
+            Err(InMemoryOutboxError::LeaseMismatch { .. })
+        ));
+        assert!(matches!(
+            store
+                .reschedule(id, renewed, OutboxRetry { available_at: renewed.until, failure })
+                .await,
+            Err(InMemoryOutboxError::LeaseMismatch { .. })
+        ));
+        assert!(matches!(
+            store.fail(id, renewed, failure).await,
+            Err(InMemoryOutboxError::LeaseMismatch { .. })
+        ));
+        assert_eq!(store.get(id).unwrap(), before);
+        assert_indexes(&store);
+
+        let next = store.claim_due(w2, renewed.until, duration, limit).await.unwrap();
+        assert_eq!(next.len(), 1);
+        assert_eq!((next[0].claim_count, next[0].attempt), (2, 0));
+        assert_ne!(next[0].lease.token, first.token);
+        assert!(matches!(
+            store.begin_attempt(id, next[0].lease).await,
+            Ok(OutboxAttemptStart::Started { attempt: 1 })
+        ));
+        assert_indexes(&store);
     }
 
     #[tokio::test]

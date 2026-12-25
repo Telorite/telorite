@@ -19,6 +19,8 @@ public-contract breaks use minor releases.
 - Opt-in durable polling admission before yielding or acknowledging updates
   (#967). Confirmation comes from the application's storage; this is not an
   exactly-once handler guarantee. Ordinary polling is unchanged.
+- Opt-in authenticated manual webhook construction with a bounded JSON body;
+  legacy constructors keep their existing contract.
 
 ### Fixed
 
@@ -31,6 +33,12 @@ public-contract breaks use minor releases.
   persisted fencing and checked deadlines, and a local webhook starter.
   Caller-controlled DO transactions are still unsupported; no changes to
   default features or public future bounds.
+- Contain unwinding Drafter accumulator/preview-clone failures, permanently
+  close failed sources and preserve uncertainty for in-flight effects.
+- Redact Bot debug configuration and transport URLs; escape quoted URL
+  attributes in the HTML renderer.
+- Report native PostgreSQL commit failures independently of version issuance.
+- Require exact documentation patch matches and executed Formal runtime checks.
 
 ### Tests
 

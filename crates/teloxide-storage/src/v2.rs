@@ -230,14 +230,6 @@ impl TxVersions {
         }
     }
 
-    /// Call only after operation admission has closed and all already-admitted
-    /// operations have finished. The state owns the first reference; only an
-    /// already-issued version can retain another. No new issuer can appear.
-    #[cfg(any(feature = "postgres-storage-nativetls", feature = "postgres-storage-rustls"))]
-    pub(crate) fn has_live_provisional_version(&self) -> bool {
-        Arc::strong_count(&self.committed) > 1
-    }
-
     fn marker_for(&self, key: &ScopedKey) -> Option<Arc<AtomicBool>> {
         self.writes.lock().unwrap().contains(key).then(|| Arc::clone(&self.committed))
     }

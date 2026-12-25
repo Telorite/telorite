@@ -945,58 +945,51 @@ impl From<reqwest::Error> for RequestError {
     }
 }
 
-/// Replaces token in the url in the error with `token:redacted` string.
-pub(crate) fn hide_token(mut error: reqwest::Error) -> reqwest::Error {
-    let url = match error.url_mut() {
-        Some(url) => url,
-        None => return error,
-    };
-
-    if let Some(mut segments) = url.path_segments() {
-        // Usually the url looks like "bot<token>/..." or "file/bot<token>/...".
-        let (beginning, segment) = match segments.next() {
-            Some("file") => ("file/", segments.next()),
-            segment => ("", segment),
-        };
-
-        if let Some(token) = segment.and_then(|s| s.strip_prefix("bot")) {
-            // make sure that what we are about to delete looks like a bot token
-            if let Some((id, secret)) = token.split_once(':') {
-                // The part before the : in the token is the id of the bot.
-                let id_character = |c: char| c.is_ascii_digit();
-
-                // The part after the : in the token is the secret.
-                //
-                // In all bot tokens we could find the secret is 35 characters long and is
-                // 0-9a-zA-Z_- only.
-                //
-                // It would be nice to research if TBA always has 35 character secrets or if it
-                // is just a coincidence.
-                const SECRET_LENGTH: usize = 35;
-                let secret_character = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-
-                if secret.len() >= SECRET_LENGTH
-                    && id.chars().all(id_character)
-                    && secret.chars().all(secret_character)
-                {
-                    // found token, hide only the token
-                    let without_token =
-                        &url.path()[(beginning.len() + "/bot".len() + token.len())..];
-                    let redacted = format!("{beginning}token:redacted{without_token}");
-
-                    url.set_path(&redacted);
-                    return error;
-                }
-            }
-        }
-    }
-
-    // couldn't find token in the url, hide the whole url
+/// Removes the request URL from a transport error. Custom API URLs can
+/// contain private configuration anywhere, so retaining even a partially
+/// redacted URL is not sufficient. The underlying error kind and status are
+/// unchanged.
+pub(crate) fn hide_token(error: reqwest::Error) -> reqwest::Error {
     error.without_url()
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn transport_error_redaction_preserves_error_category() {
+        use super::{DownloadError, RequestError};
+
+        // Construct a builder error and attach an entirely synthetic URL.
+        // No network request is made.
+        let error = || {
+            reqwest::Client::new()
+                .get("not a url")
+                .build()
+                .unwrap_err()
+                .with_url(
+                    reqwest::Url::parse(
+                        "https://fixture-name:fixture-value@example.invalid/fixture-path?fixture-key=fixture-query#fixture-fragment",
+                    )
+                    .unwrap(),
+                )
+        };
+        let RequestError::Network(request) = RequestError::from(error()) else {
+            panic!("expected network error");
+        };
+        let DownloadError::Network(download) = DownloadError::from(error()) else {
+            panic!("expected network error");
+        };
+        for error in [request, download] {
+            assert!(error.url().is_none());
+            assert!(error.is_builder());
+            assert!(error.status().is_none());
+            assert!(!format!("{error:?}").contains("fixture-"));
+            assert!(!format!("{error}").contains("fixture-"));
+        }
+        // The raw reqwest streaming API applies the very same redaction.
+        assert!(super::hide_token(error()).url().is_none());
+    }
+
     #[test]
     fn custom_result() {
         use super::ApiError;

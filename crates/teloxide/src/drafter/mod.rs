@@ -13,6 +13,13 @@
 //! user text; enabling the `tracing` feature installs the payload-free tracing
 //! observer by default.
 //!
+//! Built-in accumulator and preview-clone unwinds close the source and stop
+//! its worker; an already acknowledged commit remains acknowledged, but its
+//! failed segment reset cannot reopen the producer. In-flight external effects
+//! remain uncertain on cancellation, and no retry is implied. Source callbacks
+//! must not re-enter the source or block indefinitely; aborting panics and
+//! arbitrary panicking user destructors are outside this containment contract.
+//!
 //! Distributed rate limiting, persistence/recovery, automatic native-to-edit
 //! fallback, rich pagination and automatic semantic segment splitting are
 //! intentionally outside this local runtime's MVP boundary.

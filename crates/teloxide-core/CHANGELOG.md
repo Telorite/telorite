@@ -19,6 +19,9 @@ public-contract breaks use minor releases.
   arrays now produce a local validation error; inactive fields are unchanged.
 - Reject more than ten added user IDs only when managed-bot access is restricted
   (#959). Unrestricted lists are unchanged.
+- Redact Bot debug configuration and transport error URLs.
+- Reject unmatched exact generator documentation patches; document the Dice
+  value contract and outbox wall-clock lease expiry boundary.
 
 ## 0.17.0
 

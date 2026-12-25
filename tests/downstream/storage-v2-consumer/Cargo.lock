@@ -2059,7 +2059,7 @@ checksum = "ebdd6fd889b9cd1939cb867f62c82d23365ef45cd6a48a57c8b7e11975c28ad2"
 
 [[package]]
 name = "telorite-renderer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "telorite-core",
  "telorite-url",

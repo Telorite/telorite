@@ -2,7 +2,7 @@ use std::{
     future::Future,
     pin::Pin,
     sync::{
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         Arc,
     },
     task::{
@@ -22,7 +22,7 @@ use crate::{
     backoff::{exponential_backoff_strategy, BackoffStrategy},
     requests::{HasPayload, Request, Requester},
     stop::{mk_stop_token, StopFlag, StopToken},
-    types::{AllowedUpdate, Update},
+    types::{AllowedUpdate, Update, UpdateId},
     update_listeners::{assert_update_listener, AsUpdateStream, UpdateListener},
 };
 
@@ -44,6 +44,10 @@ pub enum PollingConfigError {
     /// A durable listener cannot acknowledge intentionally discarded updates.
     #[error("durable admission cannot be combined with dropping pending updates")]
     DurableDropConflict,
+    /// A guarded durable listener cannot start at a destructive negative
+    /// offset.
+    #[error("guarded durable polling requires a nonnegative initial offset")]
+    NegativeDurableOffset,
     /// The request limit exceeds Telegram's maximum of 100.
     #[error("maximum limit is 100, can't set limit to `{limit}`")]
     LimitTooLarge {
@@ -221,6 +225,7 @@ where
             initial_drop_done: false,
             backoff_strategy,
             admission: None,
+            request_permit: None,
         };
 
         Ok(assert_update_listener(polling))
@@ -258,16 +263,115 @@ where
         F: FnMut(Update) -> Fut + Send + 'static,
         Fut: Future<Output = Result<(), AdmissionUnconfirmed>> + Send + 'static,
     {
+        self.try_build_durable_with_hook(AdmissionHook::Legacy(Box::new(move |update| {
+            Box::pin(hook(update))
+        })))
+    }
+
+    fn try_build_durable_with_hook(
+        self,
+        hook: AdmissionHook,
+    ) -> Result<DurablePolling<R>, PollingConfigError> {
         if self.drop_pending_updates {
             return Err(PollingConfigError::DurableDropConflict);
         }
         let mut polling = self.try_build()?;
         let state = Arc::new(AtomicU8::new(ADMISSION_IDLE));
-        polling.admission = Some(Admission {
-            hook: Box::new(move |update| Box::pin(hook(update))),
-            state: Arc::clone(&state),
-        });
-        Ok(assert_update_listener(DurablePolling { polling, state }))
+        polling.admission = Some(Admission { hook, state: Arc::clone(&state) });
+        Ok(assert_update_listener(DurablePolling { polling, state, permit_failed: None }))
+    }
+
+    /// Opt in to both durable admission and an application-owned request
+    /// fence. The initial offset is explicit, never automatically rewound.
+    /// The caller must independently verify its current durable cursor and
+    /// owner/sequence epoch, including a non-acknowledging discovery at zero.
+    ///
+    /// The synchronous permit is called immediately before request creation
+    /// (which may send eagerly) and before every poll of the request future
+    /// (which may send lazily), including retries and graceful shutdown. It
+    /// must validate the exact proposed offset and bound its freshness for
+    /// the request timeout. It must be an idempotent check, not a
+    /// side-effecting reservation or a one-use authorization. It cannot
+    /// change the offset. Capture the current epoch/cursor gate in the
+    /// closure; no authority is minted here.
+    /// Refusal or panic is sticky across stream generations. This is a
+    /// local dispatch fence, not a guarantee of transport arrival time or
+    /// cancellation of a previously sent request.
+    ///
+    /// # Errors
+    /// Returns configuration errors, including destructive dropping or a
+    /// negative initial offset.
+    pub fn try_build_guarded_durable<F, Fut, P>(
+        self,
+        initial_offset: i64,
+        mut hook: F,
+        permit: P,
+    ) -> Result<DurablePolling<R>, PollingConfigError>
+    where
+        F: FnMut(Update) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<(), AdmissionUnconfirmed>> + Send + 'static,
+        P: FnMut(DurablePollRequest) -> Result<(), RequestPermitUnconfirmed> + Send + 'static,
+    {
+        self.try_build_guarded_durable_with_hook(
+            initial_offset,
+            AdmissionHook::Legacy(Box::new(move |update| Box::pin(hook(update)))),
+            permit,
+        )
+    }
+
+    /// Like [`Self::try_build_guarded_durable`], but gives each admission
+    /// hook a read-only observation of its actual received ordered batch.
+    ///
+    /// The hook still admits only the current update before it is yielded.
+    /// An observation carries the request descriptor checked by the permit,
+    /// all IDs returned in that normal successful response, and the current
+    /// update's zero-based ordinal. The IDs are not necessarily contiguous.
+    /// Empty, rejected, cancelled, failed and final acknowledgement responses
+    /// do not invoke the hook. An observation does not authorize requests,
+    /// establish an owner/epoch, prove transport delivery, or confirm any
+    /// other update in the batch; the caller must establish those facts
+    /// independently. Identical replayed responses can have identical
+    /// observations.
+    ///
+    /// # Errors
+    /// Same as [`Self::try_build_guarded_durable`].
+    pub fn try_build_guarded_durable_observed<F, Fut, P>(
+        self,
+        initial_offset: i64,
+        mut hook: F,
+        permit: P,
+    ) -> Result<DurablePolling<R>, PollingConfigError>
+    where
+        F: FnMut(DurablePollObservation) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<(), AdmissionUnconfirmed>> + Send + 'static,
+        P: FnMut(DurablePollRequest) -> Result<(), RequestPermitUnconfirmed> + Send + 'static,
+    {
+        self.try_build_guarded_durable_with_hook(
+            initial_offset,
+            AdmissionHook::Observed(Box::new(move |observation| Box::pin(hook(observation)))),
+            permit,
+        )
+    }
+
+    fn try_build_guarded_durable_with_hook<P>(
+        self,
+        initial_offset: i64,
+        hook: AdmissionHook,
+        permit: P,
+    ) -> Result<DurablePolling<R>, PollingConfigError>
+    where
+        P: FnMut(DurablePollRequest) -> Result<(), RequestPermitUnconfirmed> + Send + 'static,
+    {
+        if initial_offset < 0 {
+            return Err(PollingConfigError::NegativeDurableOffset);
+        }
+        let mut durable = self.try_build_durable_with_hook(hook)?;
+        let failed = Arc::new(AtomicBool::new(false));
+        durable.polling.last_issued_offset = initial_offset;
+        durable.polling.request_permit =
+            Some(RequestPermit { check: Box::new(permit), failed: Arc::clone(&failed) });
+        durable.permit_failed = Some(failed);
+        Ok(durable)
     }
 }
 
@@ -430,10 +534,14 @@ pub struct Polling<B: Requester> {
     initial_drop_done: bool,
     backoff_strategy: BackoffStrategy,
     admission: Option<Admission>,
+    request_permit: Option<RequestPermit>,
 }
 
 type AdmissionFuture = Pin<Box<dyn Future<Output = Result<(), AdmissionUnconfirmed>> + Send>>;
-type AdmissionHook = Box<dyn FnMut(Update) -> AdmissionFuture + Send>;
+enum AdmissionHook {
+    Legacy(Box<dyn FnMut(Update) -> AdmissionFuture + Send>),
+    Observed(Box<dyn FnMut(DurablePollObservation) -> AdmissionFuture + Send>),
+}
 
 struct Admission {
     hook: AdmissionHook,
@@ -457,6 +565,106 @@ impl Admission {
 #[error("durable update admission was not confirmed")]
 pub struct AdmissionUnconfirmed;
 
+/// Exact proposed request at the local dispatch boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DurablePollRequest {
+    /// Offset to be sent, without modification by the permit.
+    pub offset: i64,
+    /// Whether this is the final graceful acknowledgement request.
+    pub final_ack: bool,
+    /// The proposed timeout in seconds (None is the Bot API default).
+    pub timeout: Option<u32>,
+}
+
+/// One update observed within an actual ordered successful polling response.
+///
+/// This is observation data, not a durable commit receipt or request permit.
+/// Only IDs of the other members are retained, not their payloads. The
+/// original current update is yielded unchanged after the hook confirms it.
+pub struct DurablePollObservation {
+    request: DurablePollRequest,
+    ordered_ids: Arc<[UpdateId]>,
+    ordinal: usize,
+    update: Update,
+}
+
+impl DurablePollObservation {
+    /// The exact local request descriptor checked by the request permit.
+    pub fn request(&self) -> DurablePollRequest {
+        self.request
+    }
+
+    /// All update IDs returned by the requester in this response, in order.
+    /// IDs can contain gaps; this is not a generated sequence or global batch
+    /// ID.
+    pub fn ordered_update_ids(&self) -> &[UpdateId] {
+        &self.ordered_ids
+    }
+
+    /// Zero-based position of the current update in `ordered_update_ids`.
+    pub fn ordinal(&self) -> usize {
+        self.ordinal
+    }
+
+    /// The owned copy of the current update supplied to admission.
+    pub fn update(&self) -> &Update {
+        &self.update
+    }
+
+    /// Consumes the observation and returns its current update.
+    pub fn into_update(self) -> Update {
+        self.update
+    }
+}
+
+struct ObservedBatch {
+    request: DurablePollRequest,
+    ordered_ids: Arc<[UpdateId]>,
+}
+
+impl ObservedBatch {
+    fn observation(&self, remaining: usize, update: &Update) -> Option<DurablePollObservation> {
+        // `remaining` counts the buffer after its current member was removed.
+        let ordinal = self.ordered_ids.len().checked_sub(remaining)?.checked_sub(1)?;
+        if self.ordered_ids.get(ordinal) != Some(&update.id) {
+            return None;
+        }
+        Some(DurablePollObservation {
+            request: self.request,
+            ordered_ids: Arc::clone(&self.ordered_ids),
+            ordinal,
+            update: update.clone(),
+        })
+    }
+}
+
+/// The application's current request fence did not authorize dispatch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("durable polling request was not authorized")]
+pub struct RequestPermitUnconfirmed;
+
+type RequestPermitHook =
+    Box<dyn FnMut(DurablePollRequest) -> Result<(), RequestPermitUnconfirmed> + Send>;
+
+struct RequestPermit {
+    check: RequestPermitHook,
+    failed: Arc<AtomicBool>,
+}
+
+impl RequestPermit {
+    fn authorize(&mut self, request: DurablePollRequest) -> bool {
+        // Arm before calling user code; a caught panic remains terminal.
+        if self.failed.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        if (self.check)(request).is_err() {
+            return false;
+        }
+        self.failed.store(false, Ordering::Release);
+        true
+    }
+}
+
 /// Durable polling errors distinguish ordinary request errors from terminal
 /// admission or ordering failures.
 #[derive(Debug, thiserror::Error)]
@@ -472,6 +680,9 @@ pub enum DurablePollingError<E> {
     /// The server batch violated increasing offset order.
     #[error("durable polling received an invalid update batch order")]
     InvalidBatchOrder,
+    /// The request fence refused or panicked; no further requests are allowed.
+    #[error(transparent)]
+    RequestPermit(RequestPermitUnconfirmed),
 }
 
 /// Opt-in polling listener with durable admission before acknowledgement.
@@ -480,6 +691,7 @@ pub enum DurablePollingError<E> {
 pub struct DurablePolling<B: Requester> {
     polling: Polling<B>,
     state: Arc<AtomicU8>,
+    permit_failed: Option<Arc<AtomicBool>>,
 }
 
 impl<B: Requester + Send + 'static> UpdateListener for DurablePolling<B> {
@@ -501,6 +713,7 @@ pub struct DurablePollingStream<'a, B: Requester> {
     #[pin]
     inner: PollingStream<'a, B>,
     state: Arc<AtomicU8>,
+    permit_failed: Option<Arc<AtomicBool>>,
     ended: bool,
 }
 
@@ -511,6 +724,7 @@ impl<'a, B: Requester + Send + 'a> AsUpdateStream<'a> for DurablePolling<B> {
     fn as_stream(&'a mut self) -> Self::Stream {
         DurablePollingStream {
             state: Arc::clone(&self.state),
+            permit_failed: self.permit_failed.clone(),
             inner: self.polling.as_stream(),
             ended: false,
         }
@@ -529,6 +743,12 @@ impl<B: Requester> Stream for DurablePollingStream<'_, B> {
             Some(result) => Ready(Some(result.map_err(DurablePollingError::Request))),
             None => {
                 *this.ended = true;
+                if this.permit_failed.as_ref().is_some_and(|failed| failed.load(Ordering::Acquire))
+                {
+                    return Ready(Some(Err(DurablePollingError::RequestPermit(
+                        RequestPermitUnconfirmed,
+                    ))));
+                }
                 match this.state.load(Ordering::Acquire) {
                     ADMISSION_IDLE => Ready(None),
                     ADMISSION_INVALID_BATCH => {
@@ -586,6 +806,7 @@ pub struct PollingStream<'a, B: Requester> {
 
     /// Whether the in-flight request is an initial destructive drop.
     in_flight_initial_drop: bool,
+    in_flight_permit_request: Option<DurablePollRequest>,
 
     /// Timeout parameter for normal `get_updates()` calls.
     timeout: Option<u32>,
@@ -599,6 +820,8 @@ pub struct PollingStream<'a, B: Requester> {
 
     /// Buffer of updates to be yielded.
     buffer: vec::IntoIter<Update>,
+    // Present only for a validated nonempty response in observed mode.
+    observed_batch: Option<ObservedBatch>,
 
     // The original update stays in this generation until admission confirms.
     pending_admission: Option<(Update, AdmissionFuture)>,
@@ -656,11 +879,13 @@ impl<'a, B: Requester + Send + 'a> AsUpdateStream<'a> for Polling<B> {
         PollingStream {
             polling: self,
             in_flight_initial_drop: false,
+            in_flight_permit_request: None,
             timeout,
             allowed_updates,
             force_stop: false,
             stopping: false,
             buffer: Vec::new().into_iter(),
+            observed_batch: None,
             pending_admission: None,
             in_flight: None,
             flag,
@@ -677,7 +902,15 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
         log::trace!("polling polling stream");
         let mut this = self.as_mut().project();
 
-        if *this.force_stop {
+        if *this.force_stop
+            || this
+                .polling
+                .request_permit
+                .as_ref()
+                .is_some_and(|gate| gate.failed.load(Ordering::Acquire))
+        {
+            *this.force_stop = true;
+            *this.observed_batch = None;
             return Ready(None);
         }
 
@@ -690,6 +923,7 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                 // if the consumer catches the unwind and repolls this stream.
                 if !admission_policy::may_continue(admission.state.load(Ordering::Acquire), true) {
                     *this.force_stop = true;
+                    *this.observed_batch = None;
                     return Ready(None);
                 }
                 // Register the stop waker while admission is pending. A
@@ -698,6 +932,7 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                 if matches!(this.flag.as_mut().poll(cx), Poll::Ready(())) {
                     admission.on_event(EVENT_UNCONFIRMED);
                     *this.force_stop = true;
+                    *this.observed_batch = None;
                     *this.pending_admission = None;
                     return Ready(None);
                 }
@@ -722,6 +957,7 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                 if !confirmed {
                     admission.on_event(EVENT_UNCONFIRMED);
                     *this.force_stop = true;
+                    *this.observed_batch = None;
                     return Ready(None);
                 }
                 // No await or external request between confirmed admission,
@@ -734,17 +970,37 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
             // commit. The owner remains poisoned until it is destroyed.
             if !admission_policy::may_continue(admission.state.load(Ordering::Acquire), false) {
                 *this.force_stop = true;
+                *this.observed_batch = None;
                 return Ready(None);
             }
             // Once stopped, discard unused buffered updates, not their
             // acknowledgements. The final request uses only the admitted prefix.
             if matches!(this.flag.as_mut().poll(cx), Poll::Ready(())) {
                 *this.buffer = Vec::new().into_iter();
+                *this.observed_batch = None;
             }
             if let Some(upd) = this.buffer.next() {
-                // Arm poison before invoking even a synchronous hook body.
+                // Arm poison before invoking either synchronous hook body.
                 admission.on_event(EVENT_BEGIN);
-                let future = (admission.hook)(upd.clone());
+                let future = match &mut admission.hook {
+                    AdmissionHook::Legacy(hook) => hook(upd.clone()),
+                    AdmissionHook::Observed(hook) => {
+                        let observation = this
+                            .observed_batch
+                            .as_ref()
+                            .and_then(|batch| batch.observation(this.buffer.len(), &upd));
+                        let Some(observation) = observation else {
+                            admission.on_event(EVENT_UNCONFIRMED);
+                            *this.force_stop = true;
+                            *this.observed_batch = None;
+                            return Ready(None);
+                        };
+                        hook(observation)
+                    }
+                };
+                if this.buffer.len() == 0 {
+                    *this.observed_batch = None;
+                }
                 *this.pending_admission = Some((upd, future));
                 cx.waker().wake_by_ref();
                 return Poll::Pending;
@@ -764,12 +1020,22 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
 
             log::trace!("dropping in-flight request");
             this.in_flight.set(None);
+            *this.in_flight_permit_request = None;
         }
         // Poll in-flight future until completion
         else if let Some(in_flight) = this.in_flight.as_mut().as_pin_mut() {
+            if let Some(gate) = &mut this.polling.request_permit {
+                let request = this.in_flight_permit_request.expect("guarded request context");
+                if !gate.authorize(request) {
+                    *this.force_stop = true;
+                    this.in_flight.set(None);
+                    return Ready(None);
+                }
+            }
             let res = ready!(in_flight.poll(cx));
             log::trace!("in-flight request completed");
             let initial_drop = std::mem::take(this.in_flight_initial_drop);
+            let response_request = this.in_flight_permit_request.take();
             this.in_flight.set(None);
             *this.allowed_updates = subscription::after_response(
                 this.allowed_updates.take(),
@@ -823,6 +1089,16 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                                 admission.on_event(EVENT_INVALID_BATCH);
                                 *this.force_stop = true;
                                 return Ready(None);
+                            }
+                            if matches!(&admission.hook, AdmissionHook::Observed(_))
+                                && !updates.is_empty()
+                            {
+                                *this.observed_batch = response_request
+                                    .filter(|request| !request.final_ack)
+                                    .map(|request| ObservedBatch {
+                                        request,
+                                        ordered_ids: updates.iter().map(|upd| upd.id).collect(),
+                                    });
                             }
                         }
                         // Buffer only; watermark advances on yield above.
@@ -898,7 +1174,7 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
         } else {
             this.polling.last_issued_offset
         };
-        let (offset, limit, timeout) = match (this.stopping, initial_drop) {
+        let (offset, limit, timeout) = match (*this.stopping, initial_drop) {
             // Normal `get_updates()` call: offset is the parent watermark
             // (last issued update + 1), shared across generations.
             (false, false) => (watermark, this.polling.limit, *this.timeout),
@@ -922,6 +1198,14 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
             subscription::after_drop_attempt(this.polling.initial_drop_done, initial_drop, false);
         *this.in_flight_initial_drop = initial_drop;
 
+        if let Some(gate) = &mut this.polling.request_permit {
+            let request = DurablePollRequest { offset, final_ack: *this.stopping, timeout };
+            if !gate.authorize(request) {
+                *this.force_stop = true;
+                return Ready(None);
+            }
+            *this.in_flight_permit_request = Some(request);
+        }
         let req = this
             .polling
             .bot

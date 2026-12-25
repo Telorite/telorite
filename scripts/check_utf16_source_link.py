@@ -285,7 +285,12 @@ def main() -> None:
     for clause in (
         "mod admission_policy;",
         "admission_policy::after_event(phase, event)",
-        "admission.on_event(EVENT_BEGIN); let future = (admission.hook)(upd.clone());",
+        "admission.on_event(EVENT_BEGIN); let future = match &mut admission.hook { AdmissionHook::Legacy(hook) => hook(upd.clone()), AdmissionHook::Observed(hook) => {",
+        "let observation = this.observed_batch.as_ref().and_then(|batch| batch.observation(this.buffer.len(), &upd)); let Some(observation) = observation else { admission.on_event(EVENT_UNCONFIRMED); *this.force_stop = true; *this.observed_batch = None; return Ready(None); }; hook(observation)",
+        "let res = ready!(in_flight.poll(cx)); log::trace!(\"in-flight request completed\"); let initial_drop = std::mem::take(this.in_flight_initial_drop); let response_request = this.in_flight_permit_request.take(); this.in_flight.set(None);",
+        "let request = DurablePollRequest { offset, final_ack: *this.stopping, timeout }; if !gate.authorize(request) { *this.force_stop = true; return Ready(None); } *this.in_flight_permit_request = Some(request);",
+        "if invalid { admission.on_event(EVENT_INVALID_BATCH); *this.force_stop = true; return Ready(None); } if matches!(&admission.hook, AdmissionHook::Observed(_)) && !updates.is_empty() { *this.observed_batch = response_request.filter(|request| !request.final_ack).map(|request| ObservedBatch { request, ordered_ids: updates.iter().map(|upd| upd.id).collect(), }); }",
+        "let ordinal = self.ordered_ids.len().checked_sub(remaining)?.checked_sub(1)?; if self.ordered_ids.get(ordinal) != Some(&update.id) { return None; }",
         "admission.on_event(EVENT_POLL); let result = match future.as_mut().poll(cx)",
         "admission.on_event(EVENT_WAIT); return Poll::Pending;",
         "drop(completed); let confirmed = result.is_ok(); let offset = admission_policy::offset_after(",
@@ -300,7 +305,7 @@ def main() -> None:
     ):
         if compact.count(re.sub(r"\s+", "", clause)) != 1:
             fail(f"durable polling production bridge must be reviewed: {clause!r}")
-    if compact.count("admission_policy::may_continue(") != 2 or compact.count("admission.on_event(EVENT_UNCONFIRMED);") != 2:
+    if compact.count("admission_policy::may_continue(") != 2 or compact.count("admission.on_event(EVENT_UNCONFIRMED);") != 3:
         fail("durable polling pending and resumed owner policy must be checked at both effect boundaries")
     print("PASS: durable polling routes confirmed offsets, owner transitions and ACK through linked pure policy")
 

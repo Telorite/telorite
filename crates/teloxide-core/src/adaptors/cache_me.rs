@@ -45,7 +45,10 @@ impl<T> Generation<T> {
 /// Bot's user is hardly ever changed, so sometimes it's reasonable to cache
 /// response from `get_me` method. Concurrent cold requests share one successful
 /// fetch per cache generation. A failed or cancelled fetch leaves the cache
-/// empty.
+/// empty. A queued caller can then initiate its own fetch, so repeated
+/// failures can cause successive requests, one at a time in that
+/// generation. Failures are neither cached nor shared, and the adaptor
+/// does not automatically retry a caller's failed request.
 ///
 /// Self-mutating methods invalidate the cache on every outcome that does not
 /// definitively answer whether the mutation was applied — and on every error
@@ -653,6 +656,67 @@ mod single_flight_tests {
         assert_eq!(waiter.as_mut().poll(&mut context), Poll::Ready(Ok(7)));
         assert_eq!(polls.get(), 1);
         assert_eq!(generation.get(), Some(&7));
+    }
+
+    #[test]
+    fn failed_fetches_release_slot_without_caching_or_sharing_errors() {
+        use std::{cell::Cell, future::poll_fn};
+
+        #[derive(Debug, PartialEq, Eq)]
+        struct IndividualError(u8);
+
+        let generation = Arc::new(Generation::new());
+        let release_first = Cell::new(false);
+        let mut first = Box::pin(Init::new(
+            poll_fn(|_| {
+                if release_first.get() {
+                    Poll::Ready(Err::<u8, _>(IndividualError(1)))
+                } else {
+                    Poll::Pending
+                }
+            }),
+            Arc::clone(&generation),
+        ));
+        let second_polls = Cell::new(0);
+        let mut second = Box::pin(Init::new(
+            poll_fn(|_| {
+                second_polls.set(second_polls.get() + 1);
+                Poll::Ready(Err::<u8, _>(IndividualError(2)))
+            }),
+            Arc::clone(&generation),
+        ));
+        let success_polls = Cell::new(0);
+        let mut success = Box::pin(Init::new(
+            poll_fn(|_| {
+                success_polls.set(success_polls.get() + 1);
+                Poll::Ready(Ok::<_, IndividualError>(7))
+            }),
+            Arc::clone(&generation),
+        ));
+        let mut follower = Box::pin(Init::new(
+            poll_fn(|_| -> Poll<Result<u8, IndividualError>> {
+                panic!("a cached success must not poll the follower's transport")
+            }),
+            Arc::clone(&generation),
+        ));
+        let mut context = Context::from_waker(std::task::Waker::noop());
+        assert!(first.as_mut().poll(&mut context).is_pending());
+        assert!(second.as_mut().poll(&mut context).is_pending());
+        assert!(success.as_mut().poll(&mut context).is_pending());
+        assert!(follower.as_mut().poll(&mut context).is_pending());
+        assert_eq!((second_polls.get(), success_polls.get()), (0, 0));
+
+        release_first.set(true);
+        assert_eq!(first.as_mut().poll(&mut context), Poll::Ready(Err(IndividualError(1))));
+        assert!(generation.get().is_none());
+        assert_eq!(second.as_mut().poll(&mut context), Poll::Ready(Err(IndividualError(2))));
+        assert!(generation.get().is_none());
+        assert_eq!((second_polls.get(), success_polls.get()), (1, 0));
+
+        assert_eq!(success.as_mut().poll(&mut context), Poll::Ready(Ok(7)));
+        assert_eq!(generation.get(), Some(&7));
+        assert_eq!(follower.as_mut().poll(&mut context), Poll::Ready(Ok(7)));
+        assert_eq!((second_polls.get(), success_polls.get()), (1, 1));
     }
 
     #[test]

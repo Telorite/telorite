@@ -9,6 +9,32 @@ public-contract breaks use minor releases.
 
 ## Unreleased
 
+## 0.21.2
+
+*Draft hotfix; not a publication notice.*
+
+### Fixed
+
+- With opt-in `event-ops`, select `sender_chat` before the compatibility
+  `from` user for created and edited messages; use the same normalized author
+  policy for reply targets. Keep the reply message reference without
+  attributing a fake user or creating a false interaction.
+- In text-fold operations, discard orphan combining marks, break mark
+  adjacency across discarded characters, classify marks before alphabetic
+  letters using the normalization crate's Unicode data, and normalize the
+  filtered result again so prepared needles can match newly composable
+  character sequences.
+
+### Tests
+
+- Add the reported actor/target and text-fold regressions, extra attribution
+  controls for edited messages and unchanged channel-post subscription
+  behavior, and Unicode mark/normalization cases.
+
+See the [draft release notes](docs/releases/0.21.2.md). Only the facade's
+package version changes; existing default features and dependencies remain
+unchanged. Actual runtime, Formal and release validation are pending.
+
 ## 0.21.1
 
 ### Added

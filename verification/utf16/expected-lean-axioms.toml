@@ -796,6 +796,10 @@ name = "Teloxide.EventOpsPolicy.messageActor_user_iff"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
+name = "Teloxide.EventOpsPolicy.messageActor_senderChat_iff"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
 name = "Teloxide.EventOpsPolicy.messageTargetObservable_iff"
 axioms = []
 

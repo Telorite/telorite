@@ -283,6 +283,9 @@ jobs:
             dispatching::event_ops::tests::fold_keeps_letters_and_marks_drops_rest \
             dispatching::event_ops::tests::fold_needle_rejects_empty_after_folding \
             dispatching::event_ops::tests::fold_drops_orphan_marks_and_emoji_only_needles \
+            dispatching::event_ops::tests::fold_marks_require_an_adjacent_real_letter \
+            dispatching::event_ops::tests::prepared_fold_needle_matches_original_hangul \
+            dispatching::event_ops::tests::fold_is_idempotent_on_composed_and_filtered_sequences \
             dispatching::event_ops::tests::raw_arguments_are_normalised_inside_predicates \
             dispatching::event_ops::tests::dts_interface_matches_normalized_event_fields \
             dispatching::event_ops::tests::ops_match_bundle_semantics \
@@ -293,6 +296,36 @@ jobs:
             dispatching::event_ops_policy::tests::actor_shapes_follow_the_contract \
             dispatching::event_ops_policy::tests::membership_and_reaction_shapes_follow_the_contract \
             dispatching::event_ops_policy::tests::fold_never_emits_orphan_marks
+          do
+            grep -Fx "test $test_name ... ok" "$log"
+          done
+
+          # Keep the independent public facade reproducer and attribution
+          # controls on both event-ops feature lanes. The ordinary workspace
+          # matrix does not necessarily enable this opt-in feature.
+          cargo "+$EVENT_OPS_TOOLCHAIN" test --locked -p telorite \
+            "${features[@]}" --test review_event_ops -- --format pretty | tee "$log"
+          for test_name in \
+            sender_chat_takes_precedence_over_compatibility_user \
+            reply_to_sender_chat_has_no_user_interaction \
+            orphan_alphabetic_combining_mark_is_rejected \
+            prevalidated_needle_matches_the_same_text \
+            dropped_emoji_does_not_leave_selector \
+            ordinary_reply_keeps_both_users \
+            self_reply_keeps_message_reference_only
+          do
+            grep -Fx "test $test_name ... ok" "$log"
+          done
+
+          cargo "+$EVENT_OPS_TOOLCHAIN" test --locked -p telorite \
+            "${features[@]}" --test review_event_ops_attribution -- --format pretty | tee "$log"
+          for test_name in \
+            edited_sender_chat_takes_precedence_over_compatibility_user \
+            sender_chat_without_compatibility_user_is_still_anonymous \
+            anonymous_reply_to_real_user_cannot_create_interaction \
+            reply_to_sender_chat_without_compatibility_from_keeps_reference \
+            edited_reply_to_sender_chat_has_no_user_interaction \
+            channel_posts_remain_outside_v1_subscriptions
           do
             grep -Fx "test $test_name ... ok" "$log"
           done

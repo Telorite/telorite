@@ -24,8 +24,7 @@
 
 use super::event_ops_policy::{self, FoldClass, MemberTransition, MessageActor, ReactionActor};
 use crate::types::{ChatMemberKind, Message, Update, UpdateKind};
-use unicode_general_category::{get_general_category, GeneralCategory};
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 /// One normalized Telegram event. See module docs for field semantics;
 /// `None` always means "not observable in this update", never a guess.
@@ -74,6 +73,18 @@ fn user_id_string(id: u64) -> String {
     id.to_string()
 }
 
+/// Shared actor/target projection. Telegram's compatibility `from`
+/// is not an observable user when the message was sent as a chat.
+fn observable_message_author(message: &Message) -> (MessageActor, Option<String>) {
+    let shape =
+        event_ops_policy::message_actor(message.from.is_some(), message.sender_chat.is_some());
+    let user = match shape {
+        MessageActor::User => message.from.as_ref().map(|user| user_id_string(user.id.0)),
+        _ => None,
+    };
+    (shape, user)
+}
+
 fn message_event(
     event_kind: &'static str,
     update_id: i64,
@@ -82,14 +93,10 @@ fn message_event(
     message: &Message,
 ) -> NormalizedEvent {
     let reply = message.reply_to_message();
-    let actor_shape =
-        event_ops_policy::message_actor(message.from.is_some(), message.sender_chat.is_some());
-    let actor = match actor_shape {
-        MessageActor::User => message.from.as_ref().map(|user| user_id_string(user.id.0)),
-        _ => None,
-    };
-    // Self-replies carry no distinct observable target.
-    let reply_author = reply.and_then(|r| r.from.as_ref()).map(|user| user_id_string(user.id.0));
+    let (actor_shape, actor) = observable_message_author(message);
+    // Self-replies carry no distinct observable target. Apply the same
+    // sender-chat policy to the reply, including compatibility fake users.
+    let reply_author = reply.and_then(|message| observable_message_author(message).1);
     let is_self_reply = reply_author.is_some() && actor.is_some() && reply_author == actor;
     let target =
         if event_ops_policy::message_target_observable(reply_author.is_some(), is_self_reply) {
@@ -263,28 +270,28 @@ impl std::fmt::Display for OpError {
 
 impl std::error::Error for OpError {}
 
-/// Folds text for comparison: NFKC, lowercase, keeping only Unicode
-/// letters and combining marks. Digits, spaces and punctuation vanish,
-/// so `"п р и! В3ет"` folds to `"привет"`. This is a comparison
+/// Folds text for comparison: NFKC, lowercase, then letters and combining
+/// marks adjacent to a letter (including chains of marks). Digits, spaces,
+/// punctuation and emoji vanish and break the mark's base adjacency.
+/// The filtered result is normalized again, so newly adjacent characters
+/// can compose and a prepared needle stays stable on a second fold.
+/// For example, `"п р и! В3ет"` folds to `"привет"`. This is a comparison
 /// normalization only — the original text is never rewritten.
 pub fn fold_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    // A combining mark is kept only behind an emitted alphabetic base:
-    // orphan marks (variation selectors of a dropped emoji, a lone accent)
-    // must not survive as a non-empty needle. The keep/base decisions are
-    // the pure `event_ops_policy` fold functions.
+    // Marks take precedence over Alphabetic: some scripts' vowel signs
+    // have both properties but cannot establish a base. Use the same
+    // Unicode data as normalization, so newer Alphabetic marks are never
+    // mistaken for letters by an older category table. Other characters
+    // break adjacency even though they are not emitted. The keep/base
+    // decisions are the pure `event_ops_policy` fold functions.
     let mut have_base = false;
     for ch in text.nfkc() {
         for lowered in ch.to_lowercase() {
-            let class = if lowered.is_alphabetic() {
-                FoldClass::Letter
-            } else if matches!(
-                get_general_category(lowered),
-                GeneralCategory::NonspacingMark
-                    | GeneralCategory::SpacingMark
-                    | GeneralCategory::EnclosingMark
-            ) {
+            let class = if is_combining_mark(lowered) {
                 FoldClass::Mark
+            } else if lowered.is_alphabetic() {
+                FoldClass::Letter
             } else {
                 FoldClass::Other
             };
@@ -294,7 +301,10 @@ pub fn fold_text(text: &str) -> String {
             have_base = event_ops_policy::fold_base_after(have_base, class);
         }
     }
-    out
+    // Filtering may join previously separated composable characters
+    // (e.g. Hangul Jamo). Finish in the same normalization form used at
+    // entry so callers may safely pass a prepared needle to the predicate.
+    out.nfkc().collect()
 }
 
 /// Validates and folds a `text.fold_contains` needle at publication.
@@ -651,6 +661,84 @@ mod tests {
         assert_eq!(fold_needle("\u{301}"), Err(OpError::EmptyNeedle));
         // Marks behind a real letter are kept (NFKC composes e + acute).
         assert_eq!(fold_text("e\u{301}!"), "\u{e9}");
+    }
+
+    #[test]
+    fn fold_marks_require_an_adjacent_real_letter() {
+        // Hebrew sheva (Mn) and Devanagari visarga (Mc) can be Alphabetic.
+        // An enclosing mark (Me) is also not a base; Sharada signs OE/OOE
+        // were added after the previous category table (Unicode 16).
+        for mark in ["\u{05b0}", "\u{0903}", "\u{20dd}", "\u{11b60}", "\u{11b61}"] {
+            assert_eq!(fold_needle(mark), Err(OpError::EmptyNeedle));
+            assert_eq!(fold_text(&format!("a-{mark}")), "a");
+            assert_eq!(fold_text(&format!("a{mark}")), format!("a{mark}"));
+        }
+        // Keep the entire adjacent chain behind a real Hebrew letter.
+        assert_eq!(fold_text("\u{05d0}\u{05b0}\u{05b1}"), "\u{05d0}\u{05b0}\u{05b1}");
+        assert_eq!(fold_text("при❤️вет"), "привет");
+        assert_eq!(fold_text("a1\u{fe0f}\u{20e3}b"), "ab");
+    }
+
+    #[test]
+    fn prepared_fold_needle_matches_original_hangul() {
+        let raw = "\u{1100}-\u{1161}";
+        let prepared = fold_needle(raw).unwrap();
+        assert_eq!(prepared, "\u{ac00}");
+        assert_eq!(fold_text(&prepared), prepared);
+        let e = event(Some(raw));
+        assert!(text_fold_contains(&e, raw));
+        assert!(text_fold_contains(&e, &prepared));
+        assert_eq!(text_fold_contains(&e, raw), text_fold_contains(&e, &prepared));
+    }
+
+    #[test]
+    fn fold_is_idempotent_on_composed_and_filtered_sequences() {
+        // Deterministic generated cases exercise adjacency across script,
+        // normalization, case, mark and discarded-character boundaries.
+        let units = [
+            "",
+            "A",
+            "İ",
+            "ẞ",
+            "ﬁ",
+            "Ａ",
+            "й",
+            "א",
+            "क",
+            "\u{1100}",
+            "\u{1161}",
+            "\u{11a8}",
+            "\u{0301}",
+            "\u{0323}",
+            "\u{05b0}",
+            "\u{0903}",
+            "\u{20dd}",
+            "\u{fe0f}",
+            "-",
+            " ",
+            "7",
+            "❤",
+            "\u{11b60}",
+            "\u{11b61}",
+        ];
+        for a in units {
+            for b in units {
+                for c in units {
+                    let raw = [a, b, c].concat();
+                    let folded = fold_text(&raw);
+                    assert_eq!(fold_text(&folded), folded, "raw={raw:?}");
+                    let e = event(Some(&raw));
+                    if let Ok(prepared) = fold_needle(&raw) {
+                        assert_eq!(prepared, folded);
+                        assert!(text_fold_contains(&e, &raw), "raw={raw:?}");
+                        assert!(text_fold_contains(&e, &prepared), "raw={raw:?}");
+                    } else {
+                        assert!(folded.is_empty(), "raw={raw:?}");
+                        assert!(!text_fold_contains(&e, &raw));
+                    }
+                }
+            }
+        }
     }
 
     #[test]

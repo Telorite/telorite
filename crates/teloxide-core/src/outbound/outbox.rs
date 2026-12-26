@@ -321,6 +321,8 @@ pub struct OutboxWorkerSettings {
     pub transient_backoff_max: Duration,
     /// Optional runtime ordering lane. The lane is not persisted; it is a
     /// worker-local execution policy layered over durable metadata.
+    /// A lane owned by another queue disables claims (see
+    /// [`OutboundOutbox::run_once`]).
     pub lane: Option<OutboundLane>,
 }
 
@@ -508,6 +510,11 @@ where
         queue: OutboundQueue,
         settings: OutboxWorkerSettings,
     ) -> Self {
+        if settings.lane.as_ref().is_some_and(|lane| !lane.belongs_to(&queue)) {
+            log::error!(
+                "outbox claims disabled: ordering lane belongs to a different outbound queue"
+            );
+        }
         Self { store: Arc::new(store), executor: Arc::new(executor), queue, settings }
     }
 
@@ -550,8 +557,14 @@ where
 
     /// Claims and processes one bounded batch. The returned count includes
     /// records whose execution was rescheduled or terminally failed.
+    /// A foreign ordering lane disables claims and returns zero. The
+    /// configuration error is logged once at construction. No attempts
+    /// or leases are consumed by a misconfigured worker.
     pub async fn run_once(&self) -> Result<usize, OutboxWorkerError<S::Error>> {
         self.validate_timing()?;
+        if self.settings.lane.as_ref().is_some_and(|lane| !lane.belongs_to(&self.queue)) {
+            return Ok(0);
+        }
         let claimed = self
             .store
             .claim_due(
@@ -638,7 +651,11 @@ where
         let acquire = heartbeat.drive(acquire).await?;
         let mut permit = match acquire {
             Ok(permit) => permit,
-            Err(OutboundAcquireError::QueueFull | OutboundAcquireError::Closed) => {
+            Err(
+                OutboundAcquireError::QueueFull
+                | OutboundAcquireError::Closed
+                | OutboundAcquireError::ForeignLane,
+            ) => {
                 return self
                     .retry_or_fail(
                         &mut heartbeat,
@@ -2682,5 +2699,27 @@ mod tests {
         .is_none());
         assert!(std::error::Error::source(&OutboxWorkerError::<std::io::Error>::InvalidRetryDelay)
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn foreign_lane_does_not_claim_or_spend_an_attempt() {
+        let store = InMemoryOutboxStore::new();
+        let OutboxEnqueueResult::Inserted(id) = store.enqueue(request("foreign")).await.unwrap()
+        else {
+            unreachable!()
+        };
+        let before = store.get(id).unwrap().unwrap();
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let executor =
+            RecordingExecutor { started: started.clone(), result: Mutex::new(VecDeque::new()) };
+        let other = queue();
+        let settings = OutboxWorkerSettings {
+            lane: Some(other.handle().ordered_start_lane()),
+            ..Default::default()
+        };
+        let worker = OutboundOutbox::new(store.clone(), executor, queue(), settings);
+        assert_eq!(worker.run_once().await.unwrap(), 0);
+        assert!(started.lock().unwrap().is_empty());
+        assert_eq!(store.get(id).unwrap().unwrap(), before);
     }
 }

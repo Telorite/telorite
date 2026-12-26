@@ -203,7 +203,7 @@ struct InternalCoalesceKey {
     user_key: u64,
 }
 
-mod policy;
+pub(super) mod policy;
 mod window;
 use window::{chat_window_applies, WindowEvent, WindowSet};
 
@@ -365,7 +365,7 @@ struct Reservation {
 enum Admission {
     /// The candidate can be granted right now.
     Pass,
-    /// The candidate cannot be granted before `until`; `reserve` is the
+    /// Recheck the candidate at `until`; `reserve` is the
     /// window (if any) that must be held back until `until` so that the
     /// candidate is not starved by lighter traffic.
     Blocked { until: Instant, reserve: Option<WindowRef> },
@@ -490,6 +490,9 @@ pub(crate) struct SchedulerState {
     coalesce: HashMap<InternalCoalesceKey, JobId>,
     global_windows: WindowSet,
     chat_window_sets: HashMap<OutboundChatKey, WindowSet>,
+    /// Lower bound on when any chat ledger can become idle. Refunds
+    /// prune the touched ledger directly; limit changes reset the bound.
+    next_chat_prune: Option<Instant>,
     class_global_windows: HashMap<super::types::OutboundClass, WindowSet>,
     class_chat_window_sets: HashMap<(OutboundChatKey, super::types::OutboundClass), WindowSet>,
     class_limits: OutboundClassLimits,
@@ -626,6 +629,7 @@ impl SchedulerState {
             coalesce: HashMap::new(),
             global_windows,
             chat_window_sets: HashMap::new(),
+            next_chat_prune: None,
             class_global_windows,
             class_chat_window_sets: HashMap::new(),
             class_limits,
@@ -753,6 +757,7 @@ impl SchedulerState {
 
         let mut superseded = None;
         let mut inherited_ready_at = None;
+        let mut inherited_ticket = None;
         let mut inherited_lane_order = None;
         let sequence = match coalesce_key.as_ref() {
             Some(key) => match self.coalesce.get(key).copied() {
@@ -768,6 +773,23 @@ impl SchedulerState {
                     // ready.
                     inherited_ready_at = old_job.not_before.is_none().then_some(old_job.ready_at);
                     inherited_lane_order = old_job.lane_order;
+                    if let Some(window) = old_job.parked_in.clone() {
+                        if policy::reuse_ticket(
+                            not_before.is_some(),
+                            old_job.meta.priority == meta.priority,
+                        ) {
+                            // Transfer the live ticket before removal. Otherwise removal
+                            // marks it stale and wakes a lane successor ahead of this slot.
+                            let ticket = self
+                                .reservations
+                                .get_mut(&window)
+                                .and_then(|r| r.queue.iter_mut().find(|id| **id == old))
+                                .expect("parked job has a reservation ticket");
+                            *ticket = JobId(self.next_job_id);
+                            inherited_ticket =
+                                self.jobs.get_mut(&old).expect("old job exists").parked_in.take();
+                        }
+                    }
                     self.remove_waiting(old, now);
                     superseded = Some(old);
                     sequence
@@ -814,7 +836,7 @@ impl SchedulerState {
                 in_candidate_heap: false,
                 candidate_effective: 0,
                 in_blocked_heap: false,
-                parked_in: None,
+                parked_in: inherited_ticket.clone(),
                 reservation_owner: None,
             },
         );
@@ -841,8 +863,10 @@ impl SchedulerState {
                 }
                 self.push_lane_head_candidate(lane, now);
             }
-            None if not_before.is_none() => self.push_job_candidate(job, now),
-            None => {} // unlaned delayed: only the heap
+            None if not_before.is_none() && inherited_ticket.is_none() => {
+                self.push_job_candidate(job, now)
+            }
+            None => {} // delayed or still parked
         }
         if let Some(key) = coalesce_key {
             self.coalesce.insert(key, job);
@@ -1430,8 +1454,8 @@ impl SchedulerState {
     }
 
     /// Rechecks owners whose primary reservation is earlier in admission
-    /// order than the refunded window. The blocked deadline is the maximum
-    /// of all applicable windows, not just the one the owner reserved.
+    /// order than the refunded window. Recompute all constraints when
+    /// a refund changes the candidate's available budget.
     fn rearm_foreign_reservation_owners(&mut self, refunded: &WindowRef, now: Instant) {
         let affected = |window: &WindowRef| {
             let Some(job) = self
@@ -2080,17 +2104,15 @@ impl SchedulerState {
             let Some(window_until) = self.global_windows.earliest_for(now, weight) else {
                 return Admission::BlockedForever;
             };
-            until = until.max(window_until);
-            reserve = Some(WindowRef::Global);
+            reserve = Some((WindowRef::Global, window_until));
         }
         if let Some(windows) = self.class_global_windows.get_mut(&class) {
             if !windows.can_consume(now, weight) {
                 let Some(window_until) = windows.earliest_for(now, weight) else {
                     return Admission::BlockedForever;
                 };
-                until = until.max(window_until);
                 if reserve.is_none() {
-                    reserve = Some(WindowRef::ClassGlobal(class));
+                    reserve = Some((WindowRef::ClassGlobal(class), window_until));
                 }
             }
         }
@@ -2105,38 +2127,46 @@ impl SchedulerState {
             if self.penalty_active(PenaltyKey::Chat(chat.clone()), now) {
                 until = until.max(self.penalties[&PenaltyKey::Chat(chat.clone())]);
             }
-            let windows = self
-                .chat_window_sets
-                .entry(chat.clone())
-                .or_insert_with(|| WindowSet::new(&self.chat_limits, chat.window_chat_kind()));
-            if !windows.can_consume(now, weight) {
-                let Some(window_until) = windows.earliest_for(now, weight) else {
-                    return Admission::BlockedForever;
-                };
-                until = until.max(window_until);
-                if reserve.is_none() {
-                    reserve = Some(WindowRef::Chat(chat.clone()));
-                }
-            }
-            if self.class_limits.chat.iter().any(|limit| limit.class == class) {
-                let key = (chat.clone(), class);
-                let windows = self
-                    .class_chat_window_sets
-                    .entry(key)
-                    .or_insert_with(|| WindowSet::new_class(&self.class_limits.chat, class));
+            // Allocate a ledger only on a grant. For an empty ledger
+            // weight preflight has already checked all positive capacities.
+            if let Some(windows) = self.chat_window_sets.get_mut(chat) {
                 if !windows.can_consume(now, weight) {
-                    let Some(window_until) = windows.earliest_for(now, weight) else {
+                    let Some(release) = windows.earliest_for(now, weight) else {
                         return Admission::BlockedForever;
                     };
-                    until = until.max(window_until);
-                    if reserve.is_none() {
-                        reserve = Some(WindowRef::ClassChat(chat.clone(), class));
-                    }
+                    reserve.get_or_insert_with(|| (WindowRef::Chat(chat.clone()), release));
                 }
+            } else if self.chat_limits.iter().any(|limit| {
+                limit.capacity == 0 && chat_window_applies(limit.kind, chat.window_chat_kind())
+            }) {
+                return Admission::BlockedForever;
+            }
+            if let Some(windows) = self.class_chat_window_sets.get_mut(&(chat.clone(), class)) {
+                if !windows.can_consume(now, weight) {
+                    let Some(release) = windows.earliest_for(now, weight) else {
+                        return Admission::BlockedForever;
+                    };
+                    reserve.get_or_insert_with(|| {
+                        (WindowRef::ClassChat(chat.clone(), class), release)
+                    });
+                }
+            } else if self
+                .class_limits
+                .chat
+                .iter()
+                .any(|limit| limit.class == class && limit.capacity == 0)
+            {
+                return Admission::BlockedForever;
             }
         }
-        if until > now {
-            Admission::Blocked { until, reserve }
+        // The first failing window owns only its own wait. On release,
+        // recheck every constraint, including any longer scoped penalty.
+        // Keeping the owner asleep past release would also leave it unable
+        // to observe a refund of a narrower window.
+        if let Some((window, release)) = reserve {
+            Admission::Blocked { until: release, reserve: Some(window) }
+        } else if until > now {
+            Admission::Blocked { until, reserve: None }
         } else {
             Admission::Pass
         }
@@ -2183,17 +2213,27 @@ impl SchedulerState {
             windows.consume(now, job.meta.weight.get(), candidate.job);
         }
         if let Some(chat) = job.meta.scope.chat_key() {
-            self.chat_window_sets
-                .entry(chat.clone())
-                .or_insert_with(|| WindowSet::new(&self.chat_limits, chat.window_chat_kind()))
-                .consume(now, job.meta.weight.get(), candidate.job);
+            if self
+                .chat_limits
+                .iter()
+                .any(|limit| chat_window_applies(limit.kind, chat.window_chat_kind()))
+            {
+                let windows = self
+                    .chat_window_sets
+                    .entry(chat.clone())
+                    .or_insert_with(|| WindowSet::new(&self.chat_limits, chat.window_chat_kind()));
+                windows.consume(now, job.meta.weight.get(), candidate.job);
+                windows.note_cleanup(&mut self.next_chat_prune);
+            }
             if self.class_limits.chat.iter().any(|limit| limit.class == job.meta.class) {
-                self.class_chat_window_sets
+                let windows = self
+                    .class_chat_window_sets
                     .entry((chat.clone(), job.meta.class))
                     .or_insert_with(|| {
                         WindowSet::new_class(&self.class_limits.chat, job.meta.class)
-                    })
-                    .consume(now, job.meta.weight.get(), candidate.job);
+                    });
+                windows.consume(now, job.meta.weight.get(), candidate.job);
+                windows.note_cleanup(&mut self.next_chat_prune);
             }
         }
         self.in_flight.insert(
@@ -2308,6 +2348,9 @@ impl SchedulerState {
                         if refunded {
                             refunded_windows.push(WindowRef::Chat(chat.clone()));
                         }
+                        if refunded {
+                            windows.note_cleanup(&mut self.next_chat_prune);
+                        }
                         windows.is_idle(now)
                     });
                 if remove_chat_window {
@@ -2321,6 +2364,9 @@ impl SchedulerState {
                         if refunded {
                             refunded_windows
                                 .push(WindowRef::ClassChat(chat.clone(), in_flight.class));
+                        }
+                        if refunded {
+                            windows.note_cleanup(&mut self.next_chat_prune);
                         }
                         windows.is_idle(now)
                     });
@@ -2434,6 +2480,7 @@ impl SchedulerState {
         }
         self.chat_limits = limits.chat;
         self.chat_window_sets.clear();
+        self.next_chat_prune = Some(now);
         for (chat, events) in chat_events {
             if events.is_empty() {
                 continue;
@@ -2567,6 +2614,7 @@ impl SchedulerState {
             }
         }
         self.class_chat_window_sets.clear();
+        self.next_chat_prune = Some(now);
         for ((chat, class), events) in chat_events {
             if events.is_empty() {
                 continue;
@@ -2602,12 +2650,20 @@ impl SchedulerState {
     }
 
     fn prune_idle_chat_windows(&mut self, now: Instant) {
-        self.chat_window_sets.retain(|_, set| !set.is_idle(now));
-        // Class-specific chat windows follow the same lifecycle (#350):
-        // reclaim them once their debit history has expired, instead of
-        // retaining per-(chat, class) state indefinitely. `is_idle`
-        // prunes expired history first, so live budget is preserved.
-        self.class_chat_window_sets.retain(|_, set| !set.is_idle(now));
+        if self.next_chat_prune.is_none_or(|at| at > now) {
+            return;
+        }
+        let mut next = None;
+        let mut keep = |set: &mut WindowSet| {
+            if set.is_idle(now) {
+                return false;
+            }
+            set.note_cleanup(&mut next);
+            true
+        };
+        self.chat_window_sets.retain(|_, set| keep(set));
+        self.class_chat_window_sets.retain(|_, set| keep(set));
+        self.next_chat_prune = next;
     }
 
     /// The earliest moment at which something may become grantable: the
@@ -2712,6 +2768,8 @@ fn reference_alive(
 
 #[cfg(test)]
 mod tests {
+    mod isolation;
+
     use super::*;
     use std::time::Duration;
 

@@ -246,6 +246,12 @@ impl OutboundQueueHandle {
             // capacity queue could admit nothing anyway.
             return Err(SchedulerConfigError::ZeroQueueCapacity);
         }
+        if !super::scheduler::policy::capacity_fits(
+            settings.queue_capacity,
+            tokio::sync::Semaphore::MAX_PERMITS,
+        ) {
+            return Err(SchedulerConfigError::QueueCapacityTooLarge);
+        }
         let scheduler =
             SchedulerState::new_with_class_limits(settings.limits, class_limits, settings.aging)?;
         // The enqueue ingress is bounded by the queue capacity: an acquire
@@ -539,6 +545,10 @@ pub struct OutboundLane {
 }
 
 impl OutboundLane {
+    pub(super) fn belongs_to(&self, queue: &OutboundQueue) -> bool {
+        self.handle.enqueue.same_channel(&queue.handle().enqueue)
+    }
+
     /// Acquires a permit for a request of this lane. Requests are granted
     /// strictly in enqueue order. A serial lane waits for completion; an
     /// ordered-start lane waits until the previous permit is explicitly
@@ -595,6 +605,10 @@ pub struct OutboundOrderedStartLane {
 }
 
 impl OutboundOrderedStartLane {
+    pub(super) fn belongs_to(&self, queue: &OutboundQueue) -> bool {
+        self.handle.enqueue.same_channel(&queue.handle().enqueue)
+    }
+
     /// Acquires the next permit in this lane's FIFO grant order.
     pub fn acquire(&self, metadata: OutboundMetadata) -> OutboundAcquire {
         self.handle.acquire_inner(
@@ -1303,19 +1317,9 @@ impl OutboundActor {
                 // Bounded lifecycle drain. Lifecycle commands ride their
                 // own unbounded channel so that completions, cancellations
                 // and shutdown can never be blocked by a saturated enqueue
-                // ingress. Draining the already-arrived lifecycle commands
-                // BEFORE the `select!` below makes a completion (and its
-                // RetryAfter penalty) that was sent before a subsequent
-                // acquire from the same caller apply first: both sends are
-                // synchronous, so by the time the caller yields both are in
-                // their channels, and the drain sees the completion before
-                // the acquire is even considered.
-                //
-                // The drain is BOUNDED: the `select!` below polls the
-                // channels fairly, so a busy lifecycle producer (the public
-                // handle exposes `penalize`/`snapshot`/`limits` with no
-                // admission) can delay but never starve the enqueue
-                // ingress.
+                // ingress. This batch only bounds work before admission
+                // of existing jobs. Ordering for a newly received enqueue
+                // is established at the receive boundary below.
                 let mut drained = 0;
                 while drained < LIFECYCLE_DRAIN_BATCH {
                     match self.lifecycle.try_recv() {
@@ -1364,7 +1368,22 @@ impl OutboundActor {
                     }
                     command = self.enqueue.recv() => {
                         match command {
-                            Some(command) => self.handle_command(command),
+                            Some(command) => {
+                                // A completion sent before this enqueue may be
+                                // deeper than one drain batch. Observe the finite
+                                // prefix already queued at receipt. Later producers
+                                // cannot extend this wait. recv cooperates with Tokio.
+                                for _ in 0..self.lifecycle.len() {
+                                    match self.lifecycle.recv().await {
+                                        Some(OutboundCommand::Shutdown) | None => {
+                                            self.shutdown_waiters();
+                                            return;
+                                        }
+                                        Some(prior) => self.handle_command(prior),
+                                    }
+                                }
+                                self.handle_command(command);
+                            }
                             None => {
                                 // Every external enqueue sender is gone:
                                 // the caller cannot submit new work any
@@ -1390,6 +1409,8 @@ impl OutboundActor {
 
 #[cfg(test)]
 mod tests {
+    mod ordering;
+
     use std::{
         num::{NonZeroU32, NonZeroUsize},
         sync::{

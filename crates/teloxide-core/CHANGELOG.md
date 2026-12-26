@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Isolate scoped outbound waits, preserve parked latest-wins positions and
+  apply earlier completions before admitting new requests under backlog.
+- Reject oversized queue capacities and scheduled requests with foreign
+  ordering lanes. A foreign Outbox lane disables claims and logs an error.
+- Skip idle chat ledger sweeps before the earliest possible retirement.
+
 - [**BC**] Preserve Telegram's `reply_to_message` on `MessageKind::Invoice`.
   Direct `MessageInvoice` literals must initialize the optional field; patterns
   that only need the invoice can use `..`. See the migration guide.

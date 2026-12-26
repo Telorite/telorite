@@ -151,6 +151,12 @@ stale key in the heap.
 
 ## Ordering lanes
 
+A scheduled request and its lane must share a queue. Both `send` and
+`send_ref` reject a mismatched lane with `OutboundAcquireError::ForeignLane`
+before starting the transport. An Outbox worker configured with a foreign
+lane logs the error at construction and claims zero records. The durable
+requests remain available for a correctly configured worker.
+
 Both lane modes preserve strict FIFO in enqueue order, **independent of
 priority and `not_before`**: a later Critical job can never overtake an
 earlier Normal head, and a delayed head blocks the whole lane. `Serial`
@@ -194,8 +200,10 @@ active, every consumer of the window is parked in the reservation queue, so
 a stream of lighter jobs cannot keep the window full forever and starve the
 blocked candidate. A held global window stops the whole downstream drain
 (conservative); a held chat window stops only that chat. When the hold
-expires, the blocked candidate is granted first and the hold is re-armed
-for the next parked candidate. Ownership can remain with the current
+expires, admission rechecks every constraint. A longer chat, class or
+resource pause cannot extend a shorter global reservation. An eligible
+owner proceeds and the hold is re-armed for the next parked candidate.
+Ownership can remain with the current
 live ordering lane, but after that lane has fully drained and been
 retired, a new lane with the same key does not inherit the reservation's
 owner exemption. Older parked work retains its existing hold. Once the
@@ -253,6 +261,8 @@ tick is due immediately (audit B3-D01).
   **and its scheduling age** (`ready_at`) for ready -> ready replacements
   only; any transition out of delayed starts aging at the moment the job
   actually becomes ready.
+- A parked ready replacement with unchanged priority keeps its exact
+  reservation ticket. A changed priority or delay requires fresh arbitration.
 - The old `JobId` is invalidated: a late `cancel(old_id)` is a no-op.
 - `EnqueueOutcome { job, superseded }` reports the superseded id; its waiter
   must be completed with `Superseded` — never silently dropped,
@@ -279,6 +289,12 @@ is linear in the number of ticks. The
 `mass_grant_of_promoted_delayed_jobs_stays_linear` ignored stress tests
 (50k jobs at capacity 1 over 50k ticks; 100k promoted jobs) guard against
 quadratic regressions.
+
+Idle chat ledgers are swept only once the earliest possible retirement
+time is reached. The sweep still visits all chat ledgers when due. Refunds
+check the affected ledger immediately and changes to limits invalidate the
+cached bound. A parked replacement may search its reservation queue for
+the old ticket. These operations are linear in the affected collection.
 
 ## Actor
 
@@ -495,26 +511,16 @@ Key restrictions of the slice:
   `MESSAGE_MUTATION`, `CHAT_ACTION`, `OTHER`); the taxonomy will be
   refined during the `Throttle` migration.
 
-Actor note (Actor ordering note): causal ordering of completions is
-guaranteed by two mechanisms instead of a channel bias:
+The actor drains up to 64 lifecycle commands before admission of waiting
+jobs. When it receives an enqueue, it snapshots the number of outstanding
+lifecycle commands and processes that finite prefix before accepting the
+enqueue. This includes a completion sent before the acquire even when it
+was deeper than one batch. Later producers cannot extend this prefix.
+Processing it costs time proportional to the backlog at receipt.
 
-1. **Bounded lifecycle drain**: before the fair `select!`, the actor drains
-   up to `LIFECYCLE_DRAIN_BATCH` (64) already-arrived lifecycle commands.
-   Both sends are synchronous, so a completion sent before a subsequent
-   acquire from the same caller is in its channel first and is applied by
-   the drain before the acquire is even considered.
-2. **Per-request completion barrier**: the adaptor uses
-   `OutboundPermit::complete_and_await`, which waits until the actor
-   applied the outcome. The scheduled future does not resolve before the
-   penalty is registered, so a caller that awaits the request result and
-   then acquires again is ordered deterministically.
-
-A strict `biased` select was rejected: the public handle exposes
-`penalize`/`snapshot`/`limits` with no admission, so an absolute lifecycle
-priority would let a busy lifecycle producer starve the enqueue ingress.
-The bounded drain keeps the causal ordering for same-caller sequences
-while the fair `select!` guarantees enqueue progress under any lifecycle
-load.
+The adaptor also uses `OutboundPermit::complete_and_await` to acknowledge
+the outcome before returning the request result. A plain `complete` does
+not wait for the actor to apply its outcome.
 
 ## Payload classification
 

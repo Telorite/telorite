@@ -1004,7 +1004,7 @@ rust = "crate::model_message_actor"
 lean = "teloxide_utf16_verification.model_message_actor"
 items = [
   { rust = "crate::event_ops_policy::MessageActor", hash = "sha256:0a3d176f5b057b42ce30d755433300a35827671eaf4f48a1d5d9aebafe10f96f" },
-  { rust = "crate::event_ops_policy::message_actor", hash = "sha256:0517480a4a478340d3896cffae460a9425f1aa67c666478b5541d2c6c06b9836" },
+  { rust = "crate::event_ops_policy::message_actor", hash = "sha256:b16e02716e0be5010794ae21c1ee9af9332e46cb49c1e236edbd56e318038dbe" },
   { rust = "crate::model_message_actor", hash = "sha256:002e977e465be76296076d41de88c4113d7d5f566ef7650d00d85be378c70959" },
 ]
 
@@ -1116,7 +1116,7 @@ rust = "crate::model_fold_base_after"
 lean = "teloxide_utf16_verification.model_fold_base_after"
 items = [
   { rust = "crate::event_ops_policy::FoldClass", hash = "sha256:5f7cfe82550b5807b55023d489ce0a6948f480de2928337db0fac94a72b27eae" },
-  { rust = "crate::event_ops_policy::fold_base_after", hash = "sha256:c204b31834844915139742afc3e3174e681e5a9c36e1621e6a536fad14cb6b7e" },
+  { rust = "crate::event_ops_policy::fold_base_after", hash = "sha256:2722d98914484a21e0649e893c50050eb3bbcaa3921a1184a654d736796f6b01" },
   { rust = "crate::model_fold_base_after", hash = "sha256:d8959ed15a633983aef7033ae23cc54a9227f371794d040969faf3803c33782e" },
 ]
 

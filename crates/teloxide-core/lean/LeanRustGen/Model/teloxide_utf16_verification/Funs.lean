@@ -185,21 +185,21 @@ def ephemeral_address_policy.EphemeralSendMode.from_address
       else ok ephemeral_address_policy.EphemeralSendMode.EmptyParameters
 
 /-- [teloxide_utf16_verification::event_ops_policy::message_actor]:
-    Source: 'src/event_ops_policy.rs', lines 28:0-36:1
+    Source: 'src/event_ops_policy.rs', lines 31:0-39:1
     Visibility: public -/
 def event_ops_policy.message_actor
   (from_present : Bool) (sender_chat_present : Bool) :
   Result event_ops_policy.MessageActor
   := do
-  if from_present
-  then ok event_ops_policy.MessageActor.User
+  if sender_chat_present
+  then ok event_ops_policy.MessageActor.AnonymousViaSenderChat
   else
-    if sender_chat_present
-    then ok event_ops_policy.MessageActor.AnonymousViaSenderChat
+    if from_present
+    then ok event_ops_policy.MessageActor.User
     else ok event_ops_policy.MessageActor.None
 
 /-- [teloxide_utf16_verification::event_ops_policy::message_target_observable]:
-    Source: 'src/event_ops_policy.rs', lines 41:0-43:1
+    Source: 'src/event_ops_policy.rs', lines 45:0-47:1
     Visibility: public -/
 def event_ops_policy.message_target_observable
   (reply_author_present : Bool) (is_self_reply : Bool) : Result Bool := do
@@ -208,7 +208,7 @@ def event_ops_policy.message_target_observable
   else ok false
 
 /-- [teloxide_utf16_verification::event_ops_policy::member_transition]:
-    Source: 'src/event_ops_policy.rs', lines 58:0-64:1
+    Source: 'src/event_ops_policy.rs', lines 62:0-68:1
     Visibility: public -/
 def event_ops_policy.member_transition
   (was_present : Bool) (is_present : Bool) :
@@ -225,7 +225,7 @@ def event_ops_policy.member_transition
     else ok event_ops_policy.MemberTransition.None
 
 /-- [teloxide_utf16_verification::event_ops_policy::member_kind_present]:
-    Source: 'src/event_ops_policy.rs', lines 71:0-73:1
+    Source: 'src/event_ops_policy.rs', lines 75:0-77:1
     Visibility: public -/
 def event_ops_policy.member_kind_present
   (kind_code : Std.U8) (restricted_is_member : Bool) : Result Bool := do
@@ -242,7 +242,7 @@ def event_ops_policy.member_kind_present
            else ok false
 
 /-- [teloxide_utf16_verification::event_ops_policy::reaction_actor]:
-    Source: 'src/event_ops_policy.rs', lines 90:0-104:1
+    Source: 'src/event_ops_policy.rs', lines 94:0-108:1
     Visibility: public -/
 def event_ops_policy.reaction_actor
   (aggregate : Bool) (user_present : Bool) (chat_present : Bool) :
@@ -259,7 +259,7 @@ def event_ops_policy.reaction_actor
       else ok event_ops_policy.ReactionActor.AnonymousAggregate
 
 /-- [teloxide_utf16_verification::event_ops_policy::fold_keeps]:
-    Source: 'src/event_ops_policy.rs', lines 122:0-128:1
+    Source: 'src/event_ops_policy.rs', lines 126:0-132:1
     Visibility: public -/
 def event_ops_policy.fold_keeps
   (have_base : Bool) («class» : event_ops_policy.FoldClass) :
@@ -271,19 +271,16 @@ def event_ops_policy.fold_keeps
   | event_ops_policy.FoldClass.Other => ok false
 
 /-- [teloxide_utf16_verification::event_ops_policy::fold_base_after]:
-    Source: 'src/event_ops_policy.rs', lines 133:0-135:1
+    Source: 'src/event_ops_policy.rs', lines 138:0-144:1
     Visibility: public -/
 def event_ops_policy.fold_base_after
   (have_base : Bool) («class» : event_ops_policy.FoldClass) :
   Result Bool
   := do
-  if have_base
-  then ok true
-  else
-    match «class» with
-    | event_ops_policy.FoldClass.Letter => ok true
-    | event_ops_policy.FoldClass.Mark => ok false
-    | event_ops_policy.FoldClass.Other => ok false
+  match «class» with
+  | event_ops_policy.FoldClass.Letter => ok true
+  | event_ops_policy.FoldClass.Mark => ok have_base
+  | event_ops_policy.FoldClass.Other => ok false
 
 /-- [teloxide_utf16_verification::game_score_policy::admissible_game_score]:
     Source: 'src/game_score_policy.rs', lines 2:0-4:1 -/

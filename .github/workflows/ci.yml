@@ -358,6 +358,7 @@ jobs:
               "crates/teloxide/tests/review_drafter_followup.rs": "",
               "crates/teloxide/tests/drafter_state_oracle.rs": "",
               "crates/teloxide/tests/drafter_addressability.rs": "",
+              "crates/teloxide/tests/polling_allowed_updates.rs": "",
               "crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs":
                   "outbound::outbox::tests::lease_progress::",
           }

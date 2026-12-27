@@ -617,7 +617,11 @@ where
         update_listener.hint_allowed_updates(&mut allowed_updates.into_iter());
 
         let stop_token = Some(update_listener.stop_token());
-        self.start_listening(update_listener, update_listener_error_handler, stop_token).await;
+        // The cycle includes the update-processing future as well as the
+        // listener. Keep it heap-pinned once rather than embedding its
+        // large debug state in every dispatch caller.
+        Box::pin(self.start_listening(update_listener, update_listener_error_handler, stop_token))
+            .await;
 
         Ok(())
     }

@@ -92,6 +92,10 @@ fn validate_queue_capacity(capacity: usize) {
 /// Dropping this future while registration is pending releases the bound
 /// socket. It does not roll back a registration already processed by Telegram.
 /// Dropping the returned listener initiates shutdown and webhook cleanup.
+/// For an orderly shutdown, signal stop and drain the stream. During normal
+/// shutdown the server waits for the deletion attempt before dropping its
+/// sender. A failed deletion is logged. Stream termination does not certify
+/// that the remote registration was removed.
 ///
 /// ## See also
 ///
@@ -188,13 +192,8 @@ where
     R: Requester + Send + 'static,
     <R as Requester>::DeleteWebhook: Send,
 {
-    // The high-level `axum()` path keeps the plain receiver stream:
-    // its EOF is produced by the spawned server's graceful shutdown
-    // (after the delete-webhook future), which existing lifecycle
-    // tests pin. Stop-aware termination is for the caller-served
-    // routers (`axum_no_setup` / `axum_to_router` without graceful
-    // shutdown wiring), where nothing else would ever close the
-    // sender and Dispatcher shutdown would hang (hunt candidate 1).
+    // The spawned server owns the sender through graceful shutdown,
+    // including the delete_webhook attempt.
     let (mut update_listener, stop_flag, app) =
         axum_to_router_inner(bot, options, capacity, false, allowed_updates).await?;
     let stop_token = update_listener.stop_token();
@@ -257,6 +256,10 @@ where
 /// `delete_webhook`. If you attach it via `with_graceful_shutdown`, await
 /// the server task to completion rather than aborting it when dispatch ends;
 /// aborting the server can cancel the deletion.
+///
+/// If all router copies and in-flight handlers are dropped, the stream
+/// also ends after draining the queue. This alone does not request remote
+/// deletion. Signal stop explicitly and drive the stop future for cleanup.
 ///
 /// ## Panics
 ///
@@ -371,6 +374,9 @@ where
 /// Webhook implementation based on the [mod@axum] framework that doesn't
 /// perform any setup work.
 ///
+/// Once all router copies and in-flight handlers are gone, the listener
+/// drains previously accepted updates and ends even without a stop signal.
+///
 /// ## Composing with an application router
 ///
 /// The webhook router has no remaining state requirements. Supply its unit
@@ -467,7 +473,7 @@ fn axum_no_setup_inner(
     let (tx, rx): (UpdateSender, _) = mpsc::channel(capacity);
 
     async fn telegram_request(
-        State(WebhookState { secret, flag, mut tx }): State<WebhookState>,
+        State(WebhookState { secret, flag, tx }): State<WebhookState>,
         secret_header: XTelegramBotApiSecretToken,
         input: String,
     ) -> impl IntoResponse {
@@ -476,16 +482,11 @@ fn axum_no_setup_inner(
             return StatusCode::UNAUTHORIZED;
         }
 
-        let tx = match tx.get() {
-            None => return StatusCode::SERVICE_UNAVAILABLE,
-            // Do not process updates after `.stop()` is called even if the server is still
-            // running (useful for when you need to stop the bot but can't stop the server).
-            _ if flag.is_stopped() => {
-                tx.close();
-                return StatusCode::SERVICE_UNAVAILABLE;
-            }
-            Some(tx) => tx,
-        };
+        // A rejected request must not close the server's sender while
+        // graceful shutdown is still waiting for delete_webhook.
+        if flag.is_stopped() {
+            return StatusCode::SERVICE_UNAVAILABLE;
+        }
 
         let update = match serde_json::from_str::<Update>(&input) {
             Ok(mut update) => {
@@ -531,21 +532,15 @@ fn axum_no_setup_inner(
 
     let (stop_token, stop_flag) = mk_stop_token();
 
-    let closable_tx = ClosableSender::new(tx);
     let app = axum::Router::new()
         .route(&options.path, post(telegram_request))
         .layer(TraceLayer::new_for_http())
-        .with_state(WebhookState {
-            tx: closable_tx.clone(),
-            flag: stop_flag.clone(),
-            secret: options.secret_token,
-        });
+        .with_state(WebhookState { tx, flag: stop_flag.clone(), secret: options.secret_token });
 
     let stream = if terminate_on_stop {
         WebhookStream::StopAware(StopAwareReceiverStream {
             inner: ReceiverStream::new(rx),
             flag: stop_flag.clone(),
-            sender: closable_tx,
         })
     } else {
         WebhookStream::Plain(ReceiverStream::new(rx))
@@ -593,48 +588,18 @@ fn restore_raw_update(update: &mut Update, input: &str) {
 }
 
 type UpdateSender = mpsc::Sender<Result<Update, std::convert::Infallible>>;
-type UpdateCSender = ClosableSender<Result<Update, std::convert::Infallible>>;
 
 #[derive(Clone)]
 struct WebhookState {
-    tx: UpdateCSender,
+    tx: UpdateSender,
     flag: StopFlag,
     secret: Option<String>,
 }
 
-/// A terrible workaround to drop axum extension
-struct ClosableSender<T> {
-    origin: std::sync::Arc<std::sync::RwLock<Option<mpsc::Sender<T>>>>,
-}
-
-impl<T> Clone for ClosableSender<T> {
-    fn clone(&self) -> Self {
-        Self { origin: self.origin.clone() }
-    }
-}
-
-impl<T> ClosableSender<T> {
-    fn new(sender: mpsc::Sender<T>) -> Self {
-        Self { origin: std::sync::Arc::new(std::sync::RwLock::new(Some(sender))) }
-    }
-
-    fn get(&self) -> Option<mpsc::Sender<T>> {
-        self.origin.read().unwrap().clone()
-    }
-
-    fn close(&mut self) {
-        self.origin.write().unwrap().take();
-    }
-}
-
-/// Update stream for caller-served routers (`axum_no_setup` /
-/// `axum_to_router`): when the stop token fires, the stream closes
-/// the sender side (mirroring the handler's post-stop close) and
-/// drains already-buffered updates before returning `None`, so
-/// Dispatcher shutdown completes without requiring a further POST
-/// to trigger the close (hunt candidate 1). The high-level `axum()`
-/// path uses the plain variant, whose EOF still comes from the
-/// spawned server's graceful shutdown (after delete-webhook).
+/// Only routers and live handlers own senders. A caller-served router
+/// can outlive its listener, so that receiver also closes on explicit
+/// stop and drains accepted updates. The managed server drops its own
+/// sender after graceful shutdown.
 enum WebhookStream {
     Plain(tokio_stream::wrappers::ReceiverStream<Result<Update, Infallible>>),
     StopAware(StopAwareReceiverStream),
@@ -643,7 +608,6 @@ enum WebhookStream {
 struct StopAwareReceiverStream {
     inner: tokio_stream::wrappers::ReceiverStream<Result<Update, Infallible>>,
     flag: StopFlag,
-    sender: ClosableSender<Result<Update, Infallible>>,
 }
 
 impl futures::Stream for WebhookStream {
@@ -669,7 +633,6 @@ impl futures::Stream for StopAwareReceiverStream {
     ) -> std::task::Poll<Option<Self::Item>> {
         let this = self.as_mut().get_mut();
         if this.flag.is_stopped() {
-            this.sender.close();
             this.inner.close();
             return std::pin::Pin::new(&mut this.inner).poll_next(cx);
         }
@@ -680,7 +643,6 @@ impl futures::Stream for StopAwareReceiverStream {
                     // Stop fired while parking: close and drain in the
                     // same poll so the stop wakeup is never lost.
                     std::task::Poll::Ready(()) => {
-                        this.sender.close();
                         this.inner.close();
                         std::pin::Pin::new(&mut this.inner).poll_next(cx)
                     }

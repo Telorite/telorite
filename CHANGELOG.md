@@ -274,6 +274,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Axum webhook listeners drain and finish after the last router and handler
+  disappear. A rejected POST during managed shutdown can no longer end the
+  stream while the webhook deletion attempt is still pending.
+
 - SQLite Storage V2 checks lease expiry after acquiring SQLite's writer lock,
   preventing a queued renewal from reviving an expired lease.
 

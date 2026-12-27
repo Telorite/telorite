@@ -238,6 +238,10 @@ def teloxide_utf16_verification.model_game_score_admission.obligation.refines : 
 def teloxide_utf16_verification.model_outbox_heartbeat.obligation.refines : Prop :=
   ∀ candidate rounding_fits, teloxide_utf16_verification.model_outbox_heartbeat candidate rounding_fits = ok (_root_.outbox_heartbeat_spec.admit candidate rounding_fits)
 
+/-- `refines` of `crate::model_outbox_terminal_outcome`. -/
+def teloxide_utf16_verification.model_outbox_terminal_outcome.obligation.refines : Prop :=
+  ∀ reply renewal_failure, teloxide_utf16_verification.model_outbox_terminal_outcome reply renewal_failure = ok (_root_.outbox_heartbeat_spec.terminalOutcome reply renewal_failure)
+
 /-- `refines` of `crate::model_drafter_timer_deadline`. -/
 def teloxide_utf16_verification.model_drafter_timer_deadline.obligation.refines : Prop :=
   ∀ candidate rounding_fits enclosing, teloxide_utf16_verification.model_drafter_timer_deadline candidate rounding_fits enclosing = ok (_root_.drafter_timer_deadline_spec.choose candidate rounding_fits enclosing)

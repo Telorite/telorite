@@ -902,11 +902,29 @@ items = [
 label = "refines"
 spec = "outbox_heartbeat_spec.admit"
 spec_block = "crate::outbox_heartbeat_spec"
-spec_hash = "sha256:9c6234e6f7d251225c2a9ad3d40d56ffa1d0d601b8d87034d70a345c3b99672b"
-hash = "sha256:18ef3c2522851c3b6567e01cdcee9ec399950f76b0769e258d8ece56f378e524"
+spec_hash = "sha256:af73dff94f241b10d41e1940da709698a1a0b16883814da08e59097b0939f9c7"
+hash = "sha256:5e10e96211d2c295d72f21a1a230806f0460da9f54eae844624d2f5c6e2c8b9f"
 status = "proved"
 axioms = ["Quot.sound", "propext"]
 proof = "lean/Proofs/OutboxHeartbeat.lean:9"
+
+[[model]]
+rust = "crate::model_outbox_terminal_outcome"
+lean = "teloxide_utf16_verification.model_outbox_terminal_outcome"
+items = [
+  { rust = "crate::model_outbox_terminal_outcome", hash = "sha256:b8ec1dc38c31a2a5ac3dfe3ce30e8d3b7c5713d2705087a05f2b2b03cce01117" },
+  { rust = "crate::outbox_heartbeat_policy::terminal_outcome", hash = "sha256:93a2b98e90133a7607eb3db026d231c8c5ce332d62c25f9e7e45ca95c2ce51f5" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "outbox_heartbeat_spec.terminalOutcome"
+spec_block = "crate::outbox_heartbeat_spec"
+spec_hash = "sha256:af73dff94f241b10d41e1940da709698a1a0b16883814da08e59097b0939f9c7"
+hash = "sha256:a76e448267835fe1dae395955adb50aff123d463d3cf2c98828d86cd585f8903"
+status = "proved"
+axioms = ["Quot.sound", "propext"]
+proof = "lean/Proofs/OutboxHeartbeat.lean:17"
 
 [[model]]
 rust = "crate::model_drafter_timer_deadline"

@@ -451,36 +451,89 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
         self.lease
     }
 
+    async fn renew(&mut self) -> Result<(), OutboxWorkerError<S::Error>> {
+        // Never renew with an already-expired lease: an
+        // unrepresentable expiry is a configuration error,
+        // surfaced before any store mutation (#329).
+        let Some(until) = SystemTime::now().checked_add(self.lease_for) else {
+            return Err(OutboxWorkerError::InvalidLeaseDuration);
+        };
+        // Validate before the durable mutation as well as after
+        // the await. A later validation failure leaves the last
+        // successfully renewed lease intact to expire normally.
+        heartbeat_deadline(tokio::time::Instant::now(), self.renew_period)
+            .ok_or(OutboxWorkerError::InvalidLeaseDuration)?;
+        self.lease = self
+            .store
+            .renew_lease(self.id, self.lease, until)
+            .await
+            .map_err(OutboxWorkerError::Store)?;
+        let deadline = heartbeat_deadline(tokio::time::Instant::now(), self.renew_period)
+            .ok_or(OutboxWorkerError::InvalidLeaseDuration)?;
+        self.timer.as_mut().reset(deadline);
+        Ok(())
+    }
+
     async fn drive<F, T>(&mut self, future: F) -> Result<T, OutboxWorkerError<S::Error>>
     where
         F: Future<Output = T>,
     {
         tokio::pin!(future);
         loop {
+            // The operation may hold the very connection renewal needs.
+            // Keep polling both, even after the timer has fired.
             tokio::select! {
+                biased;
                 result = &mut future => return Ok(result),
-                _ = &mut self.timer => {
-                    // Never renew with an already-expired lease: an
-                    // unrepresentable expiry is a configuration error,
-                    // surfaced before any store mutation (#329).
-                    let Some(until) = SystemTime::now().checked_add(self.lease_for) else {
-                        return Err(OutboxWorkerError::InvalidLeaseDuration);
-                    };
-                    // Validate before the durable mutation as well as after
-                    // the await. A later validation failure leaves the last
-                    // successfully renewed lease intact to expire normally.
-                    heartbeat_deadline(tokio::time::Instant::now(), self.renew_period)
-                        .ok_or(OutboxWorkerError::InvalidLeaseDuration)?;
-                    self.lease = self
-                        .store
-                        .renew_lease(self.id, self.lease, until)
-                        .await
-                        .map_err(OutboxWorkerError::Store)?;
-                    let deadline = heartbeat_deadline(tokio::time::Instant::now(), self.renew_period)
-                        .ok_or(OutboxWorkerError::InvalidLeaseDuration)?;
-                    self.timer.as_mut().reset(deadline);
-                }
+                renewed = async {
+                    self.timer.as_mut().await;
+                    self.renew().await
+                } => renewed?,
             }
+        }
+    }
+
+    async fn finish(
+        &mut self,
+        mutation: impl Future<Output = Result<(), S::Error>>,
+    ) -> Result<(), OutboxWorkerError<S::Error>> {
+        tokio::pin!(mutation);
+        let outcome = match self.drive(&mut mutation).await {
+            Ok(reply) => reply,
+            Err(OutboxWorkerError::Store(error)) => {
+                // Commit may already have retired the lease. Wait only for
+                // this same fenced write, never issue a second mutation.
+                let remaining = self
+                    .lease
+                    .until
+                    .duration_since(SystemTime::now())
+                    .unwrap_or_default()
+                    .min(self.lease_for);
+                let deadline = heartbeat_deadline(tokio::time::Instant::now(), remaining)
+                    .ok_or(OutboxWorkerError::InvalidLeaseDuration)?;
+                let reply = tokio::time::timeout_at(deadline, &mut mutation).await.ok();
+                heartbeat_policy::terminal_outcome(reply, Err(error))
+            }
+            Err(error) => return Err(error),
+        };
+        outcome.map_err(OutboxWorkerError::Store)
+    }
+}
+
+// Until the executor boundary we know that no request could have been
+// sent, including when the worker is dropped during begin_attempt.
+struct UnstartedPermit(Option<super::OutboundPermit>);
+
+impl UnstartedPermit {
+    fn take(mut self) -> super::OutboundPermit {
+        self.0.take().expect("unstarted permit is consumed once")
+    }
+}
+
+impl Drop for UnstartedPermit {
+    fn drop(&mut self) {
+        if let Some(permit) = self.0.take() {
+            permit.complete(OutboundCompletion::NoRequest);
         }
     }
 }
@@ -636,8 +689,8 @@ where
                 .acquire_with_correlation(request.metadata.clone(), correlation_id),
         };
         let acquire = heartbeat.drive(acquire).await?;
-        let mut permit = match acquire {
-            Ok(permit) => permit,
+        let pending = match acquire {
+            Ok(permit) => UnstartedPermit(Some(permit)),
             Err(OutboundAcquireError::QueueFull | OutboundAcquireError::Closed) => {
                 return self
                     .retry_or_fail(
@@ -655,11 +708,9 @@ where
                 | OutboundAcquireError::IncompatibleCoalesceMetadata,
             ) => {
                 let lease = heartbeat.lease();
-                heartbeat
-                    .drive(store.fail(id, lease, OutboxFailure::new(OutboxFailureKind::Permanent)))
-                    .await?
-                    .map_err(OutboxWorkerError::Store)?;
-                return Ok(());
+                return heartbeat
+                    .finish(store.fail(id, lease, OutboxFailure::new(OutboxFailureKind::Permanent)))
+                    .await;
             }
             Err(OutboundAcquireError::Superseded) => {
                 return self
@@ -682,16 +733,22 @@ where
         let attempt = match begin {
             OutboxAttemptStart::Started { attempt } => attempt,
             OutboxAttemptStart::Exhausted => {
-                heartbeat.drive(permit.complete_and_await(OutboundCompletion::NoRequest)).await?;
-                let lease = heartbeat.lease();
                 heartbeat
-                    .drive(store.fail(id, lease, OutboxFailure::new(OutboxFailureKind::Exhausted)))
-                    .await?
-                    .map_err(OutboxWorkerError::Store)?;
-                return Ok(());
+                    .drive(pending.take().complete_and_await(OutboundCompletion::NoRequest))
+                    .await?;
+                let lease = heartbeat.lease();
+                return heartbeat
+                    .finish(store.fail(id, lease, OutboxFailure::new(OutboxFailureKind::Exhausted)))
+                    .await;
             }
         };
 
+        // A slow begin may have won the race with a pending renewal.
+        // Confirm ownership with the store before starting under a stale snapshot.
+        if heartbeat.lease().until <= SystemTime::now() {
+            heartbeat.renew().await?;
+        }
+        let mut permit = pending.take();
         request.attempt = attempt;
         request.lease = heartbeat.lease();
         // This is intentionally immediately adjacent to executor invocation:
@@ -702,11 +759,7 @@ where
             Ok(()) => {
                 heartbeat.drive(permit.complete_and_await(OutboundCompletion::Success)).await?;
                 let lease = heartbeat.lease();
-                heartbeat
-                    .drive(store.complete(id, lease, SystemTime::now()))
-                    .await?
-                    .map_err(OutboxWorkerError::Store)?;
-                Ok(())
+                heartbeat.finish(store.complete(id, lease, SystemTime::now())).await
             }
             Err(OutboxExecutionError::RetryAfter { scope, duration }) => {
                 heartbeat
@@ -741,10 +794,8 @@ where
                 heartbeat.drive(permit.complete_and_await(OutboundCompletion::Failed)).await?;
                 let lease = heartbeat.lease();
                 heartbeat
-                    .drive(store.fail(id, lease, OutboxFailure::new(OutboxFailureKind::Permanent)))
-                    .await?
-                    .map_err(OutboxWorkerError::Store)?;
-                Ok(())
+                    .finish(store.fail(id, lease, OutboxFailure::new(OutboxFailureKind::Permanent)))
+                    .await
             }
         }
     }
@@ -760,11 +811,13 @@ where
     ) -> Result<(), OutboxWorkerError<S::Error>> {
         let lease = heartbeat.lease();
         if attempt >= max_attempts {
-            heartbeat
-                .drive(self.store.fail(id, lease, OutboxFailure::new(OutboxFailureKind::Exhausted)))
-                .await?
-                .map_err(OutboxWorkerError::Store)?;
-            return Ok(());
+            return heartbeat
+                .finish(self.store.fail(
+                    id,
+                    lease,
+                    OutboxFailure::new(OutboxFailureKind::Exhausted),
+                ))
+                .await;
         }
         // An unrepresentable retry delay must not silently become an
         // immediate retry: reject it before the reschedule mutation.
@@ -774,10 +827,8 @@ where
             return Err(OutboxWorkerError::InvalidRetryDelay);
         };
         heartbeat
-            .drive(self.store.reschedule(id, lease, OutboxRetry { available_at, failure }))
-            .await?
-            .map_err(OutboxWorkerError::Store)?;
-        Ok(())
+            .finish(self.store.reschedule(id, lease, OutboxRetry { available_at, failure }))
+            .await
     }
 
     fn transient_backoff(&self, attempt: u32) -> Duration {
@@ -1265,6 +1316,8 @@ impl OutboxStore for InMemoryOutboxStore {
 
 #[cfg(test)]
 mod tests {
+    mod lease_progress;
+
     use super::*;
     use crate::outbound::{
         AgingPolicy, OutboundClass, OutboundPriority, OutboundSettings, WindowLimit,

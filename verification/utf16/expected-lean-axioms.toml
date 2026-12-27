@@ -712,6 +712,10 @@ name = "teloxide_utf16_verification.model_outbox_heartbeat.proof.refines"
 axioms = ["Quot.sound", "propext"]
 
 [[theorem]]
+name = "teloxide_utf16_verification.model_outbox_terminal_outcome.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
 name = "Teloxide.MultipartOccurrence.keeps_iff_capacity_and_new"
 axioms = []
 

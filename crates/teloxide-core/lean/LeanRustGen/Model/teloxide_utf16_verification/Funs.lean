@@ -1944,7 +1944,7 @@ def outbox_heartbeat_policy.admit_timer_deadline
   else ok none
 
 /-- [teloxide_utf16_verification::model_outbox_heartbeat]:
-    Source: 'src/lib.rs', lines 1027:0-1029:1
+    Source: 'src/lib.rs', lines 1030:0-1032:1
     Visibility: public -/
 def model_outbox_heartbeat
   (candidate : Option Std.U64) (rounding_fits : Bool) :
@@ -1952,8 +1952,23 @@ def model_outbox_heartbeat
   := do
   outbox_heartbeat_policy.admit_timer_deadline candidate rounding_fits
 
+/-- [teloxide_utf16_verification::outbox_heartbeat_policy::terminal_outcome]:
+    Source: 'src/outbox_heartbeat_policy.rs', lines 15:0-20:1 -/
+def outbox_heartbeat_policy.terminal_outcome
+  {T : Type _} (reply : Option T) (renewal_failure : T) : Result T := do
+  match reply with
+  | none => ok renewal_failure
+  | some outcome => ok outcome
+
+/-- [teloxide_utf16_verification::model_outbox_terminal_outcome]:
+    Source: 'src/lib.rs', lines 1036:0-1038:1
+    Visibility: public -/
+def model_outbox_terminal_outcome
+  (reply : Option Std.U64) (renewal_failure : Std.U64) : Result Std.U64 := do
+  outbox_heartbeat_policy.terminal_outcome reply renewal_failure
+
 /-- [teloxide_utf16_verification::model_drafter_timer_deadline]:
-    Source: 'src/lib.rs', lines 1048:0-1056:1
+    Source: 'src/lib.rs', lines 1057:0-1065:1
     Visibility: public -/
 def model_drafter_timer_deadline
   (candidate : Option Std.U64) (rounding_fits : Bool) (enclosing : Std.U64) :
@@ -1973,7 +1988,7 @@ def url_prefix_policy.leading_scheme_colon
   else ok false
 
 /-- [teloxide_utf16_verification::model_url_leading_scheme_colon]:
-    Source: 'src/lib.rs', lines 1076:0-1078:1
+    Source: 'src/lib.rs', lines 1085:0-1087:1
     Visibility: public -/
 def model_url_leading_scheme_colon
   (colon : Std.Usize) (first_delimiter : Std.Usize) : Result Bool := do
@@ -2001,7 +2016,7 @@ def server_failure_policy.server_failure_code
     else ok 0#u16
 
 /-- [teloxide_utf16_verification::model_server_failure_code]:
-    Source: 'src/lib.rs', lines 1099:0-1101:1
+    Source: 'src/lib.rs', lines 1108:0-1110:1
     Visibility: public -/
 def model_server_failure_code
   (http : Std.U16) (envelope : Std.U16) : Result Std.U16 := do
@@ -2027,7 +2042,7 @@ def version_admission_policy.admit_version
   else ok false
 
 /-- [teloxide_utf16_verification::model_storage_version_admission]:
-    Source: 'src/lib.rs', lines 1118:0-1132:1
+    Source: 'src/lib.rs', lines 1127:0-1141:1
     Visibility: public -/
 def model_storage_version_admission
   (instance_matches : Bool) (key_matches : Bool) (provisional : Bool)
@@ -2046,7 +2061,7 @@ def timestamp_floor_policy.floor_seconds
   else ok seconds
 
 /-- [teloxide_utf16_verification::model_timestamp_floor]:
-    Source: 'src/lib.rs', lines 1155:0-1157:1
+    Source: 'src/lib.rs', lines 1164:0-1166:1
     Visibility: public -/
 def model_timestamp_floor
   (seconds : Std.I64) (nanos : Std.I32) : Result Std.I64 := do

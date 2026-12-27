@@ -32,10 +32,21 @@ controls liveness and is refreshed by the heartbeat. The worker keeps a
 heartbeat from the initial scheduler acquire through `begin_attempt`, the
 executor future, permit completion and the final store mutation. Every store
 mutation is checked against the current lease liveness using the same fence
-token, so renewal cannot invalidate an operation already in flight. A lease
-can therefore outlive a
-slow rate-limit wait or a slow provider call without allowing a second worker
-to reclaim the record while the first worker is still active.
+token, so renewal cannot invalidate an operation already in flight.
+The worker polls the operation and renewal concurrently, including when both need the same connection. If
+the operation finishes first, the pending renewal can be dropped. A store
+must tolerate cancellation and enforce monotonic expiry under the same fence.
+
+A successful `complete`, `fail` or `reschedule` retires the lease and can race
+a renewal. On renewal failure the worker allows the original write to return
+its result within the remaining known lease time, capped at one lease period.
+A missing reply leaves the renewal error visible. The worker never reissues
+the write to resolve an ambiguous result.
+
+Before executor invocation a dropped worker or failed `begin_attempt` returns
+the scheduler grant as `NoRequest`. This cannot undo a durable attempt counter
+already incremented by the store. After invocation a cancellation may have
+external effects and retains the charge.
 
 `claim_count` measures lease claims for operational diagnostics. It saturates at
 `u32::MAX`, which means that many claims or more. `attempt`

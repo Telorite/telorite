@@ -130,7 +130,22 @@ where
                 .await
             };
             match attempt {
-                TerminalCall::Completed(Ok(DrafterTerminalOutcome::Acknowledged(output))) => {
+                TerminalCall::Completed(Ok(outcome)) => {
+                    let output = match outcome {
+                        DrafterTerminalOutcome::Acknowledged(output) => Ok(output),
+                        DrafterTerminalOutcome::AcknowledgedWithoutOutput { message_id } => {
+                            Err(message_id)
+                        }
+                        DrafterTerminalOutcome::AcceptedWithoutId => {
+                            complete_optional_permit(
+                                &self.limiter,
+                                &mut permit,
+                                DrafterPermitCompletion::NoRequest,
+                            )
+                            .await;
+                            break TerminalOutcome::AcceptedWithoutId;
+                        }
+                    };
                     complete_optional_permit(
                         &self.limiter,
                         &mut permit,
@@ -139,15 +154,6 @@ where
                     .await;
                     self.run_success_cleanup(key).await;
                     break TerminalOutcome::Success(output);
-                }
-                TerminalCall::Completed(Ok(DrafterTerminalOutcome::AcceptedWithoutId)) => {
-                    complete_optional_permit(
-                        &self.limiter,
-                        &mut permit,
-                        DrafterPermitCompletion::NoRequest,
-                    )
-                    .await;
-                    break TerminalOutcome::AcceptedWithoutId;
                 }
                 TerminalCall::Completed(Err(error)) => {
                     if self
@@ -365,6 +371,9 @@ where
         }
         match result {
             TerminalOutcome::Success(output) => {
+                let output = output.map_err(|message_id| {
+                    DraftCommitError::AcknowledgedWithoutOutput { message_id }
+                });
                 self.record(
                     DrafterEventKind::SegmentCommit,
                     None,
@@ -379,11 +388,11 @@ where
                     // The segment was acknowledged; a failed accumulator reset
                     // must stop future work without inviting a duplicate commit.
                     *self.generation.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-                    let _ = reply.send(Ok(output));
+                    let _ = reply.send(output);
                     return false;
                 }
                 self.sync_generation();
-                let _ = reply.send(Ok(output));
+                let _ = reply.send(output);
                 true
             }
             TerminalOutcome::AcceptedWithoutId => {
@@ -410,6 +419,10 @@ where
                 );
                 if !payload_invalid {
                     self.source.close();
+                } else {
+                    // A corrected commit can resume the source, but pending
+                    // preview flushes cannot complete during this transition.
+                    self.complete_flushes();
                 }
                 let _ = reply.send(Err(DraftCommitError::Backend {
                     source: error,
@@ -553,7 +566,22 @@ where
                 .await
             };
             match attempt {
-                TerminalCall::Completed(Ok(DrafterTerminalOutcome::Acknowledged(output))) => {
+                TerminalCall::Completed(Ok(outcome)) => {
+                    let output = match outcome {
+                        DrafterTerminalOutcome::Acknowledged(output) => Ok(output),
+                        DrafterTerminalOutcome::AcknowledgedWithoutOutput { message_id } => {
+                            Err(message_id)
+                        }
+                        DrafterTerminalOutcome::AcceptedWithoutId => {
+                            complete_optional_permit(
+                                &self.limiter,
+                                &mut permit,
+                                DrafterPermitCompletion::NoRequest,
+                            )
+                            .await;
+                            break TerminalOutcome::AcceptedWithoutId;
+                        }
+                    };
                     complete_optional_permit(
                         &self.limiter,
                         &mut permit,
@@ -562,15 +590,6 @@ where
                     .await;
                     self.run_success_cleanup(key).await;
                     break TerminalOutcome::Success(output);
-                }
-                TerminalCall::Completed(Ok(DrafterTerminalOutcome::AcceptedWithoutId)) => {
-                    complete_optional_permit(
-                        &self.limiter,
-                        &mut permit,
-                        DrafterPermitCompletion::NoRequest,
-                    )
-                    .await;
-                    break TerminalOutcome::AcceptedWithoutId;
                 }
                 TerminalCall::Completed(Err(error)) => {
                     if self
@@ -797,7 +816,8 @@ where
         }
         self.backend.take();
         let result = match result {
-            TerminalOutcome::Success(output) => Ok(output),
+            TerminalOutcome::Success(output) => output
+                .map_err(|message_id| DraftFinishError::AcknowledgedWithoutOutput { message_id }),
             TerminalOutcome::AcceptedWithoutId => Err(DraftFinishError::AcceptedWithoutId),
             TerminalOutcome::RateLimiter(error) => Err(DraftFinishError::RateLimiter(error)),
             TerminalOutcome::Backend { error: source, disposition } => {

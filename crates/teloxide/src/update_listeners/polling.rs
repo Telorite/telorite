@@ -128,7 +128,8 @@ where
     ///
     /// `teloxide` normally (when using [`Dispatcher`] or a REPL) sets this
     /// automatically via [`hint_allowed_updates`], so you rarely need to use
-    /// `allowed_updates` explicitly.
+    /// `allowed_updates` explicitly. When a list is explicitly configured
+    /// (including an empty list), it takes precedence over dispatcher hints.
     ///
     /// The stream repeats the list until it receives a successful response.
     /// After that, it omits the field so Telegram keeps the existing setting.
@@ -217,6 +218,7 @@ where
             bot,
             timeout,
             limit,
+            explicit_allowed_updates: allowed_updates.is_some(),
             allowed_updates,
             drop_pending_updates,
             flag: Some(flag),
@@ -241,9 +243,10 @@ where
     /// unchanged. This does not guarantee completion of downstream handlers
     /// or exactly-once external effects. Every received update (including
     /// unknown kinds) must be admitted, even if the application records
-    /// only a durable discard disposition. The existing allowed-update
-    /// subscription policy is unchanged; configure it to match the
-    /// application's admission policy.
+    /// only a durable discard disposition. Configure the allowed-update
+    /// list to match the application's admission policy. An explicit list
+    /// takes precedence over dispatcher hints, including an explicit empty
+    /// list.
     ///
     /// This does not persist the offset independently of the hook's storage.
     /// A fresh listener requires idempotent durable admission and an
@@ -520,6 +523,8 @@ pub struct Polling<B: Requester> {
     timeout: Option<Duration>,
     limit: Option<u8>,
     allowed_updates: Option<Vec<AllowedUpdate>>,
+    // Distinguish an explicit list from one derived from the dispatcher.
+    explicit_allowed_updates: bool,
     drop_pending_updates: bool,
     flag: Option<StopFlag>,
     token: StopToken,
@@ -852,9 +857,9 @@ impl<B: Requester + Send + 'static> UpdateListener for Polling<B> {
     }
 
     fn hint_allowed_updates(&mut self, hint: &mut dyn Iterator<Item = AllowedUpdate>) {
-        // TODO: we should probably warn if there already were different allowed updates
-        // before
-        self.allowed_updates = Some(hint.collect());
+        if !self.explicit_allowed_updates {
+            self.allowed_updates = Some(hint.collect());
+        }
     }
 }
 
@@ -1285,4 +1290,26 @@ fn builder_build_accepts_boundary_values() {
         .timeout(Duration::from_secs(u32::MAX as u64))
         .build();
     let _ = Polling::builder(crate::Bot::new("TOKEN")).limit(100).build();
+}
+
+#[test]
+fn polling_explicit_subscription_has_priority_over_hints() {
+    for configured in [None, Some(vec![]), Some(vec![AllowedUpdate::MessageReaction])] {
+        let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+        builder.allowed_updates = configured.clone();
+        let mut polling = builder.build();
+        for hint in [AllowedUpdate::Message, AllowedUpdate::CallbackQuery] {
+            polling.hint_allowed_updates(&mut std::iter::once(hint));
+            let expected = configured.clone().unwrap_or_else(|| vec![hint]);
+            assert_eq!(polling.allowed_updates, Some(expected));
+        }
+        let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+        builder.allowed_updates = configured.clone();
+        let mut durable = builder.try_build_durable(|_| async { Ok(()) }).unwrap();
+        for hint in [AllowedUpdate::Message, AllowedUpdate::CallbackQuery] {
+            durable.hint_allowed_updates(&mut std::iter::once(hint));
+            let expected = configured.clone().unwrap_or_else(|| vec![hint]);
+            assert_eq!(durable.polling.allowed_updates, Some(expected));
+        }
+    }
 }

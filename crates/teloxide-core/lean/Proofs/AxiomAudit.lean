@@ -38,6 +38,7 @@ import Proofs.DispatcherWorker
 import Proofs.DurableObjectCas
 import Proofs.OutboundScheduler
 import Proofs.DrafterPreviewAddress
+import Proofs.DrafterConfirmation
 import Spec.RendererLiteral
 import Spec.NedoBotUnblock
 
@@ -57,6 +58,7 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.DurableObjectCas, `Proofs.DurableObjectCas,
     `Spec.OutboundScheduler, `Proofs.OutboundScheduler,
     `Spec.DrafterPreviewAddress, `Proofs.DrafterPreviewAddress,
+    `Spec.DrafterConfirmation, `Proofs.DrafterConfirmation,
     `Spec.CommandRoute, `Proofs.CommandRoute,
     `Spec.OutboxHeartbeat, `Proofs.OutboxHeartbeat,
     `Spec.MultipartOccurrence, `Proofs.MultipartOccurrence,
@@ -98,6 +100,14 @@ Python gate checks both sets so deleting an audit command cannot silently
 narrow coverage.
 -/
 
+#print axioms Teloxide.DrafterConfirmation.unknown_never_reused
+#print axioms Teloxide.DrafterConfirmation.payload_only_no_output
+#print axioms Teloxide.DrafterConfirmation.matching_response_reusable
+#print axioms teloxide_utf16_verification.model_drafter_confirmation.proof.refines
+#print axioms Teloxide.DrafterConfirmation.no_restore_on_unknown
+#print axioms Teloxide.DrafterConfirmation.no_restore_without_receipt
+#print axioms Teloxide.DrafterConfirmation.matching_receipt_survives_rejection
+#print axioms teloxide_utf16_verification.model_drafter_restore_on_rejection.proof.refines
 #print axioms Teloxide.DrafterPreviewAddress.ordinary_iff_unaddressed
 #print axioms Teloxide.DrafterPreviewAddress.business_diagnostic_wins
 #print axioms Teloxide.DrafterPreviewAddress.legacy_and_modern_rejected_without_business
@@ -309,6 +319,8 @@ run_cmd do
 
 #print axioms teloxide_utf16_verification.model_outbox_heartbeat.proof.refines
 #print axioms teloxide_utf16_verification.model_outbox_terminal_outcome.proof.refines
+#print axioms teloxide_utf16_verification.model_outbox_executor_admission.proof.refines
+#print axioms Teloxide.OutboxHeartbeat.executor_admission_requires_fresh_fence
 #print axioms Teloxide.MultipartOccurrence.keeps_iff_capacity_and_new
 #print axioms Teloxide.MultipartOccurrence.collision_rebinds
 #print axioms Teloxide.MultipartOccurrence.overflow_rebinds

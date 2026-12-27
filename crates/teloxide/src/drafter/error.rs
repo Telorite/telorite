@@ -179,6 +179,11 @@ impl std::error::Error for DraftFlushError {}
 pub enum DraftCommitError<E> {
     /// No terminal request was sent after a preview was accepted without an ID.
     AcceptedWithoutId,
+    /// Delivery was acknowledged, but the API did not return a current
+    /// output object. Do not retry delivery on the basis of this result.
+    AcknowledgedWithoutOutput {
+        message_id: teloxide_core::types::MessageId,
+    },
     WorkerStoppedBeforeCommand,
     RateLimiter(DrafterAcquireError),
     WorkerStoppedAfterCommand {
@@ -202,6 +207,11 @@ impl<E: fmt::Display> fmt::Display for DraftCommitError<E> {
         match self {
             Self::AcceptedWithoutId => f.write_str(
                 "segment not sent: an earlier preview was accepted without a message identifier",
+            ),
+            Self::AcknowledgedWithoutOutput { message_id } => write!(
+                f,
+                "delivery acknowledged for message {}, but no current output was returned",
+                message_id.0,
             ),
             Self::WorkerStoppedBeforeCommand => {
                 f.write_str("drafter worker stopped before segment commit command")
@@ -231,6 +241,11 @@ impl<E: std::error::Error + 'static> std::error::Error for DraftCommitError<E> {
 pub enum DraftFinishError<E> {
     /// No terminal request was sent after a preview was accepted without an ID.
     AcceptedWithoutId,
+    /// Delivery was acknowledged, but the API did not return a current
+    /// output object. Do not retry delivery on the basis of this result.
+    AcknowledgedWithoutOutput {
+        message_id: teloxide_core::types::MessageId,
+    },
     WorkerStoppedBeforeCommand,
     RateLimiter(DrafterAcquireError),
     WorkerStoppedAfterCommand {
@@ -255,6 +270,11 @@ impl<E: fmt::Display> fmt::Display for DraftFinishError<E> {
             Self::AcceptedWithoutId => f.write_str(
                 "final payload not sent: an earlier preview was accepted without a message \
                  identifier",
+            ),
+            Self::AcknowledgedWithoutOutput { message_id } => write!(
+                f,
+                "delivery acknowledged for message {}, but no current output was returned",
+                message_id.0,
             ),
             Self::WorkerStoppedBeforeCommand => {
                 f.write_str("drafter worker stopped before final command")

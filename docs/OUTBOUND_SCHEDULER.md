@@ -35,7 +35,13 @@ mutation is checked against the current lease liveness using the same fence
 token, so renewal cannot invalidate an operation already in flight.
 The worker polls the operation and renewal concurrently, including when both need the same connection. If
 the operation finishes first, the pending renewal can be dropped. A store
-must tolerate cancellation and enforce monotonic expiry under the same fence.
+must tolerate cancellation and enforce monotonic expiry under the same fence. Heartbeat deadlines
+are anchored at the start of the corresponding claim or renewal request,
+not at acknowledgement time; an overdue timer is polled immediately.
+A claim acknowledgement must name the requesting worker, and renewal must
+preserve both original fence components. The runtime refuses inconsistent
+acknowledgements before scheduling or publishing a replacement lease, so
+later store operations cannot use a foreign response.
 
 A successful `complete`, `fail` or `reschedule` retires the lease and can race
 a renewal. On renewal failure the worker allows the original write to return
@@ -45,8 +51,25 @@ the write to resolve an ambiguous result.
 
 Before executor invocation a dropped worker or failed `begin_attempt` returns
 the scheduler grant as `NoRequest`. This cannot undo a durable attempt counter
-already incremented by the store. After invocation a cancellation may have
-external effects and retains the charge.
+already incremented by the store. If the begin acknowledgement outlives the
+last known lease snapshot, the worker renews once before invocation.
+The worker additionally bounds execution by elapsed monotonic time since
+requesting the last acknowledged claim or renewal (the lease duration, not
+the time since its reply). If that conservative bound expires, it attempts
+the same bounded revalidation even if the wall deadline still appears live.
+The direct pre-execution renewal is bounded by one lease duration; a missing
+acknowledgement returns a worker error, not a successful processed count. A
+successful renewal reply can also arrive after its own expiry: the worker
+checks the acknowledged fence, wall deadline and local elapsed bound again,
+refuses an invalid reply
+with `InvalidLeaseDuration`, and returns the unused grant. There is no
+additional await between this local admission and invocation. This check is
+not an atomic fence on the external provider; the store and worker must use
+the same wall-clock domain, and elapsed time, process suspension, clock
+adjustments (including forward-and-back jumps within one lease period) or a
+previously invoked effect can still make delivery ambiguous.
+After invocation a cancellation may have external effects and retains the
+charge.
 
 `claim_count` measures lease claims for operational diagnostics. It saturates at
 `u32::MAX`, which means that many claims or more. `attempt`

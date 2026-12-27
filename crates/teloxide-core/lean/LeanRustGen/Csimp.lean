@@ -6,6 +6,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.command_n
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.command_route_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.custom_emoji_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.dispatcher_worker_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_confirmation_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_preview_address_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_timer_deadline_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.durable_object_cas_spec
@@ -292,6 +293,18 @@ def teloxide_utf16_verification.model_outbound_retire_window.impl : type_of% @ou
 
 @[csimp] theorem teloxide_utf16_verification.model_outbound_retire_window.csimp : @outbound_scheduler_spec.retireWindow = @teloxide_utf16_verification.model_outbound_retire_window.impl := rfl
 
+/-- `outbound_scheduler_spec.reuseTicket` runs the Rust function `crate::model_outbound_reuse_ticket`: `teloxide_utf16_verification.model_outbound_reuse_ticket.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbound_reuse_ticket(_,_)"]
+def teloxide_utf16_verification.model_outbound_reuse_ticket.impl : type_of% @outbound_scheduler_spec.reuseTicket := @outbound_scheduler_spec.reuseTicket
+
+@[csimp] theorem teloxide_utf16_verification.model_outbound_reuse_ticket.csimp : @outbound_scheduler_spec.reuseTicket = @teloxide_utf16_verification.model_outbound_reuse_ticket.impl := rfl
+
+/-- `outbound_scheduler_spec.capacityFits` runs the Rust function `crate::model_outbound_capacity_fits`: `teloxide_utf16_verification.model_outbound_capacity_fits.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbound_capacity_fits(_,_)"]
+def teloxide_utf16_verification.model_outbound_capacity_fits.impl : type_of% @outbound_scheduler_spec.capacityFits := @outbound_scheduler_spec.capacityFits
+
+@[csimp] theorem teloxide_utf16_verification.model_outbound_capacity_fits.csimp : @outbound_scheduler_spec.capacityFits = @teloxide_utf16_verification.model_outbound_capacity_fits.impl := rfl
+
 /-- `drafter_preview_address_spec.routeCode` runs the Rust function `crate::model_drafter_preview_address`: `teloxide_utf16_verification.model_drafter_preview_address.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_drafter_preview_address(_,_,_,_)"]
 def teloxide_utf16_verification.model_drafter_preview_address.impl : type_of% @drafter_preview_address_spec.routeCode := @drafter_preview_address_spec.routeCode
@@ -315,6 +328,18 @@ def teloxide_utf16_verification.model_game_score_admission.impl : type_of% @game
 def teloxide_utf16_verification.model_outbox_heartbeat.impl : type_of% @outbox_heartbeat_spec.admit := @outbox_heartbeat_spec.admit
 
 @[csimp] theorem teloxide_utf16_verification.model_outbox_heartbeat.csimp : @outbox_heartbeat_spec.admit = @teloxide_utf16_verification.model_outbox_heartbeat.impl := rfl
+
+/-- `outbox_heartbeat_spec.terminalOutcome` runs the Rust function `crate::model_outbox_terminal_outcome`: `teloxide_utf16_verification.model_outbox_terminal_outcome.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbox_terminal_outcome(_,_)"]
+def teloxide_utf16_verification.model_outbox_terminal_outcome.impl : type_of% @outbox_heartbeat_spec.terminalOutcome := @outbox_heartbeat_spec.terminalOutcome
+
+@[csimp] theorem teloxide_utf16_verification.model_outbox_terminal_outcome.csimp : @outbox_heartbeat_spec.terminalOutcome = @teloxide_utf16_verification.model_outbox_terminal_outcome.impl := rfl
+
+/-- `outbox_heartbeat_spec.executorAdmitted` runs the Rust function `crate::model_outbox_executor_admission`: `teloxide_utf16_verification.model_outbox_executor_admission.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbox_executor_admission(_,_,_)"]
+def teloxide_utf16_verification.model_outbox_executor_admission.impl : type_of% @outbox_heartbeat_spec.executorAdmitted := @outbox_heartbeat_spec.executorAdmitted
+
+@[csimp] theorem teloxide_utf16_verification.model_outbox_executor_admission.csimp : @outbox_heartbeat_spec.executorAdmitted = @teloxide_utf16_verification.model_outbox_executor_admission.impl := rfl
 
 /-- `drafter_timer_deadline_spec.choose` runs the Rust function `crate::model_drafter_timer_deadline`: `teloxide_utf16_verification.model_drafter_timer_deadline.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_drafter_timer_deadline(_,_,_)"]
@@ -411,3 +436,15 @@ def teloxide_utf16_verification.model_polling_admission_offset.impl : type_of% @
 def teloxide_utf16_verification.model_polling_admission_ack.impl : type_of% @polling_admission_spec.ack_offset := @polling_admission_spec.ack_offset
 
 @[csimp] theorem teloxide_utf16_verification.model_polling_admission_ack.csimp : @polling_admission_spec.ack_offset = @teloxide_utf16_verification.model_polling_admission_ack.impl := rfl
+
+/-- `drafter_confirmation_spec.routeCode` runs the Rust function `crate::model_drafter_confirmation`: `teloxide_utf16_verification.model_drafter_confirmation.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_drafter_confirmation(_,_)"]
+def teloxide_utf16_verification.model_drafter_confirmation.impl : type_of% @drafter_confirmation_spec.routeCode := @drafter_confirmation_spec.routeCode
+
+@[csimp] theorem teloxide_utf16_verification.model_drafter_confirmation.csimp : @drafter_confirmation_spec.routeCode = @teloxide_utf16_verification.model_drafter_confirmation.impl := rfl
+
+/-- `drafter_confirmation_spec.restoreOnRejection` runs the Rust function `crate::model_drafter_restore_on_rejection`: `teloxide_utf16_verification.model_drafter_restore_on_rejection.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_drafter_restore_on_rejection(_,_)"]
+def teloxide_utf16_verification.model_drafter_restore_on_rejection.impl : type_of% @drafter_confirmation_spec.restoreOnRejection := @drafter_confirmation_spec.restoreOnRejection
+
+@[csimp] theorem teloxide_utf16_verification.model_drafter_restore_on_rejection.csimp : @drafter_confirmation_spec.restoreOnRejection = @teloxide_utf16_verification.model_drafter_restore_on_rejection.impl := rfl

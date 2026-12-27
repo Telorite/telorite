@@ -3,14 +3,14 @@
 use std::{convert::Infallible, future::Future, pin::Pin, time::Duration};
 
 use axum::{
-    Router,
     body::{Body, Bytes},
     http::{Request, StatusCode},
+    Router,
 };
 use futures::{FutureExt, StreamExt};
 use telorite::update_listeners::{
+    webhooks::{try_axum_no_setup_with_queue_capacity, Options},
     AsUpdateStream, UpdateListener,
-    webhooks::{Options, try_axum_no_setup_with_queue_capacity},
 };
 use tokio::sync::oneshot;
 use tower::ServiceExt;

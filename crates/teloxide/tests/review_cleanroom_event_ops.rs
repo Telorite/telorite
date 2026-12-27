@@ -101,8 +101,8 @@ fn keyword_event(haystack: &str) -> NormalizedEvent {
 fn cleanroom_unicode_metamorphic_matrix() {
     let mut counts = [0; 5];
     for line in include_str!("fixtures/cleanroom/unicode.jsonl").lines() {
-        let row: (String, Vec<String>, Vec<[usize; 2]>, Option<String>, Option<String>) =
-            serde_json::from_str(line).unwrap();
+        type UnicodeRow = (String, Vec<String>, Vec<[usize; 2]>, Option<String>, Option<String>);
+        let row: UnicodeRow = serde_json::from_str(line).unwrap();
         let (id, texts, equal_pairs, pattern, haystack) = row;
         counts[0] += 1;
         let folded: Vec<_> = texts.iter().map(|text| fold_text(text)).collect();

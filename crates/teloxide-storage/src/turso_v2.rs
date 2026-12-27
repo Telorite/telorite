@@ -697,13 +697,26 @@ impl LeaseStorage for TursoKvStorage {
         let lease = lease.clone();
         let this = self.clone_handle();
         Box::pin(async move {
+            deadline_unix_ms(now_unix_ms(), ttl)?;
+            let wal = !this.mvcc;
             this.with_conn(|conn| {
                 let lease = lease.clone();
                 async move {
+                    // A WAL renewal must evaluate the lease only after
+                    // obtaining the writer reservation, just like acquisition.
+                    // Each whole-operation retry takes a fresh time sample.
+                    if wal {
+                        conn.execute("BEGIN IMMEDIATE", ()).await?;
+                    }
                     let now = now_unix_ms();
                     let deadline = match deadline_unix_ms(now, ttl) {
                         Ok(deadline) => deadline,
-                        Err(err) => return Ok(Err(err)),
+                        Err(err) => {
+                            if wal {
+                                conn.execute("ROLLBACK", ()).await?;
+                            }
+                            return Ok(Err(err));
+                        }
                     };
                     let updated = conn
                         .execute(
@@ -718,6 +731,9 @@ impl LeaseStorage for TursoKvStorage {
                             ),
                         )
                         .await?;
+                    if wal {
+                        conn.execute("COMMIT", ()).await?;
+                    }
                     Ok(Ok(updated == 1))
                 }
             })
@@ -1456,6 +1472,33 @@ mod tests {
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"kv still works".as_slice()));
         drop(storage);
         cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn review_turso_renew_after_writer_wait() {
+        let path = temp_db_path("review-renew");
+        let storage = TursoKvStorage::open(&path).await.unwrap();
+        let k = key("jobs", "writer-wait");
+        let ttl = Duration::from_millis(150);
+        let lease = storage.acquire(k.clone(), ttl).await.unwrap().unwrap();
+        let writer = storage.db.connect().unwrap();
+        writer.execute("BEGIN IMMEDIATE", ()).await.unwrap();
+        let mut pending = storage.renew(&lease, Duration::from_secs(10));
+        assert!(futures::poll!(&mut pending).is_pending());
+        assert!(Instant::now() < lease.expires_at());
+        tokio::time::sleep(ttl * 2).await;
+        assert!(Instant::now() > lease.expires_at());
+        writer.execute("ROLLBACK", ()).await.unwrap();
+        drop(writer);
+        let renewed = pending.await.unwrap();
+        let next = storage.acquire(k, ttl).await.unwrap();
+        drop(storage);
+        cleanup(&path);
+        assert!(
+            !renewed && next.is_some(),
+            "expired during writer wait, renewed: {renewed}, new owner admitted: {}",
+            next.is_some()
+        );
     }
 
     #[tokio::test]

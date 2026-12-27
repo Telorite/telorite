@@ -18,8 +18,8 @@ use futures::future::BoxFuture;
 use redis::AsyncCommands;
 
 use crate::v2::{
-    deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome, KvStorage,
-    Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
+    deadline_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome, KvStorage, Lease,
+    LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
 };
 
 // Counters (ver/fencing) must never pass through Lua numbers:
@@ -75,23 +75,64 @@ end
 return {0, current or false, ver}
 ";
 
-const LUA_ACQUIRE: &str = r"
-local deadline = tonumber(redis.call('HGET', KEYS[1], 'deadline') or '0')
-if deadline > tonumber(ARGV[1]) then return 0 end
-redis.call('HINCRBY', KEYS[1], 'fencing', 1)
-redis.call('HSET', KEYS[1], 'deadline', ARGV[2])
-return redis.call('HGET', KEYS[1], 'fencing')
-";
+// Keep the clock and the lease write in the same Redis operation. The
+// stored deadline remains a decimal i64, not a rounded Lua double.
+macro_rules! lease_clock {
+    () => {
+        r"
+local function lease_clock(ttl)
+  local t = redis.call('TIME')
+  local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+  if now < 0 or now > 9007199254740991 then return nil, nil end
+  local now_str = string.format('%.0f', now)
+  local i, j, carry = #now_str, #ttl, 0
+  local digits = {}
+  while i > 0 or j > 0 or carry > 0 do
+    local a = i > 0 and tonumber(string.sub(now_str, i, i)) or 0
+    local b = j > 0 and tonumber(string.sub(ttl, j, j)) or 0
+    local sum = a + b + carry
+    digits[#digits + 1] = tostring(sum % 10)
+    carry = math.floor(sum / 10)
+    i, j = i - 1, j - 1
+  end
+  local deadline = string.reverse(table.concat(digits))
+  local max = '9223372036854775807'
+  if #deadline > #max or (#deadline == #max and deadline > max) then
+    return nil, nil
+  end
+  return now, deadline
+end
+"
+    };
+}
 
-const LUA_RENEW: &str = r"
+const LUA_ACQUIRE: &str = concat!(
+    lease_clock!(),
+    r"
+local now, new_deadline = lease_clock(ARGV[1])
+if not now then return -1 end
+local deadline = tonumber(redis.call('HGET', KEYS[1], 'deadline') or '0')
+if deadline > now then return 0 end
+redis.call('HINCRBY', KEYS[1], 'fencing', 1)
+redis.call('HSET', KEYS[1], 'deadline', new_deadline)
+return redis.call('HGET', KEYS[1], 'fencing')
+"
+);
+
+const LUA_RENEW: &str = concat!(
+    lease_clock!(),
+    r"
+local now, new_deadline = lease_clock(ARGV[2])
+if not now then return -1 end
 local fencing = redis.call('HGET', KEYS[1], 'fencing') or '0'
 local deadline = tonumber(redis.call('HGET', KEYS[1], 'deadline') or '0')
-if fencing == ARGV[1] and deadline > tonumber(ARGV[2]) then
-  redis.call('HSET', KEYS[1], 'deadline', ARGV[3])
+if fencing == ARGV[1] and deadline > now then
+  redis.call('HSET', KEYS[1], 'deadline', new_deadline)
   return 1
 end
 return 0
-";
+"
+);
 
 const LUA_RELEASE: &str = r"
 local stored = redis.call('HGET', KEYS[1], 'fencing')
@@ -221,6 +262,9 @@ fn lease_acquisition_fencing(reply: redis::Value) -> Result<Option<u64>, Storage
     match reply {
         // The script returns a Lua integer only when an existing lease is held.
         redis::Value::Int(0) => Ok(None),
+        redis::Value::Int(-1) => {
+            Err(StorageError::Unsupported("lease ttl out of representable range"))
+        }
         // On success HGET returns the exact decimal string, including values
         // that are too large to represent as a Lua number.
         redis::Value::BulkString(bytes) => {
@@ -236,6 +280,9 @@ fn lease_mutation_applied(reply: redis::Value) -> Result<bool, StorageError> {
     match reply {
         redis::Value::Int(0) => Ok(false),
         redis::Value::Int(1) => Ok(true),
+        redis::Value::Int(-1) => {
+            Err(StorageError::Unsupported("lease ttl out of representable range"))
+        }
         _ => Err(invalid_lease_reply()),
     }
 }
@@ -259,13 +306,22 @@ impl RedisKvStorage {
         args: &[Vec<u8>],
     ) -> Result<redis::Value, StorageError> {
         let mut conn = self.pool.get().await.map_err(|e| StorageError::Backend(Box::new(e)))?;
+        Self::eval_on_connection(&mut conn, script, encoded_key, args).await
+    }
+
+    async fn eval_on_connection(
+        conn: &mut deadpool_redis::Connection,
+        script: &str,
+        encoded_key: String,
+        args: &[Vec<u8>],
+    ) -> Result<redis::Value, StorageError> {
         // Raw EVAL: avoids depending on the redis crate's `script` feature.
         let mut cmd = redis::cmd("EVAL");
         cmd.arg(script).arg(1).arg(&encoded_key);
         for arg in args {
             cmd.arg(arg);
         }
-        cmd.query_async(&mut conn).await.map_err(backend_err)
+        cmd.query_async(conn).await.map_err(backend_err)
     }
 }
 
@@ -403,20 +459,33 @@ impl LeaseStorage for RedisKvStorage {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let this = self.clone_handle();
         Box::pin(async move {
-            let now = now_unix_ms();
-            let deadline = deadline_unix_ms(now, ttl)?;
-            let local_deadline = Instant::now()
-                .checked_add(ttl)
-                .ok_or(StorageError::Unsupported("lease ttl out of representable range"))?;
-            let outcome = this
-                .eval_raw(
-                    LUA_ACQUIRE,
-                    encode("l", &key),
-                    &[now.to_string().into_bytes(), deadline.to_string().into_bytes()],
-                )
-                .await?;
-            Ok(lease_acquisition_fencing(outcome)?
-                .map(|fencing| Lease::from_parts(key, fencing, local_deadline)))
+            let ttl_ms = deadline_unix_ms(0, ttl)?;
+            let deadline_for = || {
+                Instant::now()
+                    .checked_add(ttl)
+                    .ok_or(StorageError::Unsupported("lease ttl out of representable range"))
+            };
+            deadline_for()?;
+            let mut conn = this.pool.get().await.map_err(|e| StorageError::Backend(Box::new(e)))?;
+            // Pool admission is not part of the positive TTL. Starting the
+            // local deadline before dispatch is conservative about reply latency.
+            let local_deadline = deadline_for()?;
+            let outcome = Self::eval_on_connection(
+                &mut conn,
+                LUA_ACQUIRE,
+                encode("l", &key),
+                &[ttl_ms.to_string().into_bytes()],
+            )
+            .await?;
+            let Some(fencing) = lease_acquisition_fencing(outcome)? else {
+                return Ok(None);
+            };
+            if !ttl.is_zero() && Instant::now() >= local_deadline {
+                // The lease may still be held on Redis. Do not issue an
+                // unusable handle; it will expire without an active worker.
+                return Err(StorageError::LeaseLost);
+            }
+            Ok(Some(Lease::from_parts(key, fencing, local_deadline)))
         })
     }
 
@@ -434,8 +503,7 @@ impl LeaseStorage for RedisKvStorage {
                     encode("l", lease.key()),
                     &[
                         lease.fencing_token().to_string().into_bytes(),
-                        now_unix_ms().to_string().into_bytes(),
-                        deadline_unix_ms(now_unix_ms(), ttl)?.to_string().into_bytes(),
+                        deadline_unix_ms(0, ttl)?.to_string().into_bytes(),
                     ],
                 )
                 .await?;
@@ -557,6 +625,54 @@ mod tests {
             let error = error.downcast_ref::<std::io::Error>().expect("local decode error");
             assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
         }
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_REDIS), ignore)]
+    async fn review_redis_acquire_after_pool_wait() {
+        let storage = RedisKvStorage::open(&test_url()).unwrap();
+        let k = key(&unique_scope("review-acquire"), "job");
+        storage.pool.resize(1);
+        let held = storage.pool.get().await.unwrap();
+        let mut pending = storage.acquire(k.clone(), Duration::from_millis(150));
+        assert!(futures::poll!(&mut pending).is_pending());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let before_release = Instant::now();
+        drop(held);
+        let lease = pending.await.unwrap().unwrap();
+        let next = storage.acquire(k, Duration::from_secs(5)).await.unwrap();
+        assert!(
+            lease.expires_at() > before_release && next.is_none(),
+            "deadline predated pool release by {:?}, first token {}, immediate second token {:?}",
+            before_release.saturating_duration_since(lease.expires_at()),
+            lease.fencing_token(),
+            next.map(|v| v.fencing_token())
+        );
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_REDIS), ignore)]
+    async fn review_redis_renew_after_pool_wait() {
+        let storage = RedisKvStorage::open(&test_url()).unwrap();
+        let observer = RedisKvStorage::open(&test_url()).unwrap();
+        let k = key(&unique_scope("review-renew"), "job");
+        storage.pool.resize(1);
+        let lease = storage.acquire(k.clone(), Duration::from_millis(150)).await.unwrap().unwrap();
+        let held = storage.pool.get().await.unwrap();
+        let ttl = Duration::from_secs(10);
+        let mut pending = storage.renew(&lease, ttl);
+        assert!(futures::poll!(&mut pending).is_pending());
+        assert!(Instant::now() < lease.expires_at());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!observer.renew(&lease, ttl).await.unwrap());
+        drop(held);
+        let renewed = pending.await.unwrap();
+        let next = observer.acquire(k, ttl).await.unwrap();
+        assert!(
+            !renewed && next.is_some(),
+            "renew after observed expiry: {renewed}, new owner admitted: {}",
+            next.is_some()
+        );
     }
 
     #[tokio::test]

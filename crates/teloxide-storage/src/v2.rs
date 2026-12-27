@@ -43,7 +43,6 @@ use crate::version_admission_policy::admit_version;
     feature = "sqlite-storage-rustls",
     feature = "postgres-storage-nativetls",
     feature = "postgres-storage-rustls",
-    feature = "redis-storage",
     feature = "turso-storage",
     all(feature = "cloudflare-sqlite-storage", target_os = "emscripten")
 ))]
@@ -508,6 +507,9 @@ impl Lease {
         self.fencing
     }
 
+    /// Local deadline of this acquisition. A successful renewal does not
+    /// mutate this handle, and an acknowledgement can arrive late. Check
+    /// freshness before work and use the fencing token at the effect boundary.
     pub fn expires_at(&self) -> Instant {
         self.deadline
     }

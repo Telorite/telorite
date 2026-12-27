@@ -275,17 +275,122 @@ jobs:
               sequential_restart_without_late_post \
               rejected_deletion_still_yields_eof \
               router_ownership_and_buffered_prefix_matrix \
-              last_request_retains_sender_until_completion_or_cancellation
+              last_request_retains_sender_until_completion_or_cancellation \
+              drafter::machine::tests::unknown_preview_delivery_requires_an_addressed_operation \
+              drafter::machine::tests::review_lost_first_receipt_in_process \
+              drafter::machine::tests::review_lost_first_receipt_outbound \
+              drafter::machine::tests::review_flush_after_invalid_commit \
+              drafter::machine::tests::review_preview_retry_after_budget \
+              update_listeners::polling::polling_explicit_subscription_has_priority_over_hints \
+              review_newer_revision_restores_original_text \
+              review_newer_revision_via_outbound \
+              review_final_message_after_lost_edit_reply \
+              review_cancelled_before_command_admission \
+              review_commit_without_output_rotates \
+              review_rich_outbound_restore \
+              review_rich_outbound_finish \
+              review_rich_outbound_commit \
+              review_rich_outbound_cancel \
+              review_text_outbound_finish \
+              review_text_outbound_commit \
+              review_text_outbound_cancel \
+              rejected_rich_segment_edit_is_not_an_ack \
+              rejected_rich_terminal_edit_is_not_an_ack \
+              rejected_segment_edit_is_not_an_ack \
+              rejected_terminal_edit_is_not_an_ack \
+              review_control_acknowledged_edit \
+              review_control_commit_with_output_rotates \
+              review_rich_cancel_before_admission \
+              review_rich_commit_without_output_rotates \
+              review_rich_control \
+              review_rich_control_commit \
+              review_rich_finish_without_output \
+              review_rich_outbound_control \
+              review_rich_outbound_control_commit \
+              review_rich_restore \
+              review_text_outbound_control \
+              review_text_outbound_control_commit \
+              rich_retry_after_changed \
+              rich_retry_after_commit \
+              rich_retry_after_finish \
+              text_retry_after_changed \
+              text_retry_after_commit \
+              text_retry_after_finish \
+              text_outbound_retry_after_finish \
+              text_outbound_retry_after_commit \
+              text_outbound_retry_after_changed \
+              text_outbound_reject_finish \
+              text_outbound_reject_commit \
+              rich_outbound_retry_after_finish \
+              rich_outbound_retry_after_commit \
+              rich_outbound_retry_after_changed \
+              rich_outbound_reject_finish \
+              rich_outbound_reject_commit \
+              text_retry_after_no_receipt \
+              text_retry_after_twice \
+              text_retry_after_then_timeout \
+              rich_retry_after_no_receipt \
+              rich_retry_after_twice \
+              rich_retry_after_then_timeout \
+              text_outbound_retry_after_no_receipt \
+              text_outbound_retry_after_twice \
+              text_outbound_retry_after_then_timeout \
+              rich_outbound_retry_after_no_receipt \
+              rich_outbound_retry_after_twice \
+              rich_outbound_retry_after_then_timeout \
+              native_rich_true_preview_then_permanent_commit \
+              native_rich_true_preview_then_permanent_commit_outbound \
+              oracle_unknown_first_send_after_segment_rotation_disables_preview \
+              review_durable_subscription_with_dispatcher
             do
               grep -Fx "test $test_name ... ok" "$report"
             done
+            # Fail closed for all dedicated lifecycle/contract suites, not
+            # just a manually maintained subset of their test names.
+            python3 - "$report" <<'PYTHON'
+          import pathlib
+          import re
+          import sys
+          from collections import Counter
+
+          suites = {
+              "crates/teloxide/tests/review_drafter_followup.rs": "",
+              "crates/teloxide/tests/drafter_state_oracle.rs": "",
+              "crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs":
+                  "outbound::outbox::tests::lease_progress::",
+          }
+          lines = Counter(pathlib.Path(sys.argv[1]).read_text().splitlines())
+          for file, prefix in suites.items():
+              source = pathlib.Path(file).read_text()
+              # Extra/unknown attribute forms are not a successful inventory.
+              attrs = re.findall(r"(?m)^\s*#\[(?:tokio::)?test(?:\([^\n]*\))?\]", source)
+              names = re.findall(r"(?m)^\s*#\[(?:tokio::)?test(?:\([^\n]*\))?\]\s*(?:async )?fn (\w+)\(", source)
+              if not names or len(attrs) != len(names) or len(set(names)) != len(names):
+                  raise SystemExit(f"Contract test declaration inventory mismatch: {file}")
+              absent = [name for name in names if lines[f"test {prefix}{name} ... ok"] != 1]
+              if absent:
+                  raise SystemExit(f"Contract scenarios not executed exactly once in {file}: {absent}")
+              print(f"PASS: all {len(names)} declared scenarios executed exactly once: {file}")
+          PYTHON
           fi
 
       - name: Native Storage V2 conformance
         if: ${{ matrix.rust == 'stable' }}
+        shell: bash
         run: |
+          set -euo pipefail
+          report=$(mktemp)
+          trap 'rm -f -- "$report"' EXIT
           cargo +${{ matrix.toolchain }} test --locked -p telorite-storage --lib \
-            --no-default-features --features full,turso-storage v2
+            --no-default-features --features full,turso-storage v2 | tee "$report"
+          for test_name in \
+            redis_v2::tests::review_redis_acquire_after_pool_wait \
+            redis_v2::tests::review_redis_renew_after_pool_wait \
+            sqlite_v2::tests::review_sqlite_renew_after_writer_wait \
+            turso_v2::tests::review_turso_renew_after_writer_wait
+          do
+            grep -Fx "test $test_name ... ok" "$report"
+          done
           cargo +${{ matrix.toolchain }} test --locked -p telorite-storage \
             --no-default-features --features full,turso-storage --test statistics_conformance
 

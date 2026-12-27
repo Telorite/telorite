@@ -1,6 +1,6 @@
 #![cfg(feature = "event-ops")]
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use telorite::{dispatching::event_ops::*, types::Update};
 
 fn message(id: i32, as_chat: bool) -> Value {

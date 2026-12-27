@@ -918,3 +918,43 @@ axioms = ["Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_outbound_capacity_fits.proof.refines"
 axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbox_executor_admission.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboxHeartbeat.executor_admission_requires_fresh_fence"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.unknown_never_reused"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.payload_only_no_output"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.matching_response_reusable"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_confirmation.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.no_restore_on_unknown"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.no_restore_without_receipt"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.matching_receipt_survives_rejection"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_restore_on_rejection.proof.refines"
+axioms = ["Quot.sound", "propext"]

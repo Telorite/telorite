@@ -137,6 +137,12 @@ def teloxide_utf16_verification.model_outbound_retire_lane.rs : type_of% @teloxi
 @[extern "rs:crate::model_outbound_retire_window(_)"]
 def teloxide_utf16_verification.model_outbound_retire_window.rs : type_of% @teloxide_utf16_verification.model_outbound_retire_window := @teloxide_utf16_verification.model_outbound_retire_window
 
+@[extern "rs:crate::model_outbound_reuse_ticket(_,_)"]
+def teloxide_utf16_verification.model_outbound_reuse_ticket.rs : type_of% @teloxide_utf16_verification.model_outbound_reuse_ticket := @teloxide_utf16_verification.model_outbound_reuse_ticket
+
+@[extern "rs:crate::model_outbound_capacity_fits(_,_)"]
+def teloxide_utf16_verification.model_outbound_capacity_fits.rs : type_of% @teloxide_utf16_verification.model_outbound_capacity_fits := @teloxide_utf16_verification.model_outbound_capacity_fits
+
 @[extern "rs:crate::model_drafter_preview_address(_,_,_,_)"]
 def teloxide_utf16_verification.model_drafter_preview_address.rs : type_of% @teloxide_utf16_verification.model_drafter_preview_address := @teloxide_utf16_verification.model_drafter_preview_address
 
@@ -148,6 +154,12 @@ def teloxide_utf16_verification.model_game_score_admission.rs : type_of% @teloxi
 
 @[extern "rs:crate::model_outbox_heartbeat(_,_)"]
 def teloxide_utf16_verification.model_outbox_heartbeat.rs : type_of% @teloxide_utf16_verification.model_outbox_heartbeat := @teloxide_utf16_verification.model_outbox_heartbeat
+
+@[extern "rs:crate::model_outbox_terminal_outcome(_,_)"]
+def teloxide_utf16_verification.model_outbox_terminal_outcome.rs : type_of% @teloxide_utf16_verification.model_outbox_terminal_outcome := @teloxide_utf16_verification.model_outbox_terminal_outcome
+
+@[extern "rs:crate::model_outbox_executor_admission(_,_,_)"]
+def teloxide_utf16_verification.model_outbox_executor_admission.rs : type_of% @teloxide_utf16_verification.model_outbox_executor_admission := @teloxide_utf16_verification.model_outbox_executor_admission
 
 @[extern "rs:crate::model_drafter_timer_deadline(_,_,_)"]
 def teloxide_utf16_verification.model_drafter_timer_deadline.rs : type_of% @teloxide_utf16_verification.model_drafter_timer_deadline := @teloxide_utf16_verification.model_drafter_timer_deadline
@@ -199,3 +211,9 @@ def teloxide_utf16_verification.model_polling_admission_offset.rs : type_of% @te
 
 @[extern "rs:crate::model_polling_admission_ack(_,_)"]
 def teloxide_utf16_verification.model_polling_admission_ack.rs : type_of% @teloxide_utf16_verification.model_polling_admission_ack := @teloxide_utf16_verification.model_polling_admission_ack
+
+@[extern "rs:crate::model_drafter_confirmation(_,_)"]
+def teloxide_utf16_verification.model_drafter_confirmation.rs : type_of% @teloxide_utf16_verification.model_drafter_confirmation := @teloxide_utf16_verification.model_drafter_confirmation
+
+@[extern "rs:crate::model_drafter_restore_on_rejection(_,_)"]
+def teloxide_utf16_verification.model_drafter_restore_on_rejection.rs : type_of% @teloxide_utf16_verification.model_drafter_restore_on_rejection := @teloxide_utf16_verification.model_drafter_restore_on_rejection

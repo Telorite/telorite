@@ -46,6 +46,14 @@ inductive dispatcher_worker_owner.WorkerEnd where
 | Joined : dispatcher_worker_owner.WorkerEnd
 | Abandoned : dispatcher_worker_owner.WorkerEnd
 
+/-- [teloxide_utf16_verification::drafter_confirmation_policy::Confirmation]
+    Source: 'src/drafter_confirmation_policy.rs', lines 3:0-7:1 -/
+@[discriminant isize]
+inductive drafter_confirmation_policy.Confirmation where
+| Unknown : drafter_confirmation_policy.Confirmation
+| PayloadOnly : drafter_confirmation_policy.Confirmation
+| WithOutput : drafter_confirmation_policy.Confirmation
+
 /-- [teloxide_utf16_verification::drafter_preview_address_policy::PreviewAddress]
     Source: 'src/drafter_preview_address_policy.rs', lines 3:0-7:1 -/
 @[discriminant isize]

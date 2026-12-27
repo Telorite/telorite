@@ -2,7 +2,7 @@
 
 //! Independent public-API runtime matrix verified against frozen abstract
 //! contracts.
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{
     future::Future,
     num::{NonZeroU32, NonZeroUsize},
@@ -149,7 +149,7 @@ async fn scheduler(input: &Value) -> Value {
     let remaining = global_window.max(chat_window) - first_window;
     let queue = queue((scenario != "lane_exclusive").then_some(cap), global_window, chat_window);
     let handle = queue.handle();
-    let mut a = Held::Removed;
+    let mut a;
     let mut b = Held::Removed;
     let mut c = Held::Removed;
     let result = match scenario {
@@ -450,6 +450,29 @@ fn cleanroom_outbound_runtime_matrix() {
                     obs["second_snapshot"], obs["after_stale"],
                     "{id}: stale operation changed state"
                 );
+                // Rejected mutations must report refusal, not just leave the
+                // snapshot unchanged. Success is an observable contract.
+                for action in [
+                    "expired_begin",
+                    "stale_begin",
+                    "stale_complete",
+                    "stale_fail",
+                    "terminal_again",
+                ] {
+                    assert!(
+                        obs[action]["error"]
+                            .as_str()
+                            .is_some_and(|e| e.starts_with("LeaseMismatch")),
+                        "{id}: {action} must reject the obsolete token: {}",
+                        obs[action]
+                    );
+                }
+                assert_eq!(obs["after_begin"]["attempt"], 1, "{id}");
+                assert!(obs["begin_using_pre_renew_snapshot"].get("ok").is_some(), "{id}");
+                assert!(obs["terminal"].get("ok").is_some(), "{id}");
+                assert_eq!(obs["terminal_snapshot"]["status"], "Completed", "{id}");
+                assert_eq!(obs["renewed"]["token"], second[0]["token"], "{id}");
+                assert_eq!(obs["renewed"]["worker"], second[0]["worker"], "{id}");
                 assert_eq!(obs["renewed"]["until_extended"], true, "{id}");
                 assert_eq!(obs["post_terminal_claim"], json!([]), "{id}");
                 assert_eq!(obs["terminal_snapshot"], obs["final_snapshot"], "{id}");

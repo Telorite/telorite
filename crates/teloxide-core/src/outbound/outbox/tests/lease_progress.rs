@@ -13,6 +13,14 @@ enum Scenario {
     FailAck,
     RetryAck,
     RenewAck,
+    DelayedRenewAck,
+    DelayedBeginWallRollback,
+    WrongClaimOwner,
+    WrongRenewalOwner,
+    WrongRenewalToken,
+    SlowRenewReturn,
+    AckLag(u64),
+    NoReply,
 }
 
 struct TestStore {
@@ -22,6 +30,8 @@ struct TestStore {
     renew_committed: tokio::sync::Notify,
     terminal_committed: tokio::sync::Notify,
     cancelled_renewals: std::sync::atomic::AtomicUsize,
+    renew_calls: Arc<std::sync::atomic::AtomicUsize>,
+    release_renew_ack: tokio::sync::Notify,
 }
 
 impl TestStore {
@@ -33,6 +43,8 @@ impl TestStore {
             renew_committed: tokio::sync::Notify::new(),
             terminal_committed: tokio::sync::Notify::new(),
             cancelled_renewals: std::sync::atomic::AtomicUsize::new(0),
+            renew_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            release_renew_ack: tokio::sync::Notify::new(),
         }
     }
 }
@@ -62,6 +74,15 @@ impl OutboxStore for TestStore {
         d: Duration,
         n: NonZeroUsize,
     ) -> BoxFuture<'_, Result<Vec<ClaimedOutboxRequest>, Self::Error>> {
+        if self.fault == Scenario::WrongClaimOwner {
+            return Box::pin(async move {
+                let mut claimed = self.inner.claim_due(w, now, d, n).await?;
+                for record in &mut claimed {
+                    record.lease.worker = OutboxWorkerId::new(9);
+                }
+                Ok(claimed)
+            });
+        }
         self.inner.claim_due(w, now, d, n)
     }
 
@@ -76,6 +97,16 @@ impl OutboxStore for TestStore {
             if matches!(self.fault, Scenario::Lost | Scenario::Unknown | Scenario::WriteError) {
                 return Err(InMemoryOutboxError::LeaseMismatch { id });
             }
+            if matches!(self.fault, Scenario::WrongRenewalOwner | Scenario::WrongRenewalToken) {
+                self.renew_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut renewed = self.inner.renew_lease(id, l, until).await?;
+                if self.fault == Scenario::WrongRenewalOwner {
+                    renewed.worker = OutboxWorkerId::new(9);
+                } else {
+                    renewed.token += 1;
+                }
+                return Ok(renewed);
+            }
             let renewed = self.inner.renew_lease(id, l, until).await?;
             if self.fault == Scenario::RenewAck {
                 assert!(renewed.until > l.until);
@@ -86,6 +117,29 @@ impl OutboxStore for TestStore {
                 self.renew_committed.notify_one();
                 std::future::pending::<()>().await;
             }
+            if matches!(self.fault, Scenario::DelayedRenewAck | Scenario::DelayedBeginWallRollback)
+            {
+                let call = self.renew_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if call == 0 {
+                    // Renewal commits while begin is in flight, then the
+                    // operation wins the race and drops its pending reply.
+                    std::future::pending::<()>().await;
+                } else if call == 1 {
+                    // The explicit renewal before executor admission
+                    // commits, but its successful reply is independently delayed.
+                    self.renew_committed.notify_one();
+                    self.release_renew_ack.notified().await;
+                }
+            }
+            if let Scenario::AckLag(lag) = self.fault {
+                tokio::time::sleep(Duration::from_secs(lag)).await;
+            }
+            if self.fault == Scenario::NoReply {
+                std::future::pending::<()>().await;
+            }
+            if self.fault == Scenario::SlowRenewReturn {
+                tokio::time::sleep(Duration::from_secs(40)).await;
+            }
             Ok(renewed)
         })
     }
@@ -95,11 +149,37 @@ impl OutboxStore for TestStore {
         id: OutboxId,
         l: OutboxLease,
     ) -> BoxFuture<'_, Result<OutboxAttemptStart, Self::Error>> {
+        if matches!(self.fault, Scenario::SlowRenewReturn | Scenario::NoReply) {
+            return Box::pin(async move {
+                let started = self.inner.begin_attempt(id, l).await?;
+                tokio::time::sleep(Duration::from_secs(31)).await;
+                Ok(started)
+            });
+        }
         if self.fault == Scenario::Lost {
             return Box::pin(std::future::pending());
         }
         if self.fault == Scenario::Begin {
             return Box::pin(async move { Err(InMemoryOutboxError::LeaseMismatch { id }) });
+        }
+        if matches!(self.fault, Scenario::DelayedRenewAck | Scenario::DelayedBeginWallRollback) {
+            return Box::pin(async move {
+                let decision = self.inner.begin_attempt(id, l).await?;
+                // This reply outlives the original lease snapshot. The
+                // store still accepts the first renewal at t=10.
+                tokio::time::sleep(Duration::from_secs(31)).await;
+                if self.fault == Scenario::DelayedBeginWallRollback {
+                    // The initial snapshot now appears wall-live despite
+                    // the elapsed duration. Revalidate under the same token.
+                    PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+                        clock.set(Some((
+                            l.until - Duration::from_secs(1),
+                            tokio::time::Instant::now(),
+                        )));
+                    });
+                }
+                Ok(decision)
+            });
         }
         if self.fault == Scenario::BeforeSend {
             return Box::pin(async move {
@@ -332,10 +412,14 @@ async fn late_write_error_is_preserved() {
 }
 
 fn limited_queue() -> OutboundQueue {
+    limited_queue_with_window(Duration::from_secs(60))
+}
+
+fn limited_queue_with_window(window: Duration) -> OutboundQueue {
     OutboundQueue::new_spawn(OutboundSettings {
         queue_capacity: 8,
         limits: crate::outbound::OutboundLimits {
-            global: vec![WindowLimit::new(1, Duration::from_secs(60))],
+            global: vec![WindowLimit::new(1, window)],
             chat: vec![],
         },
         aging: AgingPolicy { quantum: Duration::from_secs(1), max_boost: u8::MAX },
@@ -470,4 +554,417 @@ async fn cancellation_while_executor_is_pending_retains_started_charge() {
         .unwrap()
         .unwrap();
     assert!(start.elapsed() >= Duration::from_secs(60), "started charge was refunded");
+}
+
+// Count synchronous execute invocations, not just polls of the returned
+// future: application executors may perform work before creating that future.
+struct InvocationCounter(Arc<std::sync::atomic::AtomicUsize>);
+
+impl OutboxExecutor for InvocationCounter {
+    fn execute(
+        &self,
+        _request: ClaimedOutboxRequest,
+    ) -> BoxFuture<'_, Result<(), OutboxExecutionError>> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+// Distinguish the bounded pre-invocation renewal from the periodic
+// heartbeat that is due immediately after a delayed but live reply.
+struct AdmissionWitness {
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+    renew_calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl OutboxExecutor for AdmissionWitness {
+    fn execute(
+        &self,
+        _request: ClaimedOutboxRequest,
+    ) -> BoxFuture<'_, Result<(), OutboxExecutionError>> {
+        assert_eq!(
+            self.renew_calls.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "exactly one explicit pre-execution revalidation"
+        );
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum AckTiming {
+    Live,
+    ExactExpiry,
+    AfterReclaim,
+    AfterReclaimWallRollback,
+    BeginWallRollback,
+}
+
+async fn check_delayed_renew_ack(timing: AckTiming) {
+    let _clock = PausedOutboxWallClock::start();
+    let inner = InMemoryOutboxStore::new();
+    let OutboxEnqueueResult::Inserted(id) =
+        inner.enqueue(request("delayed-renew-ack")).await.unwrap()
+    else {
+        unreachable!()
+    };
+    let invocations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let queue = limited_queue_with_window(Duration::from_secs(120));
+    let store = TestStore::new(
+        inner.clone(),
+        if matches!(timing, AckTiming::BeginWallRollback) {
+            Scenario::DelayedBeginWallRollback
+        } else {
+            Scenario::DelayedRenewAck
+        },
+    );
+    let witness =
+        AdmissionWitness { calls: invocations.clone(), renew_calls: store.renew_calls.clone() };
+    let first = OutboundOutbox::new(
+        store,
+        witness,
+        queue.clone(),
+        OutboxWorkerSettings { lease_for: Duration::from_secs(30), ..Default::default() },
+    );
+    let running = first.run_once();
+    tokio::pin!(running);
+    tokio::select! {
+        result = &mut running => panic!("worker finished before delayed renewal: {result:?}"),
+        _ = first.store().renew_committed.notified() => {},
+        _ = tokio::time::sleep(Duration::from_secs(35)) => panic!("explicit renewal not committed"),
+    }
+    let snapshot = inner.get(id).unwrap().unwrap();
+    assert_eq!(snapshot.attempt, 1);
+    assert_eq!(snapshot.status, OutboxStatus::Claimed);
+    assert_eq!(invocations.load(std::sync::atomic::Ordering::SeqCst), 0);
+    let remaining = snapshot.lease.unwrap().until.duration_since(outbox_wall_now()).unwrap();
+    let second_invocations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let second = OutboundOutbox::new(
+        inner.clone(),
+        InvocationCounter(second_invocations.clone()),
+        limited_queue(),
+        OutboxWorkerSettings {
+            worker: OutboxWorkerId::new(2),
+            lease_for: Duration::from_secs(30),
+            ..Default::default()
+        },
+    );
+    let delay = match timing {
+        AckTiming::Live | AckTiming::BeginWallRollback => remaining - Duration::from_secs(1),
+        AckTiming::ExactExpiry => remaining,
+        AckTiming::AfterReclaim | AckTiming::AfterReclaimWallRollback => {
+            remaining + Duration::from_secs(1)
+        }
+    };
+    tokio::time::advance(delay).await;
+    let reclaimed = matches!(timing, AckTiming::AfterReclaim | AckTiming::AfterReclaimWallRollback);
+    if reclaimed {
+        assert_eq!(second.run_once().await.unwrap(), 1);
+        assert_eq!(second_invocations.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let snap = inner.get(id).unwrap().unwrap();
+        assert_eq!(snap.status, OutboxStatus::Completed);
+        assert_eq!(snap.attempt, 2);
+    }
+    if matches!(timing, AckTiming::AfterReclaimWallRollback) {
+        let until = snapshot.lease.unwrap().until;
+        PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+            clock.set(Some((until - Duration::from_secs(1), tokio::time::Instant::now())));
+        });
+        // The wall-only gate from the first proposed fix would admit this
+        // stale reply, even though the next worker has already completed.
+        assert!(outbox_wall_now() < until);
+    }
+    // Deliver the genuine old owner's successful store reply *after* the
+    // chosen elapsed interval, without asking the store to mutate again.
+    assert_eq!(first.store().renew_calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    first.store().release_renew_ack.notify_one();
+    let result = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap();
+    let completed_renew_calls = first.store().renew_calls.load(std::sync::atomic::Ordering::SeqCst);
+    let count = invocations.load(std::sync::atomic::Ordering::SeqCst);
+    if matches!(timing, AckTiming::Live | AckTiming::BeginWallRollback) {
+        assert_eq!(count, 1, "an unexpired successful reply must not be rejected");
+        // Invocation itself witnessed exactly two renewals. After invocation,
+        // at most one immediately due periodic heartbeat can race completion.
+        assert!((2..=3).contains(&completed_renew_calls));
+        assert_eq!(result.unwrap(), 1);
+        assert_eq!(inner.get(id).unwrap().unwrap().status, OutboxStatus::Completed);
+    } else {
+        assert_eq!(completed_renew_calls, 2, "expired ACK must not trigger another renewal");
+        assert_eq!(count, 0, "expired successful renewal invoked executor: {timing:?}");
+        assert!(matches!(result, Err(OutboxWorkerError::InvalidLeaseDuration)));
+        let snap = inner.get(id).unwrap().unwrap();
+        assert_eq!(
+            snap.status,
+            if reclaimed { OutboxStatus::Completed } else { OutboxStatus::Claimed }
+        );
+        // A pre-execution refusal refunds the unused scheduler charge.
+        let handle = queue.handle();
+        let _permit = tokio::time::timeout(Duration::from_secs(1), handle.acquire(metadata()))
+            .await
+            .expect("stale renewal consumed an unused scheduler grant")
+            .unwrap();
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_ack_at_exact_expiration_never_invokes_executor() {
+    check_delayed_renew_ack(AckTiming::ExactExpiry).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_ack_after_another_worker_finished_never_invokes_executor() {
+    check_delayed_renew_ack(AckTiming::AfterReclaim).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn delayed_but_current_renewal_ack_still_executes() {
+    check_delayed_renew_ack(AckTiming::Live).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_ack_after_reclaim_and_wall_rollback_never_invokes_executor() {
+    check_delayed_renew_ack(AckTiming::AfterReclaimWallRollback).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn elapsed_begin_with_wall_rollback_revalidates_once_and_executes() {
+    check_delayed_renew_ack(AckTiming::BeginWallRollback).await;
+}
+
+async fn check_inconsistent_renewal_reply(fault: Scenario) {
+    let _clock = PausedOutboxWallClock::start();
+    let inner = InMemoryOutboxStore::new();
+    let OutboxEnqueueResult::Inserted(id) =
+        inner.enqueue(request("inconsistent-renewal-reply")).await.unwrap()
+    else {
+        unreachable!()
+    };
+    let invocations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    // Keep this worker waiting for admission long enough that accepting the
+    // inconsistent reply would drive a second renewal under a foreign fence.
+    let queue = limited_queue_with_window(Duration::from_secs(120));
+    let mut previous = queue.handle().acquire(metadata()).await.unwrap();
+    previous.start();
+    previous.complete_and_await(OutboundCompletion::Success).await;
+    let worker = OutboundOutbox::new(
+        TestStore::new(inner.clone(), fault),
+        InvocationCounter(invocations.clone()),
+        queue,
+        OutboxWorkerSettings { lease_for: Duration::from_secs(30), ..Default::default() },
+    );
+    let result = tokio::time::timeout(Duration::from_secs(25), worker.run_once()).await.unwrap();
+    assert_eq!(
+        worker.store().renew_calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "an inconsistent acknowledgement must not drive another store renewal"
+    );
+    assert!(matches!(result, Err(OutboxWorkerError::InvalidLeaseDuration)));
+    let snapshot = inner.get(id).unwrap().unwrap();
+    assert_eq!(snapshot.status, OutboxStatus::Claimed);
+    assert_eq!(snapshot.lease.unwrap().worker, OutboxWorkerId::new(1));
+    assert_eq!(snapshot.attempt, 0);
+    assert_eq!(snapshot.claim_count, 1);
+    assert_eq!(invocations.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_ack_with_wrong_owner_is_not_published() {
+    check_inconsistent_renewal_reply(Scenario::WrongRenewalOwner).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_ack_with_wrong_token_is_not_published() {
+    check_inconsistent_renewal_reply(Scenario::WrongRenewalToken).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn foreign_claim_ack_never_starts_scheduler_or_durable_attempt() {
+    let _clock = PausedOutboxWallClock::start();
+    let inner = InMemoryOutboxStore::new();
+    let OutboxEnqueueResult::Inserted(id) =
+        inner.enqueue(request("foreign-claim-reply")).await.unwrap()
+    else {
+        unreachable!()
+    };
+    let invocations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let queue = limited_queue();
+    let worker = OutboundOutbox::new(
+        TestStore::new(inner.clone(), Scenario::WrongClaimOwner),
+        InvocationCounter(invocations.clone()),
+        queue.clone(),
+        OutboxWorkerSettings { lease_for: Duration::from_secs(30), ..Default::default() },
+    );
+    assert!(matches!(worker.run_once().await, Err(OutboxWorkerError::InvalidLeaseDuration)));
+    let snapshot = inner.get(id).unwrap().unwrap();
+    assert_eq!(snapshot.status, OutboxStatus::Claimed);
+    assert_eq!(snapshot.lease.unwrap().worker, OutboxWorkerId::new(1));
+    assert_eq!(snapshot.attempt, 0);
+    assert_eq!(snapshot.claim_count, 1);
+    assert_eq!(invocations.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(worker.store().renew_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    let handle = queue.handle();
+    let _permit = tokio::time::timeout(Duration::from_secs(1), handle.acquire(metadata()))
+        .await
+        .expect("foreign claim consumed a scheduler grant")
+        .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn stale_renew_reply_must_not_start_after_another_worker_completed() {
+    let _clock = PausedOutboxWallClock::start();
+    let inner = InMemoryOutboxStore::new();
+    let OutboxEnqueueResult::Inserted(id) = inner.enqueue(request("stale-ack")).await.unwrap()
+    else {
+        unreachable!()
+    };
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let record =
+        || RecordingExecutor { started: calls.clone(), result: Mutex::new(VecDeque::new()) };
+    let first = OutboundOutbox::new(
+        TestStore::new(inner.clone(), Scenario::SlowRenewReturn),
+        record(),
+        limited_queue(),
+        OutboxWorkerSettings {
+            worker: OutboxWorkerId::new(1),
+            lease_for: Duration::from_secs(30),
+            ..Default::default()
+        },
+    );
+    let second = OutboundOutbox::new(
+        inner.clone(),
+        record(),
+        limited_queue(),
+        OutboxWorkerSettings {
+            worker: OutboxWorkerId::new(2),
+            lease_for: Duration::from_secs(30),
+            ..Default::default()
+        },
+    );
+    let (result, ()) = tokio::join!(first.run_once(), async {
+        // t=10 renewal to 40; t=31 delayed begin reply cancels that acknowledgement.
+        // A forced renewal commits until t=61. Its reply is due only at t=71.
+        tokio::time::sleep(Duration::from_secs(65)).await;
+        assert!(calls.lock().unwrap().is_empty());
+        assert_eq!(second.run_once().await.unwrap(), 1);
+        assert_eq!(inner.get(id).unwrap().unwrap().status, OutboxStatus::Completed);
+        assert_eq!(calls.lock().unwrap().as_slice(), &[id]);
+    });
+    let calls = calls.lock().unwrap().clone();
+    assert_eq!(calls, vec![id], "worker 1 started after worker 2 completed, result={result:?}");
+}
+
+struct TimedCall(Arc<Mutex<Vec<OutboxId>>>);
+
+impl OutboxExecutor for TimedCall {
+    fn execute(
+        &self,
+        req: ClaimedOutboxRequest,
+    ) -> BoxFuture<'_, Result<(), OutboxExecutionError>> {
+        self.0.lock().unwrap().push(req.id);
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_secs(45)).await;
+            Ok(())
+        })
+    }
+}
+
+async fn check_renewal_schedule(lag: u64) {
+    let _clock = PausedOutboxWallClock::start();
+    let inner = InMemoryOutboxStore::new();
+    let OutboxEnqueueResult::Inserted(id) = inner.enqueue(request("lag")).await.unwrap() else {
+        unreachable!()
+    };
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let first = OutboundOutbox::new(
+        TestStore::new(inner.clone(), Scenario::AckLag(lag)),
+        TimedCall(calls.clone()),
+        limited_queue(),
+        OutboxWorkerSettings {
+            worker: OutboxWorkerId::new(1),
+            lease_for: Duration::from_secs(30),
+            ..Default::default()
+        },
+    );
+    let second = OutboundOutbox::new(
+        inner.clone(),
+        RecordingExecutor { started: calls.clone(), result: Mutex::new(VecDeque::new()) },
+        limited_queue(),
+        OutboxWorkerSettings {
+            worker: OutboxWorkerId::new(2),
+            lease_for: Duration::from_secs(30),
+            ..Default::default()
+        },
+    );
+    let (result, count) = tokio::join!(first.run_once(), async {
+        tokio::time::sleep(Duration::from_secs(35)).await;
+        assert_eq!(calls.lock().unwrap().as_slice(), &[id]);
+        let lease = inner.get(id).unwrap().unwrap().lease.unwrap();
+        assert!(lease.until > outbox_wall_now());
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        second.run_once().await.unwrap()
+    });
+    let calls = calls.lock().unwrap().clone();
+    assert_eq!(calls, vec![id], "renew reply lag={lag}, reclaimer={count}, first={result:?}");
+    assert_eq!(count, 0);
+    assert_eq!(result.unwrap(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_ack_before_expiry_must_not_schedule_next_tick_after_expiry() {
+    check_renewal_schedule(22).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn shorter_renewal_ack_control() {
+    check_renewal_schedule(19).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_prestart_renewal_reply_cannot_hold_batch_forever() {
+    let _clock = PausedOutboxWallClock::start();
+    let inner = InMemoryOutboxStore::new();
+    let OutboxEnqueueResult::Inserted(id) = inner
+        .enqueue(request("no-reply").with_max_attempts(NonZeroU32::new(1).unwrap()))
+        .await
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let first = OutboundOutbox::new(
+        TestStore::new(inner.clone(), Scenario::NoReply),
+        RecordingExecutor { started: calls.clone(), result: Mutex::new(VecDeque::new()) },
+        limited_queue(),
+        OutboxWorkerSettings {
+            worker: OutboxWorkerId::new(1),
+            lease_for: Duration::from_secs(30),
+            ..Default::default()
+        },
+    );
+    let (result, ()) =
+        tokio::join!(tokio::time::timeout(Duration::from_secs(180), first.run_once()), async {
+            tokio::time::sleep(Duration::from_secs(65)).await;
+            assert!(inner
+                .claim_due(
+                    OutboxWorkerId::new(2),
+                    outbox_wall_now(),
+                    Duration::from_secs(30),
+                    NonZeroUsize::new(1).unwrap()
+                )
+                .await
+                .unwrap()
+                .is_empty());
+        });
+    let snap = inner.get(id).unwrap().unwrap();
+    let count = calls.lock().unwrap().len();
+    assert!(
+        matches!(result, Ok(Err(OutboxWorkerError::InvalidLeaseDuration))),
+        "waiting 180s for a 30s lease; status={:?}, attempts={}, calls={count}",
+        snap.status,
+        snap.attempt
+    );
+    assert_eq!(count, 0);
+    assert_eq!(snap.attempt, 1);
+    assert_eq!(snap.status, OutboxStatus::Failed(OutboxFailureKind::Exhausted));
 }

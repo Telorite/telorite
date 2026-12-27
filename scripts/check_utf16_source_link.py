@@ -10,6 +10,10 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "drafter_confirmation_policy.rs": (
+        "../../../crates/teloxide/src/drafter/confirmation_policy.rs",
+        "crates/teloxide/src/drafter/confirmation_policy.rs",
+    ),
     "timestamp_floor_policy.rs": (
         "../../../crates/teloxide-core/src/types/timestamp_floor_policy.rs",
         "crates/teloxide-core/src/types/timestamp_floor_policy.rs",

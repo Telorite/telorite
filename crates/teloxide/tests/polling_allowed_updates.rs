@@ -205,3 +205,65 @@ async fn recreated_stream_resends_selection_and_resumes_after_the_last_issued_id
     .await
     .expect("resumed polling and final acknowledgement complete");
 }
+
+#[cfg(feature = "webhooks-axum")]
+#[tokio::test]
+async fn review_durable_subscription_with_dispatcher() {
+    use axum::{routing::post, Json, Router};
+    use telorite::error_handlers::IgnoringErrorHandler;
+
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let router = Router::new().route(
+        "/bot123:offline/GetMe",
+        post(|| async {
+            Json(json!({"ok":true,"result":{
+                "id":1,"is_bot":true,"first_name":"Demo","username":"fixture_bot",
+                "can_join_groups":true,"can_read_all_group_messages":false,
+                "supports_inline_queries":false,"needs_inline_query_location":false,
+                "can_connect_to_business":false,"supports_guest_queries":false,
+                "supports_join_request_queries":false,"has_topics_enabled":false,
+                "allows_users_to_create_topics":false,"has_topic_sidebar":false,
+                "can_manage_bots":false,"has_main_web_app":false
+            }}))
+        }),
+    );
+    let router = router.route(
+        "/bot123:offline/GetUpdates",
+        post(move |Json(body): Json<Value>| {
+            let tx = tx.clone();
+            async move {
+                let _ = tx.send(body);
+                Json(json!({"ok":true,"result":[]}))
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
+    let bot =
+        Bot::with_client("123:offline", reqwest::Client::builder().no_proxy().build().unwrap())
+            .set_api_url(format!("http://{addr}").parse().unwrap());
+    // The durable hook archives two kinds. Only messages require a live handler.
+    let listener = Polling::builder(bot.clone())
+        .allowed_updates(vec![AllowedUpdate::Message, AllowedUpdate::MessageReaction])
+        .try_build_durable(|_| std::future::ready(Ok(())))
+        .unwrap();
+    let handler = Update::filter_message().endpoint(|| async { Ok::<(), ()>(()) });
+    let mut dispatcher = Dispatcher::builder(bot, handler).build();
+    let token = dispatcher.shutdown_token();
+    let first = tokio::time::timeout(Duration::from_secs(5), async {
+        let run = dispatcher.try_dispatch_with_listener(listener, IgnoringErrorHandler::new());
+        let control = async {
+            let first = rx.recv().await.unwrap();
+            token.shutdown().unwrap().await;
+            first
+        };
+        let (result, first) = tokio::join!(run, control);
+        result.unwrap();
+        first
+    })
+    .await
+    .unwrap();
+    server.abort();
+    assert_eq!(first["allowed_updates"], json!(["message", "message_reaction"]));
+}

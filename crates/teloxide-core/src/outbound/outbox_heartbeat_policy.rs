@@ -18,3 +18,14 @@ pub(crate) fn terminal_outcome<T>(reply: Option<T>, renewal_failure: T) -> T {
         None => renewal_failure,
     }
 }
+
+/// Local admission after a store acknowledgement. The caller supplies
+/// freshly sampled expiry and fencing equality; the policy makes no
+/// claim about later network effects or clock adjustments.
+pub(crate) fn admit_executor_lease(
+    same_fence: bool,
+    wall_unexpired: bool,
+    local_unexpired: bool,
+) -> bool {
+    same_fence && wall_unexpired && local_unexpired
+}

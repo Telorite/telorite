@@ -159,8 +159,11 @@ pub fn model_select_actor_shape(user_present: bool, chat_present: bool) -> u8 {
     refines = nedobot_spec::actor_wire_key
 )]
 pub fn model_actor_wire_key(is_poll: bool, is_chat: bool) -> u8 {
-    let context =
-        if is_poll { wire_policy::ActorContext::Poll } else { wire_policy::ActorContext::Reaction };
+    let context = if is_poll {
+        wire_policy::ActorContext::Poll
+    } else {
+        wire_policy::ActorContext::Reaction
+    };
     match wire_policy::actor_wire_key(context, is_chat) {
         wire_policy::ActorWireKey::User => 0,
         wire_policy::ActorWireKey::VoterChat => 1,
@@ -1035,6 +1038,9 @@ lean_rust::lean! {
 
     def terminalOutcome (reply : Option U64) (renewalFailure : U64) : U64 :=
       Teloxide.OutboxHeartbeat.terminalOutcome reply renewalFailure
+
+    def executorAdmitted (sameFence wallUnexpired localUnexpired : Bool) : Bool :=
+      Teloxide.OutboxHeartbeat.executorAdmitted sameFence wallUnexpired localUnexpired
     "#
 }
 
@@ -1048,6 +1054,16 @@ pub fn model_outbox_heartbeat(candidate: Option<u64>, rounding_fits: bool) -> Op
 #[lean_rust::model(refines = outbox_heartbeat_spec::terminal_outcome)]
 pub fn model_outbox_terminal_outcome(reply: Option<u64>, renewal_failure: u64) -> u64 {
     outbox_heartbeat_policy::terminal_outcome(reply, renewal_failure)
+}
+
+/// External observations sampled after the last pre-execution await.
+#[lean_rust::model(refines = outbox_heartbeat_spec::executor_admitted)]
+pub fn model_outbox_executor_admission(
+    same_fence: bool,
+    wall_unexpired: bool,
+    local_unexpired: bool,
+) -> bool {
+    outbox_heartbeat_policy::admit_executor_lease(same_fence, wall_unexpired, local_unexpired)
 }
 
 #[path = "drafter_timer_deadline_policy.rs"]
@@ -1320,4 +1336,37 @@ pub fn model_polling_admission_offset(previous: i64, candidate: i64, confirmed: 
 #[lean_rust::model(refines = polling_admission_spec::ack_offset)]
 pub fn model_polling_admission_ack(phase: u8, admitted: i64) -> Option<i64> {
     polling_admission_policy::ack_offset(phase, admitted)
+}
+
+#[path = "drafter_confirmation_policy.rs"]
+mod drafter_confirmation_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.DrafterConfirmation"])]
+    pub mod drafter_confirmation_spec;
+    r#"
+    open Aeneas Aeneas.Std
+    def routeCode (matching retained : Bool) : U8 :=
+      match Teloxide.DrafterConfirmation.route matching retained with
+      | 0 => 0#u8
+      | 1 => 1#u8
+      | _ => 2#u8
+    def restoreOnRejection (rejected retained : Bool) : Bool :=
+      Teloxide.DrafterConfirmation.restoreOnRejection rejected retained
+    "#
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::route_code)]
+pub fn model_drafter_confirmation(matching: bool, retained: bool) -> u8 {
+    use drafter_confirmation_policy::{classify_confirmation, Confirmation};
+    match classify_confirmation(matching, retained) {
+        Confirmation::Unknown => 0,
+        Confirmation::PayloadOnly => 1,
+        Confirmation::WithOutput => 2,
+    }
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::restore_on_rejection)]
+pub fn model_drafter_restore_on_rejection(rejected: bool, retained: bool) -> bool {
+    drafter_confirmation_policy::restore_after_rejection(rejected, retained)
 }

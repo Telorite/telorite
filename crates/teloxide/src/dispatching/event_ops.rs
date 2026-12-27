@@ -24,7 +24,7 @@
 
 use super::event_ops_policy::{self, FoldClass, MemberTransition, MessageActor, ReactionActor};
 use crate::types::{ChatMemberKind, Message, Update, UpdateKind};
-use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 /// One normalized Telegram event. See module docs for field semantics;
 /// `None` always means "not observable in this update", never a guess.
@@ -112,7 +112,7 @@ fn message_event(
         bot_id: bot_id.to_owned(),
         chat_id: message.chat.id.0.to_string(),
         // Forum topic only; direct-message topics are a separate namespace.
-        topic_id: message.thread_id.map(|thread| i64::from(thread.0.0).to_string()),
+        topic_id: message.thread_id.map(|thread| i64::from(thread.0 .0).to_string()),
         event_id: update_id.to_string(),
         message_id: Some(i64::from(message.id.0)),
         reply_message_id: reply.map(|r| i64::from(r.id.0)),
@@ -311,7 +311,11 @@ pub fn fold_text(text: &str) -> String {
 /// Validates and folds a `text.fold_contains` needle at publication.
 pub fn fold_needle(needle: &str) -> Result<String, OpError> {
     let folded = fold_text(needle);
-    if folded.is_empty() { Err(OpError::EmptyNeedle) } else { Ok(folded) }
+    if folded.is_empty() {
+        Err(OpError::EmptyNeedle)
+    } else {
+        Ok(folded)
+    }
 }
 
 /// The event's command text: `trim` + lowercase of `text` ("" if none).
@@ -361,7 +365,11 @@ pub fn text_fold_contains(event: &NormalizedEvent, needle: &str) -> bool {
 
 /// Validates a `topic.eq` value at publication time.
 pub fn validate_topic_value(value: &str) -> Result<(), OpError> {
-    if value.is_empty() { Err(OpError::EmptyTopicValue) } else { Ok(()) }
+    if value.is_empty() {
+        Err(OpError::EmptyTopicValue)
+    } else {
+        Ok(())
+    }
 }
 
 /// `topic.eq`: the event's topic equals the value.

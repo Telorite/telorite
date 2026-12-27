@@ -109,7 +109,7 @@ enum TerminalFailure {
 }
 
 enum TerminalOutcome<T, E> {
-    Success(T),
+    Success(Result<T, teloxide_core::types::MessageId>),
     AcceptedWithoutId,
     /// Backend failure with its classification carried in the variant
     /// (#263) — the disposition is constructed at the failure site, so
@@ -340,6 +340,17 @@ fn preview_wait_remaining(now: Instant, started: Instant, delay: Duration) -> Du
     } else {
         delay.saturating_sub(now.duration_since(started))
     }
+}
+
+/// Unknown preview delivery is retryable only when the operation has an
+/// addressable, already-established target (or uses the native draft mode).
+fn preview_timeout_retry_safe(
+    mode: super::DrafterMode,
+    request_class: DrafterRequestClass,
+    has_message_id: bool,
+) -> bool {
+    matches!(mode, super::DrafterMode::NativeDraft)
+        || (request_class == DrafterRequestClass::Mutation && has_message_id)
 }
 
 fn preview_checkpoint(now: Instant, remaining: Duration) -> Option<Instant> {
@@ -663,7 +674,7 @@ where
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        if self.preview_state != WorkerPreviewState::Enabled {
+        if self.preview_state != WorkerPreviewState::Enabled || !self.source.is_running() {
             return None;
         }
 
@@ -845,6 +856,15 @@ where
                 .set_request_context(request_context);
         }
 
+        // Take this evidence before the call. A local revision is not a
+        // delivery acknowledgement, and a timed-out call may mutate a backend.
+        let retry_safe_after_timeout = self.backend.as_ref().is_some_and(|backend| {
+            preview_timeout_retry_safe(
+                self.capabilities.mode,
+                backend.first_request_class(operation),
+                backend.preview_message_id().is_some(),
+            )
+        });
         self.last_attempt = Some(Instant::now());
         self.retry_not_before = None;
         self.record(DrafterEventKind::PreviewStart, Some(snapshot.revision), Some(operation));
@@ -917,11 +937,7 @@ where
                         DrafterPermitCompletion::Failed,
                     )
                     .await;
-                    let retry_safe = !matches!(
-                        self.capabilities.mode,
-                        super::DrafterMode::EditInPlace
-                            | super::DrafterMode::StatusEditThenSendFinal
-                    ) || self.last_delivered > DraftRevision::default();
+                    let retry_safe = retry_safe_after_timeout;
                     let disposition = DrafterErrorDisposition {
                         class: DrafterErrorClass::Transient { retry_safe },
                         delivery: DeliveryCertainty::Unknown,
@@ -962,10 +978,7 @@ where
                     DrafterPermitCompletion::Failed,
                 )
                 .await;
-                let retry_safe = !matches!(
-                    self.capabilities.mode,
-                    super::DrafterMode::EditInPlace | super::DrafterMode::StatusEditThenSendFinal
-                ) || self.last_delivered > DraftRevision::default();
+                let retry_safe = retry_safe_after_timeout;
                 let disposition = DrafterErrorDisposition {
                     class: DrafterErrorClass::Transient { retry_safe },
                     delivery: DeliveryCertainty::Unknown,
@@ -988,6 +1001,15 @@ where
             DrafterErrorClass::RetryAfter { delay, scope: _scope } => {
                 self.record(DrafterEventKind::RetryAfter, None, Some(operation));
                 self.retry_not_before = Some(PreviewRetryDelay::new(delay));
+                if self
+                    .config
+                    .max_consecutive_preview_failures
+                    .is_some_and(|max| self.consecutive_preview_failures >= max)
+                {
+                    self.preview_state = WorkerPreviewState::Disabled;
+                    self.next_watchdog = None;
+                    self.complete_flushes();
+                }
             }
             DrafterErrorClass::Transient { retry_safe: true }
                 if self
@@ -1020,6 +1042,7 @@ where
     fn complete_flushes(&mut self) {
         let last_delivered = self.last_delivered;
         let preview_state = self.preview_state;
+        let source_running = self.source.is_running();
         let observer = Arc::clone(&self.observer);
         let mode = self.capabilities.mode;
         let chat_id = self.rate_limit_key.chat_id;
@@ -1049,6 +1072,8 @@ where
                 );
             } else if let Some(error) = preview_state.flush_error(waiter.target) {
                 let _ = waiter.reply.send(Err(error));
+            } else if !source_running {
+                let _ = waiter.reply.send(Err(DraftFlushError::PreviewDisabled));
             } else {
                 remaining.push(waiter);
             }
@@ -1065,6 +1090,8 @@ where
                     self.record(DrafterEventKind::FlushComplete, Some(self.last_delivered), None);
                 } else if let Some(error) = self.preview_state.flush_error(target) {
                     let _ = reply.send(Err(error));
+                } else if !self.source.is_running() {
+                    let _ = reply.send(Err(DraftFlushError::PreviewDisabled));
                 } else {
                     self.flush_waiters.push(FlushWaiter { target, reply });
                 }
@@ -1498,25 +1525,35 @@ where
     }
 
     /// Commits the current segment and reopens the producer for a new one.
+    /// Cancellation before command admission leaves the producer open.
+    /// [`DraftCommitError::AcknowledgedWithoutOutput`] also commits and
+    /// rotates: delivery was acknowledged, but the backend has no current
+    /// output object. Do not retry the committed payload in the new segment.
     pub async fn commit_segment(
         &mut self,
         final_payload: B::Final,
     ) -> Result<B::SegmentOutput, DraftCommitError<B::Error>> {
-        self.source.begin_transition();
+        // Acquire queue capacity before closing producers. From reservation
+        // to send there is no cancellation point that can strand Transition.
+        let slot = self
+            .commands
+            .reserve()
+            .await
+            .map_err(|_| DraftCommitError::WorkerStoppedBeforeCommand)?;
         if (self.source_failed)(&self.source) {
             return Err(DraftCommitError::WorkerStoppedBeforeCommand);
         }
         let (reply, receiver) = oneshot::channel();
-        self.commands
-            .send(Command::Commit { final_payload, reply })
-            .await
-            .map_err(|_| DraftCommitError::WorkerStoppedBeforeCommand)?;
+        self.source.begin_transition();
+        slot.send(Command::Commit { final_payload, reply });
         receiver.await.map_err(|_| DraftCommitError::WorkerStoppedAfterCommand {
             delivery: DeliveryCertainty::Unknown,
         })?
     }
 
     /// Stops previews and sends the permanent final payload.
+    /// [`DraftFinishError::AcknowledgedWithoutOutput`] confirms delivery
+    /// without returning a full output object; it is not a request failure.
     pub async fn finish(
         mut self,
         final_payload: B::Final,
@@ -2708,6 +2745,79 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "webhooks-axum")]
+    async fn review_first_send<L: DrafterRateLimiter>(limiter: L, empty_first: bool) -> usize {
+        use crate::{drafter::EditInPlaceBackend, types::ChatId, Bot};
+        use axum::{routing::post, Router};
+
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let router = Router::new().route(
+            "/bot123:offline/SendMessage",
+            post(move |body: String| {
+                let counter = counter.clone();
+                async move {
+                    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(body["text"], "visible");
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    // The server received the complete request but never acknowledged it.
+                    std::future::pending::<()>().await;
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let bot = Bot::with_client("123:offline", client)
+            .set_api_url(format!("http://{addr}").parse().unwrap());
+        let backend = EditInPlaceBackend::new(bot, ChatId(7));
+        let config = DraftConfig {
+            request_timeout: Duration::from_millis(200),
+            retry_initial: Duration::from_millis(10),
+            min_update_interval: Duration::from_millis(10),
+            ..DraftConfig::default()
+        };
+        let (drafter, sink) =
+            Drafter::accumulating(TextAccumulator(String::new()), backend, limiter, config)
+                .unwrap();
+        if empty_first {
+            sink.push(String::new()).unwrap();
+            drafter.flush().await.unwrap();
+            assert_eq!(calls.load(Ordering::SeqCst), 0);
+        }
+        sink.push("visible".into()).unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(5), drafter.flush()).await.unwrap();
+        server.abort();
+        assert!(matches!(result, Err(DraftFlushError::PreviewDisabled)), "{result:?}");
+        calls.load(Ordering::SeqCst)
+    }
+
+    #[cfg(feature = "webhooks-axum")]
+    #[tokio::test]
+    async fn review_lost_first_receipt_in_process() {
+        let limiter = || InProcessRateLimiter::new(Duration::ZERO, Duration::ZERO);
+        assert_eq!(review_first_send(limiter(), false).await, 1);
+        assert_eq!(review_first_send(limiter(), true).await, 1);
+    }
+
+    #[cfg(feature = "webhooks-axum")]
+    #[tokio::test]
+    async fn review_lost_first_receipt_outbound() {
+        let limiter = || {
+            DrafterOutboundLimiter::new(
+                OutboundQueue::new_spawn(OutboundSettings {
+                    limits: OutboundLimits { global: Vec::new(), chat: Vec::new() },
+                    queue_capacity: 16,
+                    aging: AgingPolicy { quantum: Duration::from_secs(1), max_boost: u8::MAX },
+                })
+                .unwrap(),
+            )
+        };
+        assert_eq!(review_first_send(limiter(), false).await, 1);
+        assert_eq!(review_first_send(limiter(), true).await, 1);
+    }
+
     #[tokio::test]
     async fn empty_accumulator_snapshot_does_not_hold_scheduler_lane() {
         let snapshot_calls = Arc::new(AtomicUsize::new(0));
@@ -3186,6 +3296,46 @@ mod tests {
 
         tokio::time::timeout(Duration::from_secs(1), drafter.abort()).await.unwrap().unwrap();
         assert_eq!(*abort_calls.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn unknown_preview_delivery_requires_an_addressed_operation() {
+        for mode in [DrafterMode::EditInPlace, DrafterMode::StatusEditThenSendFinal] {
+            assert!(!preview_timeout_retry_safe(mode, DrafterRequestClass::Send, false));
+            assert!(!preview_timeout_retry_safe(mode, DrafterRequestClass::Send, true));
+            assert!(!preview_timeout_retry_safe(mode, DrafterRequestClass::Mutation, false));
+            assert!(preview_timeout_retry_safe(mode, DrafterRequestClass::Mutation, true));
+        }
+        assert!(preview_timeout_retry_safe(
+            DrafterMode::NativeDraft,
+            DrafterRequestClass::Mutation,
+            false,
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn preview_retry_after_honors_consecutive_failure_budget() {
+        let attempts = Arc::new(Mutex::new(0));
+        let backend = AlwaysRetryAfterBackend {
+            retry_after: Duration::from_secs(1),
+            preview_attempts: Some(Arc::clone(&attempts)),
+            commit_attempts: Arc::new(Mutex::new(0)),
+            finish_attempts: Arc::new(Mutex::new(0)),
+            abort_calls: Arc::new(Mutex::new(0)),
+        };
+        let (drafter, sink) = Drafter::snapshots(
+            backend,
+            NoopLimiter,
+            DraftConfig { max_consecutive_preview_failures: Some(1), ..DraftConfig::default() },
+        )
+        .unwrap();
+        sink.push("preview".to_owned()).unwrap();
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(3), drafter.flush()).await,
+            Ok(Err(DraftFlushError::PreviewDisabled))
+        ));
+        assert_eq!(*attempts.lock().unwrap(), 1);
+        let _ = drafter.abort().await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -3745,6 +3895,76 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn review_flush_after_invalid_commit() {
+        let commit_attempts = Arc::new(Mutex::new(0));
+        let backend = ClassifiedBackend {
+            previews: Arc::new(Mutex::new(Vec::new())),
+            update_calls: 0,
+            fail_updates_at: &[],
+            final_attempts: Arc::new(Mutex::new(0)),
+            retry_final_once: false,
+            rejected_final: false,
+            ambiguous_final: false,
+            commit_attempts: Arc::clone(&commit_attempts),
+            retry_commit_once: false,
+            invalid_commit_once: true,
+            cleanup_retry_once: false,
+            abort_cleanup_retry_once: false,
+            abort_calls: Arc::new(Mutex::new(0)),
+            preview_message_id: None,
+            expires_without_refresh: false,
+        };
+        let (mut drafter, sink) =
+            Drafter::snapshots(backend, NoopLimiter, DraftConfig::default()).unwrap();
+
+        sink.push("pending preview".to_owned()).unwrap();
+        let first = drafter.commit_segment("invalid".to_owned()).await;
+        assert!(matches!(
+            first,
+            Err(DraftCommitError::Backend {
+                source: TestError::InvalidPayload,
+                class: DrafterErrorClass::InvalidPayload,
+                delivery: DeliveryCertainty::NotAttempted,
+            })
+        ));
+        assert!(matches!(
+            sink.update("must wait for corrected commit".to_owned()),
+            Err(DraftPushError::ClosedForTransition)
+        ));
+
+        let (outcome, ()) =
+            tokio::join!(tokio::time::timeout(Duration::from_secs(2), drafter.flush()), async {
+                for _ in 0..30 {
+                    tokio::time::advance(Duration::from_millis(100)).await;
+                }
+            });
+        assert_eq!(drafter.commit_segment("corrected".to_owned()).await.unwrap(), "corrected");
+        assert_eq!(*commit_attempts.lock().unwrap(), 2);
+        drafter.finish("final".to_owned()).await.unwrap();
+        assert!(matches!(outcome, Ok(Err(_))), "undeliverable flush: {outcome:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn review_preview_retry_after_budget() {
+        let attempts = Arc::new(Mutex::new(0));
+        let backend = AlwaysRetryAfterBackend {
+            retry_after: Duration::from_secs(1),
+            preview_attempts: Some(Arc::clone(&attempts)),
+            commit_attempts: Arc::new(Mutex::new(0)),
+            finish_attempts: Arc::new(Mutex::new(0)),
+            abort_calls: Arc::new(Mutex::new(0)),
+        };
+        let config =
+            DraftConfig { max_consecutive_preview_failures: Some(1), ..DraftConfig::default() };
+        let (drafter, sink) = Drafter::snapshots(backend, NoopLimiter, config).unwrap();
+        sink.push("preview".to_owned()).unwrap();
+        let outcome = tokio::time::timeout(Duration::from_millis(3500), drafter.flush()).await;
+        let count = *attempts.lock().unwrap();
+        assert_eq!(count, 1, "flush result: {outcome:?}");
+        assert!(matches!(outcome, Ok(Err(DraftFlushError::PreviewDisabled))));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn invalid_segment_commit_keeps_worker_for_corrected_payload() {
         let commit_attempts = Arc::new(Mutex::new(0));
         let backend = ClassifiedBackend {
@@ -3767,6 +3987,7 @@ mod tests {
         let (mut drafter, sink) =
             Drafter::snapshots(backend, NoopLimiter, DraftConfig::default()).unwrap();
 
+        sink.update("pending preview".to_owned()).unwrap();
         let first = drafter.commit_segment("invalid".to_owned()).await;
         assert!(matches!(
             first,
@@ -3781,6 +4002,10 @@ mod tests {
             Err(DraftPushError::ClosedForTransition)
         ));
 
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(2), drafter.flush()).await,
+            Ok(Err(DraftFlushError::PreviewDisabled))
+        ));
         assert_eq!(drafter.commit_segment("corrected".to_owned()).await.unwrap(), "corrected");
         assert_eq!(*commit_attempts.lock().unwrap(), 2);
         drafter.finish("final".to_owned()).await.unwrap();

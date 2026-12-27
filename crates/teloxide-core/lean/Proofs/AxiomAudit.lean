@@ -187,6 +187,9 @@ narrow coverage.
 #print axioms teloxide_utf16_verification.model_select_input_content_shape.proof.refines
 #print axioms teloxide_utf16_verification.model_json_number_reconstruction.proof.refines
 #print axioms teloxide_utf16_verification.model_discriminator_slot.proof.refines
+#print axioms Teloxide.UpdatePolicy.webhook_last_producer_drain
+#print axioms Teloxide.UpdatePolicy.webhook_server_retains_sender
+#print axioms Teloxide.UpdatePolicy.webhook_stop_drain
 #print axioms teloxide_utf16_verification.model_update_id_may_be_set.proof.refines
 #print axioms teloxide_utf16_verification.model_observe_update_id.proof.refines
 #print axioms teloxide_utf16_verification.model_update_id_value.proof.refines

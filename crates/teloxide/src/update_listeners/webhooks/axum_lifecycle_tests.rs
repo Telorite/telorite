@@ -318,6 +318,47 @@ async fn accepted_webhook_reaches_the_listener_stream_before_normal_stop() {
 }
 
 #[tokio::test]
+async fn post_after_stop_cannot_finish_listener_before_delete() {
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = socket.local_addr().unwrap();
+    let release = Arc::new(Notify::new());
+    let mut mock = Mock::start_with_result(address, Some(release.clone()), true).await;
+    // Allow setWebhook immediately. Hold deleteWebhook until after the late POST.
+    release.notify_one();
+    let options = options(address).secret_token("local_fixture".into());
+    let mut listener = timeout(
+        DEADLINE,
+        axum_with_listener(mock.bot.clone(), options, socket, DEFAULT_QUEUE_CAPACITY, None),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_set_webhook_bound(mock.next_request().await);
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let send = |id: u32| {
+        client
+            .post(format!("http://{address}/tg"))
+            .header("x-telegram-bot-api-secret-token", "local_fixture")
+            .body(serde_json::json!({"update_id":id,"future_update_kind":true}).to_string())
+            .timeout(DEADLINE)
+            .send()
+    };
+    assert_eq!(send(7).await.unwrap().status(), reqwest::StatusCode::OK);
+    listener.stop_token().stop();
+    assert_eq!(mock.next_request().await.0, "/bot123:offline/deletewebhook");
+    let mut stream = Box::pin(listener.as_stream());
+    assert_eq!(stream.next().await.unwrap().unwrap().id.0, 7);
+    let mut next = Box::pin(stream.next());
+    assert!(futures::poll!(&mut next).is_pending());
+    assert_eq!(send(8).await.unwrap().status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    let early = futures::poll!(&mut next);
+    release.notify_one();
+    assert!(early.is_pending(), "post-stop 503 caused premature end of stream: {early:?}");
+    assert!(timeout(DEADLINE, next).await.unwrap().is_none());
+    mock.finish().await;
+}
+
+#[tokio::test]
 async fn explicit_webhook_subscription_preserves_absent_empty_and_list() {
     for composed in [false, true] {
         for (subscription, expected) in [

@@ -324,6 +324,18 @@ name = "teloxide_utf16_verification.model_discriminator_slot.proof.refines"
 axioms = ["Quot.sound", "propext"]
 
 [[theorem]]
+name = "Teloxide.UpdatePolicy.webhook_last_producer_drain"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.UpdatePolicy.webhook_server_retains_sender"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.UpdatePolicy.webhook_stop_drain"
+axioms = ["propext"]
+
+[[theorem]]
 name = "teloxide_utf16_verification.model_update_id_may_be_set.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 

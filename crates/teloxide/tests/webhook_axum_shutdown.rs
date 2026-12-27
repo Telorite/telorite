@@ -185,3 +185,34 @@ async fn dropping_axum_listener_runs_delete_webhook() {
     assert_eq!(calls.delete.load(Ordering::Relaxed), 1);
     assert_eq!(calls.unexpected.load(Ordering::Relaxed), 0);
 }
+
+#[tokio::test]
+async fn last_router_drop_finishes_listener_after_drain() {
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+
+    let opts =
+        Options::new("127.0.0.1:0".parse().unwrap(), "https://example.org/tg".parse().unwrap());
+    let (mut listener, _stop, router) = webhooks::axum_no_setup(opts);
+    let response = router
+        .clone()
+        .oneshot(
+            Request::post("/tg")
+                .body(Body::from(r#"{"update_id":7,"future_update_kind":true}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let mut stream = Box::pin(listener.as_stream());
+    assert_eq!(stream.next().await.unwrap().unwrap().id.0, 7);
+    let mut next = Box::pin(stream.next());
+    assert!(futures::poll!(&mut next).is_pending(), "router is still alive");
+    drop(router);
+    assert!(timeout(DEADLINE, next)
+        .await
+        .expect("last router dropped but listener is stuck")
+        .is_none());
+    assert!(stream.next().await.is_none());
+}

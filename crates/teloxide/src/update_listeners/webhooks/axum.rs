@@ -227,9 +227,6 @@ where
 /// [`axum::Router`] in an [mod@axum] server that is bound to
 /// [`options.address`].
 ///
-/// Once all router copies and in-flight handlers are gone, the listener
-/// drains previously accepted updates and ends even without a stop signal.
-///
 /// ## Composing with an application router
 ///
 /// The returned router has already been supplied with its internal webhook

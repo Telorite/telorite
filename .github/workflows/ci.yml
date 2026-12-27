@@ -238,8 +238,48 @@ jobs:
         env:
           PGPASSWORD: rewrite_it_in_rust
       - name: Test unit & integration tests
+        shell: bash
+        env:
+          CLASS_TEST_LANE: ${{ matrix.rust }}
         run: |
-          cargo +${{ matrix.toolchain }} test --locked --tests --verbose ${{ matrix.features }}
+          set -euo pipefail
+          report=$(mktemp)
+          trap 'rm -f -- "$report"' EXIT
+          cargo +${{ matrix.toolchain }} test --locked --tests --verbose ${{ matrix.features }} | tee "$report"
+          # Verify the class-level regressions actually ran, not merely compiled.
+          if [[ "$CLASS_TEST_LANE" == stable || "$CLASS_TEST_LANE" == msrv ]]; then
+            for test_name in \
+              outbound::scheduler::tests::cross_scope_release_preserves_ready_replacement_and_refund_progress \
+              outbound::actor::tests::ordering::mixed_lifecycle_prefix_precedes_acquire_at_batch_boundaries \
+              outbound::actor::tests::ordering::configured_queue_capacity_boundary_is_checked_without_large_allocation \
+              outbound::actor::tests::ordering::delayed_penalties_keep_caller_deadline_in_each_scope \
+              outbound::adaptor::tests::scheduled_lane_queue_identity_matrix \
+              outbound::outbox::tests::foreign_lane_does_not_claim_or_spend_an_attempt \
+              outbound::outbox::tests::lease_progress::begin_error_refunds_unused_permit \
+              outbound::outbox::tests::lease_progress::cancellation_of_committed_renewal_ack_preserves_fenced_terminal_write \
+              outbound::outbox::tests::lease_progress::cancellation_while_executor_is_pending_retains_started_charge \
+              outbound::outbox::tests::lease_progress::cancelling_during_begin_refunds_only_before_execution \
+              outbound::outbox::tests::lease_progress::completed_record_is_not_a_lease_failure \
+              outbound::outbox::tests::lease_progress::concurrent_reclaimer_observes_terminal_commit_before_acknowledgement \
+              outbound::outbox::tests::lease_progress::late_fail_and_retry_acks_survive_lease_retirement \
+              outbound::outbox::tests::lease_progress::late_write_error_is_preserved \
+              outbound::outbox::tests::lease_progress::lost_lease_during_begin_refunds_unused_permit \
+              outbound::outbox::tests::lease_progress::missing_commit_reply_preserves_renewal_error \
+              outbound::outbox::tests::lease_progress::one_connection_can_finish_begin_attempt \
+              outbound::outbox::tests::lease_progress::one_connection_can_finish_commit \
+              outbound::outbox::tests::lease_progress::uncontended_completion_control \
+              update_listeners::webhooks::axum::lifecycle_tests::post_after_stop_cannot_finish_listener_before_delete \
+              update_listeners::webhooks::axum::lifecycle_tests::post_after_stop_cannot_finish_listener_before_failed_delete \
+              last_router_drop_finishes_listener_after_drain \
+              sequential_restart_with_late_post \
+              sequential_restart_without_late_post \
+              rejected_deletion_still_yields_eof \
+              router_ownership_and_buffered_prefix_matrix \
+              last_request_retains_sender_until_completion_or_cancellation
+            do
+              grep -Fx "test $test_name ... ok" "$report"
+            done
+          fi
 
       - name: Native Storage V2 conformance
         if: ${{ matrix.rust == 'stable' }}
@@ -312,7 +352,7 @@ jobs:
             prevalidated_needle_matches_the_same_text \
             dropped_emoji_does_not_leave_selector \
             ordinary_reply_keeps_both_users \
-            self_reply_keeps_message_reference_only
+            self_reply_keeps_target_without_interaction
           do
             grep -Fx "test $test_name ... ok" "$log"
           done
@@ -330,6 +370,16 @@ jobs:
             grep -Fx "test $test_name ... ok" "$log"
           done
 
+          # Clean-room fixture projections are independent of implementation and
+          # must execute in both opt-in event-ops lanes.
+          cargo "+$EVENT_OPS_TOOLCHAIN" test --locked -p telorite \
+            "${features[@]}" --test review_cleanroom_event_ops -- --format pretty | tee "$log"
+          grep -Fx "test cleanroom_telegram_identity_matrix ... ok" "$log"
+          grep -Fx "test cleanroom_unicode_metamorphic_matrix ... ok" "$log"
+          cargo "+$EVENT_OPS_TOOLCHAIN" test --locked -p telorite \
+            "${features[@]}" --test review_cleanroom_outbound -- --format pretty | tee "$log"
+          grep -Fx "test cleanroom_outbound_runtime_matrix ... ok" "$log"
+
       - name: Test opt-in atomic dialogue storage
         if: ${{ matrix.rust == 'stable' }}
         run: |
@@ -341,6 +391,20 @@ jobs:
         if: ${{ matrix.rust == 'stable' }}
         run: |
           cargo +${{ matrix.toolchain }} test --locked -p telorite --features full,update-queue-limit --lib dispatching::dispatcher::tests
+
+      - name: Test opt-in webhook backpressure and shutdown composition
+        if: ${{ matrix.rust == 'stable' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          report=$(mktemp)
+          trap 'rm -f -- "$report"' EXIT
+          cargo +${{ matrix.toolchain }} test --locked -p telorite \
+            --features full,update-queue-limit --test webhook_dispatch_drain -- --format pretty | tee "$report"
+          grep -Fx 'test graceful_shutdown_drains_acknowledged_webhooks_while_backpressured ... ok' "$report"
+          cargo +${{ matrix.toolchain }} test --locked -p telorite \
+            --features full,update-queue-limit --test review_cleanroom_webhook -- --format pretty | tee "$report"
+          grep -Fx 'test cleanroom_local_webhook_lifecycle_matrix ... ok' "$report"
 
       - name: Test opt-in rich text projection
         if: ${{ matrix.rust == 'stable' }}

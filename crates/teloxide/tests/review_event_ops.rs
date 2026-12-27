@@ -1,6 +1,6 @@
 #![cfg(feature = "event-ops")]
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use telorite::{dispatching::event_ops::*, types::Update};
 
 fn message(id: i32, as_chat: bool) -> Value {
@@ -66,10 +66,11 @@ fn ordinary_reply_keeps_both_users() {
     assert!(reply_other(&ev) && interaction(&ev).is_some());
 }
 #[test]
-fn self_reply_keeps_message_reference_only() {
+fn self_reply_keeps_target_without_interaction() {
     let mut msg = message(2, false);
     msg["reply_to_message"] = message(1, false);
     let ev = event(msg);
     assert_eq!(ev.reply_message_id, Some(1));
-    assert!(ev.target.is_none() && !reply_other(&ev) && interaction(&ev).is_none());
+    assert_eq!(ev.target.as_deref(), Some("17"));
+    assert!(!reply_other(&ev) && interaction(&ev).is_none());
 }

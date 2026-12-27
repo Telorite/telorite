@@ -113,4 +113,16 @@ theorem terminal_retry_at_deadline (observed duration deadline : Nat)
     min (observed + duration) deadline = deadline :=
   Nat.min_eq_right late
 
+/-- Reusing an existing position requires both ordering keys to survive. -/
+def ticketStable (delayed samePriority : Bool) : Bool :=
+  if samePriority then !delayed else false
+
+/-- Instants are monotone offsets. The first failing window is rechecked
+when its own debt clears, even when the candidate also has a later pause.
+The later pause remains an admission constraint on that recheck. -/
+@[utf16_audit]
+theorem scoped_wait_preserves_release (window pause : Nat) :
+    min window (max window pause) = window ∧ pause ≤ max window pause := by
+  omega
+
 end Teloxide.OutboundScheduler

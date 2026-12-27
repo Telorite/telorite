@@ -324,6 +324,18 @@ name = "teloxide_utf16_verification.model_discriminator_slot.proof.refines"
 axioms = ["Quot.sound", "propext"]
 
 [[theorem]]
+name = "Teloxide.UpdatePolicy.webhook_last_producer_drain"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.UpdatePolicy.webhook_server_retains_sender"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.UpdatePolicy.webhook_stop_drain"
+axioms = ["propext"]
+
+[[theorem]]
 name = "teloxide_utf16_verification.model_update_id_may_be_set.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
@@ -890,3 +902,19 @@ axioms = ["Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_polling_admission_ack.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbox_terminal_outcome.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.scoped_wait_preserves_release"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_reuse_ticket.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_capacity_fits.proof.refines"
+axioms = ["Quot.sound", "propext"]

@@ -18,22 +18,35 @@ public-contract breaks use minor releases.
 - With opt-in `event-ops`, select `sender_chat` before the compatibility
   `from` user for created and edited messages; use the same normalized author
   policy for reply targets. Keep the reply message reference without
-  attributing a fake user or creating a false interaction.
+  attributing a fake user or creating a false interaction. Retain the
+  observable author of self-replies as `target`, without treating them
+  as interactions.
 - In text-fold operations, discard orphan combining marks, break mark
   adjacency across discarded characters, classify marks before alphabetic
   letters using the normalization crate's Unicode data, and normalize the
   filtered result again so prepared needles can match newly composable
   character sequences.
 
+- Axum webhook listeners drain and finish after the last router and handler
+  disappear. A rejected POST during managed shutdown can no longer end the
+  stream while the webhook deletion attempt is still pending (#975).
+- Correct core outbound reservation scope, lifecycle prefix ordering,
+  penalty timestamps, queue/lane validation and durable outbox heartbeat
+  progress (#973, #974). The facade requires core ^0.17.2.
+
 ### Tests
 
+- Add outbound interaction-class regressions for scheduler scopes,
+  backlog boundaries, lane provenance, delayed store acknowledgements
+  and permit cancellation. Integrated results remain pending.
 - Add the reported actor/target and text-fold regressions, extra attribution
   controls for edited messages and unchanged channel-post subscription
   behavior, and Unicode mark/normalization cases.
 
-See the [draft release notes](docs/releases/0.21.2.md). Only the facade's
-package version changes; existing default features and dependencies remain
-unchanged. Actual runtime, Formal and release validation are pending.
+See the [draft release notes](docs/releases/0.21.2.md). Core 0.17.2 must
+be published and verified before facade 0.21.2. No unrelated package or
+default feature changes are proposed. Actual integrated runtime, Formal
+and release validation remain pending.
 
 ## 0.21.1
 

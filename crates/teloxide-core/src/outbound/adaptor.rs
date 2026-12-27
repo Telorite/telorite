@@ -146,25 +146,28 @@ enum ScheduledLane {
     BoundedOrderedStart(OutboundOrderedStartLane),
 }
 
-impl ScheduledLane {
-    fn acquire(&self, metadata: OutboundMetadata) -> OutboundAcquire {
-        match self {
-            Self::Serial(lane) => lane.acquire(metadata),
-            Self::BoundedOrderedStart(lane) => lane.acquire(metadata),
+fn acquire_scheduled(
+    queue: &OutboundQueue,
+    lane: Option<&ScheduledLane>,
+    metadata: OutboundMetadata,
+    correlation: Option<crate::outbound::OutboundCorrelationId>,
+) -> Result<OutboundAcquire, OutboundAcquireError> {
+    match lane {
+        Some(ScheduledLane::Serial(lane)) if lane.belongs_to(queue) => Ok(match correlation {
+            Some(id) => lane.acquire_with_correlation(metadata, id),
+            None => lane.acquire(metadata),
+        }),
+        Some(ScheduledLane::BoundedOrderedStart(lane)) if lane.belongs_to(queue) => {
+            Ok(match correlation {
+                Some(id) => lane.acquire_with_correlation(metadata, id),
+                None => lane.acquire(metadata),
+            })
         }
-    }
-
-    fn acquire_with_correlation(
-        &self,
-        metadata: OutboundMetadata,
-        correlation_id: crate::outbound::OutboundCorrelationId,
-    ) -> OutboundAcquire {
-        match self {
-            Self::Serial(lane) => lane.acquire_with_correlation(metadata, correlation_id),
-            Self::BoundedOrderedStart(lane) => {
-                lane.acquire_with_correlation(metadata, correlation_id)
-            }
-        }
+        Some(_) => Err(OutboundAcquireError::ForeignLane),
+        None => Ok(match correlation {
+            Some(id) => queue.handle().acquire_with_correlation(metadata, id),
+            None => queue.handle().acquire(metadata),
+        }),
     }
 }
 
@@ -227,6 +230,8 @@ impl<Req: HasPayload> ScheduledRequest<Req> {
     /// order; the lane's [`crate::outbound::OutboundLaneMode`] decides whether
     /// the next request waits for completion or only for
     /// [`crate::outbound::OutboundPermit::start`].
+    /// A lane from another queue fails with
+    /// [`OutboundAcquireError::ForeignLane`] before sending.
     pub fn on_lane(mut self, lane: &OutboundLane) -> Self {
         self.lane = Some(ScheduledLane::Serial(lane.clone()));
         self
@@ -235,6 +240,8 @@ impl<Req: HasPayload> ScheduledRequest<Req> {
     /// Attaches a bounded concurrent ordering lane. Permit grants remain in
     /// FIFO order, while up to the lane's configured bound may be active at
     /// once; completion frees the next slot.
+    /// A lane from another queue fails with
+    /// [`OutboundAcquireError::ForeignLane`] before sending.
     pub fn on_ordered_start_lane(mut self, lane: &OutboundOrderedStartLane) -> Self {
         self.lane = Some(ScheduledLane::BoundedOrderedStart(lane.clone()));
         self
@@ -389,14 +396,8 @@ req_future! {
             // The classifier below runs after the acquire consumed the
             // metadata, so the policy copy is kept separately.
             let policy_metadata = metadata.clone();
-            let acquire = match (&lane, correlation_id) {
-                (Some(lane), Some(correlation_id)) => {
-                    lane.acquire_with_correlation(metadata, correlation_id)
-                }
-                (Some(lane), None) => lane.acquire(metadata),
-                (None, Some(correlation_id)) => queue.handle().acquire_with_correlation(metadata, correlation_id),
-                (None, None) => queue.handle().acquire(metadata),
-            };
+            let acquire = acquire_scheduled(&queue, lane.as_ref(), metadata, correlation_id)
+                .map_err(OutboundRequestError::Acquire)?;
             let mut permit = match acquire.await {
                 Ok(permit) => permit,
                 Err(error) => return Err(OutboundRequestError::Acquire(error)),
@@ -438,14 +439,8 @@ req_future! {
     def: |it: SendRefPlan<U>| {
         async move {
             let policy_metadata = it.metadata.clone();
-            let acquire = match (&it.lane, it.correlation_id) {
-                (Some(lane), Some(correlation_id)) => {
-                    lane.acquire_with_correlation(it.metadata, correlation_id)
-                }
-                (Some(lane), None) => lane.acquire(it.metadata),
-                (None, Some(correlation_id)) => it.queue.handle().acquire_with_correlation(it.metadata, correlation_id),
-                (None, None) => it.queue.handle().acquire(it.metadata),
-            };
+            let acquire = acquire_scheduled(&it.queue, it.lane.as_ref(), it.metadata, it.correlation_id)
+                .map_err(OutboundRequestError::Acquire)?;
             let mut permit = match acquire.await {
                 Ok(permit) => permit,
                 Err(error) => return Err(OutboundRequestError::Acquire(error)),
@@ -2859,5 +2854,95 @@ mod tests {
         assert_eq!(snapshot.in_flight, 0);
         tokio::time::advance(Duration::from_secs(60)).await;
         assert_eq!(polls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn foreign_lane_must_not_start_a_paused_request() {
+        let mut cfg = settings();
+        cfg.limits.global = vec![window(0, Duration::from_secs(60))];
+        let paused = OutboundQueue::new_spawn(cfg).unwrap();
+        let other = OutboundQueue::new_spawn(settings()).unwrap();
+        let lane = other.handle().serial_lane();
+        let request = fake_chat_action(Ok(True));
+        let entered = request.polls.clone();
+        let scheduled = ScheduledRequest::new(request, paused).on_lane(&lane);
+        assert!(matches!(
+            scheduled.await,
+            Err(OutboundRequestError::Acquire(OutboundAcquireError::ForeignLane))
+        ));
+        assert_eq!(entered.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn send_ref_rejects_foreign_bounded_lane_before_start() {
+        let queue = OutboundQueue::new_spawn(settings()).unwrap();
+        let other = OutboundQueue::new_spawn(settings()).unwrap();
+        let lane =
+            other.handle().bounded_ordered_start_lane(std::num::NonZeroUsize::new(2).unwrap());
+        let request = fake_chat_action(Ok(True));
+        let entered = request.polls.clone();
+        let scheduled = ScheduledRequest::new(request, queue)
+            .on_ordered_start_lane(&lane)
+            .with_correlation_id(crate::outbound::OutboundCorrelationId::new(1));
+        assert!(matches!(
+            scheduled.send_ref().await,
+            Err(OutboundRequestError::Acquire(OutboundAcquireError::ForeignLane))
+        ));
+        assert_eq!(entered.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scheduled_lane_queue_identity_matrix() {
+        for lane_mode in 0..3 {
+            for foreign in [false, true] {
+                for by_ref in [false, true] {
+                    for correlated in [false, true] {
+                        let queue = OutboundQueue::new_spawn(settings()).unwrap();
+                        let other = OutboundQueue::new_spawn(settings()).unwrap();
+                        let owner = if foreign { &other } else { &queue };
+                        let request = fake_chat_action(Ok(True));
+                        let entered = request.polls.clone();
+                        let request = ScheduledRequest::new(request, queue.clone());
+                        let scheduled = match lane_mode {
+                            0 => request.on_lane(&owner.handle().serial_lane()),
+                            1 => request.on_lane(&owner.handle().ordered_start_lane()),
+                            2 => request.on_ordered_start_lane(
+                                &owner.handle().bounded_ordered_start_lane(
+                                    std::num::NonZeroUsize::new(2).unwrap(),
+                                ),
+                            ),
+                            _ => unreachable!(),
+                        };
+                        let scheduled = if correlated {
+                            scheduled
+                                .with_correlation_id(crate::outbound::OutboundCorrelationId::new(1))
+                        } else {
+                            scheduled
+                        };
+                        let result = if by_ref {
+                            scheduled.send_ref().await
+                        } else {
+                            scheduled.send().await
+                        };
+                        let case = (lane_mode, foreign, by_ref, correlated);
+                        if foreign {
+                            assert!(
+                                matches!(
+                                    result,
+                                    Err(OutboundRequestError::Acquire(
+                                        OutboundAcquireError::ForeignLane
+                                    ))
+                                ),
+                                "{case:?}"
+                            );
+                            assert_eq!(entered.load(Ordering::SeqCst), 0, "{case:?}");
+                        } else {
+                            assert_eq!(result.unwrap(), True, "{case:?}");
+                            assert_eq!(entered.load(Ordering::SeqCst), 1, "{case:?}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -24,7 +24,7 @@
 
 use super::event_ops_policy::{self, FoldClass, MemberTransition, MessageActor, ReactionActor};
 use crate::types::{ChatMemberKind, Message, Update, UpdateKind};
-use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 /// One normalized Telegram event. See module docs for field semantics;
 /// `None` always means "not observable in this update", never a guess.
@@ -94,8 +94,9 @@ fn message_event(
 ) -> NormalizedEvent {
     let reply = message.reply_to_message();
     let (actor_shape, actor) = observable_message_author(message);
-    // Self-replies carry no distinct observable target. Apply the same
-    // sender-chat policy to the reply, including compatibility fake users.
+    // Retain the observable author even for a self-reply. Distinctness
+    // is checked by reply_other and interaction, not attribution. Apply
+    // the same sender-chat policy to the reply as to the actor.
     let reply_author = reply.and_then(|message| observable_message_author(message).1);
     let is_self_reply = reply_author.is_some() && actor.is_some() && reply_author == actor;
     let target =
@@ -111,7 +112,7 @@ fn message_event(
         bot_id: bot_id.to_owned(),
         chat_id: message.chat.id.0.to_string(),
         // Forum topic only; direct-message topics are a separate namespace.
-        topic_id: message.thread_id.map(|thread| i64::from(thread.0 .0).to_string()),
+        topic_id: message.thread_id.map(|thread| i64::from(thread.0.0).to_string()),
         event_id: update_id.to_string(),
         message_id: Some(i64::from(message.id.0)),
         reply_message_id: reply.map(|r| i64::from(r.id.0)),
@@ -310,11 +311,7 @@ pub fn fold_text(text: &str) -> String {
 /// Validates and folds a `text.fold_contains` needle at publication.
 pub fn fold_needle(needle: &str) -> Result<String, OpError> {
     let folded = fold_text(needle);
-    if folded.is_empty() {
-        Err(OpError::EmptyNeedle)
-    } else {
-        Ok(folded)
-    }
+    if folded.is_empty() { Err(OpError::EmptyNeedle) } else { Ok(folded) }
 }
 
 /// The event's command text: `trim` + lowercase of `text` ("" if none).
@@ -364,11 +361,7 @@ pub fn text_fold_contains(event: &NormalizedEvent, needle: &str) -> bool {
 
 /// Validates a `topic.eq` value at publication time.
 pub fn validate_topic_value(value: &str) -> Result<(), OpError> {
-    if value.is_empty() {
-        Err(OpError::EmptyTopicValue)
-    } else {
-        Ok(())
-    }
+    if value.is_empty() { Err(OpError::EmptyTopicValue) } else { Ok(()) }
 }
 
 /// `topic.eq`: the event's topic equals the value.
@@ -929,7 +922,7 @@ mod tests {
         // `message.created` never carries a revision, even with edit_date.
         assert_eq!(ev.revision, None);
 
-        // Self-reply: no distinct observable target at the envelope level.
+        // Self-reply: preserve the author, but do not create an interaction.
         let self_reply: Update = serde_json::from_str(
             r#"{
               "update_id": 1006,
@@ -953,8 +946,9 @@ mod tests {
         let ev_self =
             NormalizedEvent::from_update(&self_reply, "bot-99", 1700000021).expect("ev_self");
         assert_eq!(ev_self.actor.as_deref(), Some("11"));
-        assert_eq!(ev_self.target, None);
+        assert_eq!(ev_self.target.as_deref(), Some("11"));
         assert!(!reply_other(&ev_self));
+        assert!(interaction(&ev_self).is_none());
 
         // Anonymous sender_chat message never invents actor.
         let anon: Update = serde_json::from_str(

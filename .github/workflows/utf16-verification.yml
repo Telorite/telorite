@@ -177,6 +177,15 @@ jobs:
             verification/utf16/lean-rust.lock
           if-no-files-found: error
           retention-days: 7
+      - name: Check independent clean-room model contracts
+        if: steps.formal-inputs.outputs.skip != 'true'
+        run: |
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            lean_bin="$(cd "$GITHUB_WORKSPACE/crates/teloxide-core/lean" && elan which lean)"
+            test -x "$lean_bin"
+            cd "$GITHUB_WORKSPACE"
+            LEAN="$lean_bin" bash scripts/check_cleanroom_lean.sh
+          '
       - name: Prove the compiled configuration admission rules
         if: steps.formal-inputs.outputs.skip != 'true'
         run: |

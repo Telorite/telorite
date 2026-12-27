@@ -13,9 +13,9 @@ the extracted production functions:
 - a message actor is a user exactly when `from` is present and
   `sender_chat` is absent; a sender chat takes precedence over a raw
   compatibility `from` field and yields the anonymous shape;
-- a reply target is observable only when the normalized reply author
-  is present (using the same actor selection) and is not the actor
-  themself (self-replies have no target);
+- a reply target is observable exactly when the normalized reply author
+  is present (using the same actor selection), including self-replies;
+  distinctness is a separate interaction guard;
 - membership transitions are join `(absent, present)` and leave
   `(present, absent)` only;
 - owner/administrator/member kinds are present, restricted follows its
@@ -42,8 +42,8 @@ def messageActor (fromPresent senderChatPresent : Bool) : U8 :=
   else if fromPresent then 0#u8
   else 2#u8
 
-def messageTargetObservable (replyAuthorPresent selfReply : Bool) : Bool :=
-  replyAuthorPresent && !selfReply
+def messageTargetObservable (replyAuthorPresent _selfReply : Bool) : Bool :=
+  replyAuthorPresent
 
 def memberTransition (wasPresent isPresent : Bool) : U8 :=
   if !wasPresent && isPresent then 1#u8
@@ -82,7 +82,7 @@ theorem messageActor_senderChat_iff {fromPresent senderChatPresent : Bool} :
 @[utf16_audit]
 theorem messageTargetObservable_iff {replyAuthorPresent selfReply : Bool} :
     messageTargetObservable replyAuthorPresent selfReply = true ↔
-      replyAuthorPresent = true ∧ selfReply = false := by
+      replyAuthorPresent = true := by
   unfold messageTargetObservable
   cases replyAuthorPresent <;> cases selfReply <;> decide
 

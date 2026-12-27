@@ -159,11 +159,8 @@ pub fn model_select_actor_shape(user_present: bool, chat_present: bool) -> u8 {
     refines = nedobot_spec::actor_wire_key
 )]
 pub fn model_actor_wire_key(is_poll: bool, is_chat: bool) -> u8 {
-    let context = if is_poll {
-        wire_policy::ActorContext::Poll
-    } else {
-        wire_policy::ActorContext::Reaction
-    };
+    let context =
+        if is_poll { wire_policy::ActorContext::Poll } else { wire_policy::ActorContext::Reaction };
     match wire_policy::actor_wire_key(context, is_chat) {
         wire_policy::ActorWireKey::User => 0,
         wire_policy::ActorWireKey::VoterChat => 1,
@@ -881,6 +878,12 @@ lean_rust::lean! {
 
     def retireWindow (remainingDebits : Usize) : Bool :=
       Teloxide.OutboundScheduler.windowRetirable remainingDebits.val
+
+    def reuseTicket (delayed samePriority : Bool) : Bool :=
+      Teloxide.OutboundScheduler.ticketStable delayed samePriority
+
+    def capacityFits (capacity maximum : Usize) : Bool :=
+      decide (¬ maximum.val < capacity.val)
     "#
 }
 
@@ -897,6 +900,16 @@ pub fn model_outbound_retire_lane(pending_empty: bool, active_permits: usize) ->
 #[lean_rust::model(refines = outbound_scheduler_spec::retire_window)]
 pub fn model_outbound_retire_window(remaining_debits: usize) -> bool {
     outbound_scheduler_policy::retire_window(remaining_debits)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::reuse_ticket)]
+pub fn model_outbound_reuse_ticket(delayed: bool, same_priority: bool) -> bool {
+    outbound_scheduler_policy::reuse_ticket(delayed, same_priority)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::capacity_fits)]
+pub fn model_outbound_capacity_fits(capacity: usize, maximum: usize) -> bool {
+    outbound_scheduler_policy::capacity_fits(capacity, maximum)
 }
 
 #[path = "drafter_preview_address_policy.rs"]
@@ -1019,6 +1032,9 @@ lean_rust::lean! {
 
     def admit (candidate : Option U64) (roundingFits : Bool) : Option U64 :=
       Teloxide.OutboxHeartbeat.admit candidate roundingFits
+
+    def terminalOutcome (reply : Option U64) (renewalFailure : U64) : U64 :=
+      Teloxide.OutboxHeartbeat.terminalOutcome reply renewalFailure
     "#
 }
 
@@ -1026,6 +1042,12 @@ lean_rust::lean! {
 #[lean_rust::model(refines = outbox_heartbeat_spec::admit)]
 pub fn model_outbox_heartbeat(candidate: Option<u64>, rounding_fits: bool) -> Option<u64> {
     outbox_heartbeat_policy::admit_timer_deadline(candidate, rounding_fits)
+}
+
+/// Opaque identities represent the complete result, including errors.
+#[lean_rust::model(refines = outbox_heartbeat_spec::terminal_outcome)]
+pub fn model_outbox_terminal_outcome(reply: Option<u64>, renewal_failure: u64) -> u64 {
+    outbox_heartbeat_policy::terminal_outcome(reply, renewal_failure)
 }
 
 #[path = "drafter_timer_deadline_policy.rs"]
@@ -1248,7 +1270,6 @@ pub fn model_fold_base_after(have_base: bool, cls: u8) -> bool {
     };
     event_ops_policy::fold_base_after(have_base, class)
 }
-
 
 #[path = "polling_admission_policy.rs"]
 mod polling_admission_policy;

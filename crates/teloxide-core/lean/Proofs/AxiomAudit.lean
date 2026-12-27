@@ -191,6 +191,9 @@ narrow coverage.
 #print axioms teloxide_utf16_verification.model_select_input_content_shape.proof.refines
 #print axioms teloxide_utf16_verification.model_json_number_reconstruction.proof.refines
 #print axioms teloxide_utf16_verification.model_discriminator_slot.proof.refines
+#print axioms Teloxide.UpdatePolicy.webhook_last_producer_drain
+#print axioms Teloxide.UpdatePolicy.webhook_server_retains_sender
+#print axioms Teloxide.UpdatePolicy.webhook_stop_drain
 #print axioms teloxide_utf16_verification.model_update_id_may_be_set.proof.refines
 #print axioms teloxide_utf16_verification.model_observe_update_id.proof.refines
 #print axioms teloxide_utf16_verification.model_update_id_value.proof.refines
@@ -305,6 +308,7 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_command_route_step.proof.refines
 
 #print axioms teloxide_utf16_verification.model_outbox_heartbeat.proof.refines
+#print axioms teloxide_utf16_verification.model_outbox_terminal_outcome.proof.refines
 #print axioms Teloxide.MultipartOccurrence.keeps_iff_capacity_and_new
 #print axioms Teloxide.MultipartOccurrence.collision_rebinds
 #print axioms Teloxide.MultipartOccurrence.overflow_rebinds
@@ -335,3 +339,6 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_reaction_actor.proof.refines
 #print axioms teloxide_utf16_verification.model_fold_keeps.proof.refines
 #print axioms teloxide_utf16_verification.model_fold_base_after.proof.refines
+#print axioms Teloxide.OutboundScheduler.scoped_wait_preserves_release
+#print axioms teloxide_utf16_verification.model_outbound_reuse_ticket.proof.refines
+#print axioms teloxide_utf16_verification.model_outbound_capacity_fits.proof.refines

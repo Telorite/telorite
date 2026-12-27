@@ -1,0 +1,7 @@
+case	capacity	actions
+producer_copy	4	send(A,1);clone(A,B);drop(A);stream;stream;send(B,2);drop(B);stream;stream
+stopped_owned	4	send(A,3);send(A,4);shutdown;stop;stream;stream;stream;shutdown;drop(A)
+capacity_2	2	send(A,5);send(A,6);stream;send(A,7);drop(A);stream;stream;stream
+inflight_drop	4	begin(A,8);drop(A);stream;release;finish;stream;stream
+capacity_full	2	send(A,9);send(A,10);send(A,11);drop(A);stream;stream;stream;stream
+empty_producer_copy	4	clone(A,B);drop(A);stream;drop(B);stream

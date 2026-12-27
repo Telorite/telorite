@@ -4,9 +4,9 @@
 //! makes about *whose* id may appear in the envelope lives here as a total
 //! function over observable presence flags — no Telegram types, no I/O.
 //! The invariants are the contract: an anonymous sender is never replaced
-//! by an observable user, a self-reply has no observable target, a member
-//! event's actor is the subject (never the inviter in `from`), a reaction
-//! aggregate attributes nobody, and an orphan combining mark is never
+//! by an observable user, a self-reply retains its observable author as target,
+//! a member event's actor is the subject (never the inviter in `from`), a
+//! reaction aggregate attributes nobody, and an orphan combining mark is never
 //! folded into a needle. The same file is compiled unchanged in the
 //! source-linked verification workspace (`verification/utf16`), where the
 //! decisions are refined against an independent Lean specification.
@@ -38,12 +38,12 @@ pub const fn message_actor(from_present: bool, sender_chat_present: bool) -> Mes
     }
 }
 
-/// Whether a reply's author is an observable, distinct target: the
-/// normalized reply author (not a raw compatibility `from` field)
-/// must be present and must not be the actor themself.
+/// Whether a reply's author is observable as target: the normalized reply
+/// author (not a raw compatibility `from` field) must be present.
+/// Self-replies retain their target; distinctness is an independent guard.
 #[must_use]
-pub const fn message_target_observable(reply_author_present: bool, is_self_reply: bool) -> bool {
-    reply_author_present && !is_self_reply
+pub const fn message_target_observable(reply_author_present: bool, _is_self_reply: bool) -> bool {
+    reply_author_present
 }
 
 /// The membership transition a chat-member update represents.
@@ -154,8 +154,9 @@ mod tests {
         assert_eq!(message_actor(false, true), MessageActor::AnonymousViaSenderChat);
         assert_eq!(message_actor(false, false), MessageActor::None);
         assert!(message_target_observable(true, false));
-        assert!(!message_target_observable(true, true));
+        assert!(message_target_observable(true, true));
         assert!(!message_target_observable(false, false));
+        assert!(!message_target_observable(false, true));
     }
 
     #[test]

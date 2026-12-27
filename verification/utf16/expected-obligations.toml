@@ -647,3 +647,27 @@ items = ["crate::model_polling_admission_ack", "crate::polling_admission_policy:
 label = "refines"
 spec = "polling_admission_spec.ack_offset"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbox_terminal_outcome"
+lean_model = "teloxide_utf16_verification.model_outbox_terminal_outcome"
+items = ["crate::model_outbox_terminal_outcome", "crate::outbox_heartbeat_policy::terminal_outcome"]
+label = "refines"
+spec = "outbox_heartbeat_spec.terminalOutcome"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbound_reuse_ticket"
+lean_model = "teloxide_utf16_verification.model_outbound_reuse_ticket"
+items = ["crate::model_outbound_reuse_ticket", "crate::outbound_scheduler_policy::reuse_ticket"]
+label = "refines"
+spec = "outbound_scheduler_spec.reuseTicket"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbound_capacity_fits"
+lean_model = "teloxide_utf16_verification.model_outbound_capacity_fits"
+items = ["crate::model_outbound_capacity_fits", "crate::outbound_scheduler_policy::capacity_fits"]
+label = "refines"
+spec = "outbound_scheduler_spec.capacityFits"
+axioms = ["Quot.sound", "propext"]

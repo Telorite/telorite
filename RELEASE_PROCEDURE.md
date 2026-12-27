@@ -9,11 +9,13 @@ examples below are historical, not authorization or the current tag plan.
 
 1. Fetch `origin` and create a clean `release/<release-id>` branch from the
    exact reviewed `origin/next` commit.
-2. Choose an independent semver for every changed crate. For Bot API 10.4, the
-   first release candidate is `teloxide 0.21.0-rc.1`,
-   `teloxide-core 0.17.0-rc.1` and `teloxide-macros 0.11.2-rc.1`. The first
-   two crates take a minor bump for the breaking/public additions in the 0.x
-   line; the macro bug fix takes a patch bump.
+2. Choose an independent version for every affected crate according to the
+   [current versioning policy](docs/development/release.md#versioning-and-promotion).
+   In the 0.x series, backward-compatible additions and fixes use patch releases;
+   intentional contract breaks use minor releases. The Bot API 10.4 candidate
+   versions (`teloxide 0.21.0-rc.1`, `teloxide-core 0.17.0-rc.1`,
+   `teloxide-macros 0.11.2-rc.1`) are historical examples under the previous
+   policy, not a rule for subsequent releases.
 3. Update each affected manifest, path dependency version, lockfile, changelog,
    `MIGRATION_GUIDE.md`, README install examples and release notes.
    After updating the root README and changelog, run
@@ -61,55 +63,22 @@ git push origin v0.21.0-rc.1 core-v0.17.0-rc.1 macros-v0.11.2-rc.1
 Never move or reuse a published tag. Each later RC increments the prerelease
 number and points to its own reviewed release merge commit.
 
-## Bot API 10.5: second release candidate
+## Historical Bot API 10.5 candidates
 
-The `v0.21.0-rc.1` and `core-v0.17.0-rc.1` tags belong to the Bot API 10.4
-candidate. The breaking Bot API 10.5 changes are prepared separately as
-`teloxide 0.21.0-rc.2` and `teloxide-core 0.17.0-rc.2`.
-`teloxide-macros 0.11.2-rc.1` is unchanged and is **not retagged**.
-
-After the RC2 release PR has merged into `master` and all gates listed in
-`docs/releases/0.21.0-rc.2.md` have passed, create exactly two *new*
-annotated tags at that merge SHA (never reuse rc.1):
-
-```sh
-git tag -a v0.21.0-rc.2 <release-merge-sha> -m "Release teloxide 0.21.0-rc.2"
-git tag -a core-v0.17.0-rc.2 <release-merge-sha> -m "Release teloxide-core 0.17.0-rc.2"
-git push origin v0.21.0-rc.2 core-v0.17.0-rc.2
-```
-
-A GitHub release does **not** imply a crates.io publication. Check ownership
-of the crate names and availability of the macro/core dependencies before
-attempting registry publishing; otherwise distribute this RC as tagged Git
-source and document the exact rev.
-
-## Bot API 10.5: core-only third release candidate
-
-The `v0.21.0-rc.2` GitHub prerelease and `core-v0.17.0-rc.2` tag contain the
-Bot API 10.5 release candidate. The next candidate is limited to
-`teloxide-core 0.17.0-rc.3`; neither `teloxide` nor `teloxide-macros` receives a
-new version or tag. It adds checked UTF-16 entity-offset mapping and strict
-entity parsing while preserving the existing best-effort parser.
-
-After the versioned release PR has merged into `master` and all release checks
-have passed, create only this new annotated tag on the exact merge commit:
-
-```sh
-git tag -a core-v0.17.0-rc.3 <release-merge-sha> -m "Release teloxide-core 0.17.0-rc.3"
-git push origin core-v0.17.0-rc.3
-```
-
-Publish the GitHub prerelease from that tag. Crates.io publication is separate:
-verify publisher rights and dependency availability first; otherwise distribute
-the candidate from the immutable Git tag and document its exact revision.
+The legacy-name facade `v0.21.0-rc.2` and `core-v0.17.0-rc.2` are already
+tagged. The core-only follow-up `core-v0.17.0-rc.3` is also tagged; it added
+checked UTF-16 offsets and strict parsing alongside the existing best-effort
+parser. The legacy facade `teloxide 0.21.0-rc.3` was prepared on `master`, but
+no facade tag was created. See the [archived preparation notes](docs/releases/0.21.0-rc.3.md).
+These records do not authorize any tag or imply crates.io publication.
 
 ## Telorite source release candidates
 
 A source RC distributes the reviewed repository at immutable tags. A source
 RC does not publish any main-workspace crate or imply that Cargo can resolve
-unpublished sibling versions from crates.io. The facade uses the already
-published `telorite-dptree` `=0.6.0` registry package as `dptree`; do not
-substitute the old Git-only fork or the upstream crate identity.
+unpublished sibling versions from crates.io. The facade for 0.21.1 uses the published `telorite-dptree` `=0.6.1`
+registry package as `dptree` (0.21.0 used `=0.6.0`); do not substitute
+the old Git-only fork or the upstream crate identity.
 
 Before promoting the source RC, resolve the PRs targeting `next` and the
 release bug issues under the agreed scope. Performance- or RSS-only items

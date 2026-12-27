@@ -31,10 +31,10 @@ mod tests {
     /// so the documented range is semantic, not
     /// structural — decoding stays permissive and tolerates
     /// out-of-range values (forward compatibility; the server is the
-    /// authority). The current codegen IR (`schema.ron` params and
-    /// `custom_v2.json` type info) does not represent dependent
-    /// numeric ranges, so these fixtures record them for the future IR.
-    /// These tests do not introduce runtime validation.
+    /// authority). The canonical codegen IR (`bot_api_ir.json`) records
+    /// these six emoji-dependent numeric ranges as `IntegerRangeWhen`
+    /// rules. These fixtures pin the Rust wire contract separately:
+    /// they do not introduce runtime validation.
     #[test]
     fn dice_value_boundaries_per_emoji() {
         let cases: &[(DiceEmoji, &str, u8)] = &[

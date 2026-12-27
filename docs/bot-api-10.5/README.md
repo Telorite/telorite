@@ -63,6 +63,7 @@ python3 -B -m unittest discover -s docs/bot-api-10.5 -p 'test_*.py'
 
 The Bot API 10.5 facade/core candidate is tagged as `v0.21.0-rc.2` and
 `core-v0.17.0-rc.2`; its GitHub prerelease is separate from crates.io
-availability. A core-only `0.17.0-rc.3` candidate adds checked UTF-16 entity
-offset mapping. This audit verifies the frozen API contract snapshot, not live
+availability. The core-only `core-v0.17.0-rc.3` tag adds checked UTF-16 entity
+offset mapping. The old-name facade RC3 was prepared but not tagged.
+This audit verifies the frozen API contract snapshot, not live
 Telegram behavior or complete coverage of the inherited API surface.

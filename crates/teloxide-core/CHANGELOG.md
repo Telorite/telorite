@@ -3,9 +3,50 @@
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
+[project's pre-1.0 release convention](https://github.com/Telorite/telorite/blob/master/docs/development/release.md#versioning-and-promotion):
+backward-compatible fixes and additive APIs use patch releases, intentional
+public-contract breaks use minor releases.
 
 ## Unreleased
+
+## 0.17.2
+
+*Draft hotfix; not a publication notice.*
+
+### Fixed
+
+- Isolate scoped outbound waits, preserve parked latest-wins positions and
+  apply earlier completions before admitting new requests under backlog.
+  Standalone penalties now start at the call even when the actor is busy.
+- Reject oversized queue capacities and scheduled requests with foreign
+  ordering lanes. A foreign Outbox lane disables claims and logs an error.
+- Skip idle chat ledger sweeps before the earliest possible retirement.
+- Keep outbox writes progressing during lease renewal, respect delayed
+  acknowledgements of fenced writes and refund unused rate budget when a
+  worker exits before invoking the executor.
+
+### Tests
+
+- Add scheduler, actor, adaptor and outbox regression cases covering
+  interacting scope deadlines, backlog and queue ownership, lease progress
+  and cancellation before or after executor invocation (#973, #974).
+  Integrated runtime and Formal verification are pending.
+
+## 0.17.1
+
+### Fixed
+
+- Validate active shipping and pre-checkout answer fields before transport
+  (#957). Empty or missing rejection messages and missing success shipping
+  arrays now produce a local validation error; inactive fields are unchanged.
+- Reject more than ten added user IDs only when managed-bot access is restricted
+  (#959). Unrestricted lists are unchanged.
+- Redact Bot debug configuration and transport error URLs.
+- Reject unmatched exact generator documentation patches; document the Dice
+  value contract and outbox wall-clock lease expiry boundary.
+
+## 0.17.0
 
 - [**BC**] Public timestamps and expiry ports now use Jiff 1 `Timestamp`,
   and `Seconds::signed_duration()` replaces `chrono_duration()`. Bot API

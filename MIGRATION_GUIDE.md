@@ -3,6 +3,28 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 ## Unreleased
 
+## 0.21.1
+
+The [0.21.1 release notes](docs/releases/0.21.1.md) describe the upgrade.
+Ordinary polling and dispatcher routing remain unchanged. Direct dptree
+imports must use the same published package and version as the facade;
+prefer `telorite::dptree`, or use the following dependency:
+
+```toml
+dptree = { package = "telorite-dptree", version = "=0.6.1" }
+```
+
+The 0.21.0 instructions below describe the preceding release.
+
+Previously invalid payment and restricted managed-bot requests may return a
+local validation error rather than a Telegram API error. Correct the payload;
+no change to valid request signatures or serialization is required.
+
+## 0.21.0
+
+Migrating from upstream Teloxide? Start with the
+[Teloxide to Telorite 0.21 walkthrough](docs/releases/0.21-upstream-migration.md).
+
 [Release 0.21 migration tracker](https://github.com/Telorite/telorite/issues/357) records the reason, impact, and status of each incompatibility. The notes below describe changes already integrated into `next`, not pending proposals.
 
 For the approved 0.21 contracts not yet integrated, see the
@@ -739,7 +761,9 @@ converts valid ranges and returns the first malformed range as an
 overflowed, out-of-bounds, and surrogate-splitting ranges.
 
 The existing `MessageEntityRef::parse` remains best-effort: it skips ranges
-that cannot be mapped and retains its historical empty-entity behavior. Use
+that cannot be mapped and retains its historical empty-entity behavior.
+The checked APIs are also available through the facade as
+`telorite::types::Utf16OffsetMap` and `telorite::types::MessageEntityRef::parse_checked`. Use
 `parse_checked` when malformed input must be reported rather than ignored.
 
 #### Outbound window deadlines
@@ -1757,6 +1781,8 @@ Example fix:
 +let listener = polling_default(bot).await;
 ```
 
+
+## Additional 0.21 migration notes
 
 ### BC-021-32: media groups use a restricted item type
 

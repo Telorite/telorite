@@ -102,4 +102,19 @@ theorem model_outbound_live_window_retained (remainingDebits : Usize)
   simpa [outbound_scheduler_spec.retireWindow,
     Teloxide.OutboundScheduler.windowRetirable, live] using h
 
+unseal Result in
+@[utf16_audit]
+theorem model_outbound_reuse_ticket.proof.refines :
+    model_outbound_reuse_ticket.obligation.refines := by
+  intro delayed samePriority
+  cases delayed <;> cases samePriority <;> rfl
+
+unseal Result in
+@[utf16_audit]
+theorem model_outbound_capacity_fits.proof.refines :
+    model_outbound_capacity_fits.obligation.refines := by
+  intro capacity maximum
+  simp [model_outbound_capacity_fits, outbound_scheduler_policy.capacity_fits,
+    outbound_scheduler_spec.capacityFits, Nat.not_lt]
+
 end teloxide_utf16_verification

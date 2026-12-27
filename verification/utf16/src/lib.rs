@@ -881,6 +881,12 @@ lean_rust::lean! {
 
     def retireWindow (remainingDebits : Usize) : Bool :=
       Teloxide.OutboundScheduler.windowRetirable remainingDebits.val
+
+    def reuseTicket (delayed samePriority : Bool) : Bool :=
+      Teloxide.OutboundScheduler.ticketStable delayed samePriority
+
+    def capacityFits (capacity maximum : Usize) : Bool :=
+      decide (¬ maximum.val < capacity.val)
     "#
 }
 
@@ -897,6 +903,16 @@ pub fn model_outbound_retire_lane(pending_empty: bool, active_permits: usize) ->
 #[lean_rust::model(refines = outbound_scheduler_spec::retire_window)]
 pub fn model_outbound_retire_window(remaining_debits: usize) -> bool {
     outbound_scheduler_policy::retire_window(remaining_debits)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::reuse_ticket)]
+pub fn model_outbound_reuse_ticket(delayed: bool, same_priority: bool) -> bool {
+    outbound_scheduler_policy::reuse_ticket(delayed, same_priority)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::capacity_fits)]
+pub fn model_outbound_capacity_fits(capacity: usize, maximum: usize) -> bool {
+    outbound_scheduler_policy::capacity_fits(capacity, maximum)
 }
 
 #[path = "drafter_preview_address_policy.rs"]
@@ -1019,6 +1035,12 @@ lean_rust::lean! {
 
     def admit (candidate : Option U64) (roundingFits : Bool) : Option U64 :=
       Teloxide.OutboxHeartbeat.admit candidate roundingFits
+
+    def terminalOutcome (reply : Option U64) (renewalFailure : U64) : U64 :=
+      Teloxide.OutboxHeartbeat.terminalOutcome reply renewalFailure
+
+    def executorAdmitted (sameFence wallUnexpired localUnexpired : Bool) : Bool :=
+      Teloxide.OutboxHeartbeat.executorAdmitted sameFence wallUnexpired localUnexpired
     "#
 }
 
@@ -1026,6 +1048,22 @@ lean_rust::lean! {
 #[lean_rust::model(refines = outbox_heartbeat_spec::admit)]
 pub fn model_outbox_heartbeat(candidate: Option<u64>, rounding_fits: bool) -> Option<u64> {
     outbox_heartbeat_policy::admit_timer_deadline(candidate, rounding_fits)
+}
+
+/// Opaque identities represent the complete result, including errors.
+#[lean_rust::model(refines = outbox_heartbeat_spec::terminal_outcome)]
+pub fn model_outbox_terminal_outcome(reply: Option<u64>, renewal_failure: u64) -> u64 {
+    outbox_heartbeat_policy::terminal_outcome(reply, renewal_failure)
+}
+
+/// External observations sampled after the last pre-execution await.
+#[lean_rust::model(refines = outbox_heartbeat_spec::executor_admitted)]
+pub fn model_outbox_executor_admission(
+    same_fence: bool,
+    wall_unexpired: bool,
+    local_unexpired: bool,
+) -> bool {
+    outbox_heartbeat_policy::admit_executor_lease(same_fence, wall_unexpired, local_unexpired)
 }
 
 #[path = "drafter_timer_deadline_policy.rs"]
@@ -1154,4 +1192,181 @@ lean_rust::lean! {
 #[lean_rust::model(refines = timestamp_floor_spec::floor_seconds, requires = "timestamp_floor_spec.normalized")]
 pub fn model_timestamp_floor(seconds: i64, nanos: i32) -> i64 {
     timestamp_floor_policy::floor_seconds(seconds, nanos)
+}
+
+#[path = "event_ops_policy.rs"]
+mod event_ops_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.EventOpsPolicy"])]
+    pub mod event_ops_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def message_actor (from_present sender_chat_present : Bool) : Std.U8 :=
+      Teloxide.EventOpsPolicy.messageActor from_present sender_chat_present
+
+    def message_target_observable (reply_author_present self_reply : Bool) : Bool :=
+      Teloxide.EventOpsPolicy.messageTargetObservable reply_author_present self_reply
+
+    def member_transition (was_present is_present : Bool) : Std.U8 :=
+      Teloxide.EventOpsPolicy.memberTransition was_present is_present
+
+    def member_kind_present (kind : Std.U8) (restricted_is_member : Bool) : Bool :=
+      Teloxide.EventOpsPolicy.memberKindPresent kind restricted_is_member
+
+    def reaction_actor (aggregate user_present chat_present : Bool) : Std.U8 :=
+      Teloxide.EventOpsPolicy.reactionActor aggregate user_present chat_present
+
+    def fold_keeps (have_base : Bool) (cls : Std.U8) : Bool :=
+      Teloxide.EventOpsPolicy.foldKeeps have_base cls
+
+    def fold_base_after (have_base : Bool) (cls : Std.U8) : Bool :=
+      Teloxide.EventOpsPolicy.foldBaseAfter have_base cls
+    "#
+}
+
+#[lean_rust::model(refines = event_ops_spec::message_actor)]
+pub fn model_message_actor(from_present: bool, sender_chat_present: bool) -> u8 {
+    match event_ops_policy::message_actor(from_present, sender_chat_present) {
+        event_ops_policy::MessageActor::User => 0,
+        event_ops_policy::MessageActor::AnonymousViaSenderChat => 1,
+        event_ops_policy::MessageActor::None => 2,
+    }
+}
+
+#[lean_rust::model(refines = event_ops_spec::message_target_observable)]
+pub fn model_message_target_observable(reply_author_present: bool, self_reply: bool) -> bool {
+    event_ops_policy::message_target_observable(reply_author_present, self_reply)
+}
+
+#[lean_rust::model(refines = event_ops_spec::member_transition)]
+pub fn model_member_transition(was_present: bool, is_present: bool) -> u8 {
+    match event_ops_policy::member_transition(was_present, is_present) {
+        event_ops_policy::MemberTransition::None => 0,
+        event_ops_policy::MemberTransition::Joined => 1,
+        event_ops_policy::MemberTransition::Left => 2,
+    }
+}
+
+#[lean_rust::model(refines = event_ops_spec::member_kind_present)]
+pub fn model_member_kind_present(kind: u8, restricted_is_member: bool) -> bool {
+    event_ops_policy::member_kind_present(kind, restricted_is_member)
+}
+
+#[lean_rust::model(refines = event_ops_spec::reaction_actor)]
+pub fn model_reaction_actor(aggregate: bool, user_present: bool, chat_present: bool) -> u8 {
+    match event_ops_policy::reaction_actor(aggregate, user_present, chat_present) {
+        event_ops_policy::ReactionActor::Attributed => 0,
+        event_ops_policy::ReactionActor::ViaSenderChat => 1,
+        event_ops_policy::ReactionActor::AnonymousAggregate => 2,
+    }
+}
+
+#[lean_rust::model(refines = event_ops_spec::fold_keeps)]
+pub fn model_fold_keeps(have_base: bool, cls: u8) -> bool {
+    let class = if cls == 0 {
+        event_ops_policy::FoldClass::Letter
+    } else if cls == 1 {
+        event_ops_policy::FoldClass::Mark
+    } else {
+        event_ops_policy::FoldClass::Other
+    };
+    event_ops_policy::fold_keeps(have_base, class)
+}
+
+#[lean_rust::model(refines = event_ops_spec::fold_base_after)]
+pub fn model_fold_base_after(have_base: bool, cls: u8) -> bool {
+    let class = if cls == 0 {
+        event_ops_policy::FoldClass::Letter
+    } else if cls == 1 {
+        event_ops_policy::FoldClass::Mark
+    } else {
+        event_ops_policy::FoldClass::Other
+    };
+    event_ops_policy::fold_base_after(have_base, class)
+}
+
+#[path = "polling_admission_policy.rs"]
+mod polling_admission_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.PollingAdmission"])]
+    pub mod polling_admission_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def after_event (phase event : U8) : U8 :=
+      Teloxide.PollingAdmission.afterEvent phase event
+
+    def may_continue (phase : U8) (ownedFuture : Bool) : Bool :=
+      Teloxide.PollingAdmission.mayContinue phase ownedFuture
+
+    def strictly_increasing (previous candidate : I64) : Bool :=
+      Teloxide.PollingAdmission.strictlyIncreasing previous candidate
+
+    def offset_after (previous candidate : I64) (confirmed : Bool) : I64 :=
+      Teloxide.PollingAdmission.offsetAfter previous candidate confirmed
+
+    def ack_offset (phase : U8) (admitted : I64) : Option I64 :=
+      Teloxide.PollingAdmission.ackOffset phase admitted
+    "#
+}
+
+#[lean_rust::model(refines = polling_admission_spec::after_event)]
+pub fn model_polling_admission_event(phase: u8, event: u8) -> u8 {
+    polling_admission_policy::after_event(phase, event)
+}
+
+#[lean_rust::model(refines = polling_admission_spec::may_continue)]
+pub fn model_polling_admission_continue(phase: u8, owned_future: bool) -> bool {
+    polling_admission_policy::may_continue(phase, owned_future)
+}
+
+#[lean_rust::model(refines = polling_admission_spec::strictly_increasing)]
+pub fn model_polling_admission_order(previous: i64, candidate: i64) -> bool {
+    polling_admission_policy::strictly_increasing(previous, candidate)
+}
+
+#[lean_rust::model(refines = polling_admission_spec::offset_after)]
+pub fn model_polling_admission_offset(previous: i64, candidate: i64, confirmed: bool) -> i64 {
+    polling_admission_policy::offset_after(previous, candidate, confirmed)
+}
+
+#[lean_rust::model(refines = polling_admission_spec::ack_offset)]
+pub fn model_polling_admission_ack(phase: u8, admitted: i64) -> Option<i64> {
+    polling_admission_policy::ack_offset(phase, admitted)
+}
+
+#[path = "drafter_confirmation_policy.rs"]
+mod drafter_confirmation_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.DrafterConfirmation"])]
+    pub mod drafter_confirmation_spec;
+    r#"
+    open Aeneas Aeneas.Std
+    def routeCode (matching retained : Bool) : U8 :=
+      match Teloxide.DrafterConfirmation.route matching retained with
+      | 0 => 0#u8
+      | 1 => 1#u8
+      | _ => 2#u8
+    def restoreOnRejection (rejected retained : Bool) : Bool :=
+      Teloxide.DrafterConfirmation.restoreOnRejection rejected retained
+    "#
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::route_code)]
+pub fn model_drafter_confirmation(matching: bool, retained: bool) -> u8 {
+    use drafter_confirmation_policy::{classify_confirmation, Confirmation};
+    match classify_confirmation(matching, retained) {
+        Confirmation::Unknown => 0,
+        Confirmation::PayloadOnly => 1,
+        Confirmation::WithOutput => 2,
+    }
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::restore_on_rejection)]
+pub fn model_drafter_restore_on_rejection(rejected: bool, retained: bool) -> bool {
+    drafter_confirmation_policy::restore_after_rejection(rejected, retained)
 }

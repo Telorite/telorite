@@ -569,15 +569,14 @@ impl crate::v2::Transaction for PgTx {
         drop(self);
         Box::pin(async move {
             let mut tx = state.native.lock().await.take().ok_or(FINISHED_TX)?;
-            if state.versions.has_live_provisional_version() {
-                // In PostgreSQL, COMMIT of an already-aborted transaction
-                // replies with a successful ROLLBACK command tag. SQLx's
-                // transaction API does not expose that tag. A real statement
-                // detects this prior abort; it does not confirm the commit.
-                // Admission is closed, so no peer can run a statement before
-                // the native, cancellation-safe commit below.
-                sqlx::query("SELECT 1").execute(&mut *tx).await.map_err(backend_err)?;
-            }
+            // In PostgreSQL, COMMIT of an already-aborted transaction
+            // replies with a successful ROLLBACK command tag. SQLx's
+            // transaction API does not expose that tag. Check every commit
+            // for a prior abort, even without an issued provisional version.
+            // This does not confirm the commit itself. Admission is closed,
+            // so no peer can run a statement before the native,
+            // cancellation-safe commit below.
+            sqlx::query("SELECT 1").execute(&mut *tx).await.map_err(backend_err)?;
             tx.commit().await.map_err(backend_err)?;
             state.versions.mark_committed();
             Ok(())
@@ -1120,6 +1119,42 @@ mod tests {
                 assert!(next.unwrap().fencing_token() > first.fencing_token());
             }
         }
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_POSTGRES), ignore)]
+    async fn postgres_failed_commit_without_issued_version_reports_error() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        let storage = PostgresKvStorage::open(&test_url()).await.unwrap();
+        let unique = format!("v2-unobserved-commit-{}-{}", std::process::id(), now_unix_ms());
+        let k = key(&unique, "draft");
+        let tx = storage.begin().await.unwrap();
+        tx.put(k.clone(), b"draft".to_vec()).await.unwrap();
+        // Use the fixture's native transaction to simulate an ordinary SQL
+        // statement error, with no version token issued to the caller.
+        {
+            let mut guard = tx.state.lock_active().await.unwrap();
+            let native = guard.as_mut().unwrap();
+            let err = sqlx::query("SELECT CAST($1 AS INTEGER)")
+                .bind("not-an-integer")
+                .execute(&mut **native)
+                .await
+                .unwrap_err();
+            assert_eq!(err.as_database_error().unwrap().code().as_deref(), Some("22P02"));
+        }
+        let StorageError::Backend(err) = tx.commit().await.unwrap_err() else {
+            panic!("expected native aborted-transaction error");
+        };
+        let sqlx = err.downcast_ref::<sqlx::Error>().unwrap();
+        assert_eq!(sqlx.as_database_error().unwrap().code().as_deref(), Some("25P02"));
+        assert!(storage.get(&k).await.unwrap().is_none());
+        // The driver rollback guard returns a usable connection; ordinary
+        // versionless transactions still commit successfully.
+        let tx = storage.begin().await.unwrap();
+        tx.put(k.clone(), b"committed".to_vec()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"committed".as_slice()));
     }
 
     #[tokio::test]

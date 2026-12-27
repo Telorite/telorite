@@ -140,6 +140,7 @@ struct JournalBackend {
     retry_after_preview: Option<Duration>,
     hang_preview_once: bool,
     caps: Caps,
+    preview_address_known: bool,
     gated_commit: Option<(Arc<Notify>, Arc<Notify>)>,
     gated_preview: Option<(Arc<Notify>, Arc<Notify>)>,
     ambiguous_finish: bool,
@@ -159,6 +160,7 @@ impl JournalBackend {
             retry_after_preview: None,
             hang_preview_once: false,
             caps: Caps::EditInPlace,
+            preview_address_known: false,
             gated_commit: None,
             gated_preview: None,
             ambiguous_finish: false,
@@ -210,7 +212,7 @@ impl DrafterBackend for JournalBackend {
     fn preview_message_id(&self) -> Option<MessageId> {
         match self.caps {
             Caps::Native => None,
-            Caps::EditInPlace => Some(MessageId(1)),
+            Caps::EditInPlace => self.preview_address_known.then_some(MessageId(1)),
         }
     }
 
@@ -235,6 +237,7 @@ impl DrafterBackend for JournalBackend {
             self.record(JournalKind::PreviewTransientFail, Some(preview));
             return Err(TestError::Transient);
         }
+        self.preview_address_known = true;
         self.record(JournalKind::PreviewOk, Some(preview.clone()));
         if self.stale_preview {
             // Defect injection: replay the first pushed payload instead
@@ -252,6 +255,7 @@ impl DrafterBackend for JournalBackend {
             entered.notify_one();
             release.notified().await;
         }
+        self.preview_address_known = false;
         Ok(final_payload.clone())
     }
 
@@ -292,9 +296,12 @@ impl DrafterBackend for JournalBackend {
         error: &Self::Error,
     ) -> DrafterErrorDisposition {
         let (class, delivery) = match error {
-            TestError::Transient => {
-                (DrafterErrorClass::Transient { retry_safe: true }, DeliveryCertainty::Unknown)
-            }
+            TestError::Transient => (
+                DrafterErrorClass::Transient {
+                    retry_safe: self.caps == Caps::Native || self.preview_address_known,
+                },
+                DeliveryCertainty::Unknown,
+            ),
             TestError::Ambiguous => (DrafterErrorClass::Ambiguous, DeliveryCertainty::Unknown),
             TestError::RetryAfter { delay } => (
                 DrafterErrorClass::RetryAfter {
@@ -889,6 +896,8 @@ async fn run_snapshot_trace(
     let observer = RecordingObserver::default();
     let mut backend = JournalBackend::new(Arc::clone(&journal), Arc::clone(&previews));
     backend.caps = caps;
+    // A retryable transient failure models an addressed edit or a native draft.
+    backend.preview_address_known = caps == Caps::EditInPlace && preview_fails_once;
     backend.preview_failures_left = usize::from(preview_fails_once);
     let gated = if terminal == Terminal::Stopped {
         Some((Arc::new(Notify::new()), Arc::new(Notify::new())))
@@ -977,6 +986,8 @@ async fn run_accumulator_trace(
     let observer = RecordingObserver::default();
     let mut backend = JournalBackend::new(Arc::clone(&journal), Arc::clone(&previews));
     backend.caps = caps;
+    // A retryable transient failure models an addressed edit or a native draft.
+    backend.preview_address_known = caps == Caps::EditInPlace && preview_fails_once;
     backend.preview_failures_left = usize::from(preview_fails_once);
     let (drafter, sink) = Drafter::accumulating_with_observer(
         ConcatAccumulator::default(),
@@ -1303,15 +1314,23 @@ async fn oracle_ambiguous_finish_is_terminal_unknown_not_retried() {
 /// PreviewSuccess is ever reported for that revision — while commit +
 /// finish still succeed. For a native draft the same timeout is
 /// retry-safe, the retry delivers the same revision, and flush then
-/// succeeds.
+/// succeeds. An addressed edit may also retry after an unknown effect.
 #[tokio::test(start_paused = true)]
 async fn oracle_preview_timeout_is_unknown_and_terminal_only_when_unsafe() {
-    for caps in [Caps::Native, Caps::EditInPlace] {
+    // Distinguish an initial send (no address) from an edit of an already
+    // addressed preview. The previous fixture claimed ID 1 even before the
+    // first send, contradicting the original no-address oracle premise.
+    for (caps, addressed, retry_safe) in [
+        (Caps::Native, false, true),
+        (Caps::EditInPlace, false, false),
+        (Caps::EditInPlace, true, true),
+    ] {
         let journal = Arc::new(Mutex::new(Vec::new()));
         let previews = Arc::new(Mutex::new(Vec::new()));
         let observer = RecordingObserver::default();
         let mut backend = JournalBackend::new(Arc::clone(&journal), Arc::clone(&previews));
         backend.caps = caps;
+        backend.preview_address_known = addressed;
         backend.hang_preview_once = true;
         let timeout_config = DraftConfig {
             coalesce_window: Duration::from_millis(10),
@@ -1349,12 +1368,12 @@ async fn oracle_preview_timeout_is_unknown_and_terminal_only_when_unsafe() {
         assert_eq!(timeout_errors[0].disposition.delivery, DeliveryCertainty::Unknown);
         assert_eq!(
             timeout_errors[0].disposition.class,
-            DrafterErrorClass::Transient { retry_safe: caps == Caps::Native }
+            DrafterErrorClass::Transient { retry_safe }
         );
 
         let mut allow_no_preview_success = false;
-        match caps {
-            Caps::EditInPlace => {
+        match retry_safe {
+            false => {
                 // Terminal preview error shape: flush is disabled and
                 // the timed-out revision is never delivered.
                 allow_no_preview_success = true;
@@ -1370,7 +1389,7 @@ async fn oracle_preview_timeout_is_unknown_and_terminal_only_when_unsafe() {
                     "PreviewSuccess reported for timed-out revision"
                 );
             }
-            Caps::Native => {
+            true => {
                 tokio::time::advance(Duration::from_millis(25)).await;
                 wait_for_preview(&journal).await;
                 drafter.flush().await.unwrap();
@@ -1388,7 +1407,7 @@ async fn oracle_preview_timeout_is_unknown_and_terminal_only_when_unsafe() {
             vec!["p0".to_owned()],
             1,
             Terminal::CommitFinish,
-            (caps == Caps::Native).then(|| "p0".to_owned()),
+            retry_safe.then(|| "p0".to_owned()),
             TraceMode::Snapshot,
         );
         trace.allow_no_preview_success = allow_no_preview_success;
@@ -1544,6 +1563,7 @@ async fn oracle_transient_unknown_preview_failure_recovers_to_finish() {
     let previews = Arc::new(Mutex::new(Vec::new()));
     let observer = RecordingObserver::default();
     let mut backend = JournalBackend::new(Arc::clone(&journal), Arc::clone(&previews));
+    backend.preview_address_known = true;
     backend.preview_failures_left = 1;
     let (mut drafter, sink) = Drafter::snapshots_with_observer(
         backend,
@@ -1914,4 +1934,24 @@ fn oracle_checker_rejects_synthetic_terminal_holes() {
             "expected terminal-payload failure at journal[{pos}], got: {err}"
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn oracle_unknown_first_send_after_segment_rotation_disables_preview() {
+    let journal = Arc::new(Mutex::new(Vec::new()));
+    let mut backend = JournalBackend::new(Arc::clone(&journal), Arc::new(Mutex::new(Vec::new())));
+    assert_eq!(backend.preview_message_id(), None);
+    backend.update("A".into()).await.unwrap();
+    assert_eq!(backend.preview_message_id(), Some(MessageId(1)));
+    backend.preview_failures_left = 1;
+    let (mut owner, sink) = Drafter::snapshots(backend, NoopLimiter, config()).unwrap();
+    owner.commit_segment("A".into()).await.unwrap();
+    sink.update("B".into()).unwrap();
+    assert!(matches!(
+        owner.flush().await,
+        Err(telorite::drafter::DraftFlushError::PreviewDisabled)
+    ));
+    let kinds = JournalEntry::kinds(&journal.lock().unwrap());
+    assert_eq!(kinds.iter().filter(|kind| **kind == JournalKind::PreviewOk).count(), 1);
+    assert_eq!(kinds.iter().filter(|kind| **kind == JournalKind::PreviewTransientFail).count(), 1);
 }

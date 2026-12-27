@@ -1,10 +1,23 @@
-use std::sync::Mutex;
+use std::{
+    any::Any,
+    panic::{catch_unwind, AssertUnwindSafe},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, MutexGuard,
+    },
+};
 
 use tokio::time::Instant;
 
 use super::{DraftPushError, DraftRevision};
 
 /// A state machine that turns producer updates into a fresh preview.
+///
+/// Callbacks run under the source lock and must be bounded and non-reentrant.
+/// An unwinding panic in a callback permanently closes the built-in source;
+/// later updates return [`DraftPushError::Closed`]. The failed callback is not
+/// retried and no partial accumulator state is reused. This does not contain
+/// aborting panics or arbitrary panicking destructors during unwinding.
 pub trait DraftAccumulator: Send + 'static {
     type Update: Send + 'static;
     type Preview: Send + 'static;
@@ -26,6 +39,17 @@ enum SourceGate {
     Running,
     Transition,
     Closed,
+    // Terminal even if a close or segment-reopen races with the failed callback.
+    Failed,
+}
+
+// A custom panic payload can itself panic in Drop. Dispose it outside the
+// source lock; only leak a secondary panicking payload rather than unwind from
+// the failure path again. The original panic hook still runs normally.
+fn dispose_panic(payload: Box<dyn Any + Send>) {
+    if let Err(secondary) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+        std::mem::forget(secondary);
+    }
 }
 
 /// Internal source contract shared by snapshot and accumulator modes.
@@ -68,11 +92,26 @@ struct SnapshotState<P> {
 
 /// Replace-the-latest source used by
 /// [`DraftSink::update`](super::DraftSink::update).
+/// An unwinding panic while cloning a preview permanently closes this source.
 pub struct ReplacePreview<P> {
     state: Mutex<SnapshotState<P>>,
+    failed: AtomicBool,
 }
 
 impl<P> ReplacePreview<P> {
+    fn lock(&self) -> MutexGuard<'_, SnapshotState<P>> {
+        self.state.lock().unwrap_or_else(|poisoned| {
+            let mut state = poisoned.into_inner();
+            state.gate = SourceGate::Failed;
+            self.failed.store(true, Ordering::Release);
+            state
+        })
+    }
+
+    pub(super) fn failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -82,6 +121,7 @@ impl<P> ReplacePreview<P> {
                 preview: None,
                 dirty_since: None,
             }),
+            failed: AtomicBool::new(false),
         }
     }
 }
@@ -101,11 +141,11 @@ impl<P: Clone + Send + 'static> PreviewSource for ReplacePreview<P> {
         // releasing the lock: user-defined `Drop` for a generic preview
         // is not part of the revision/dirty-state transition (#351).
         let (revision, replaced) = {
-            let mut state = self.state.lock().expect("drafter source mutex poisoned");
+            let mut state = self.lock();
             match state.gate {
                 SourceGate::Running => {}
                 SourceGate::Transition => return Err(DraftPushError::ClosedForTransition),
-                SourceGate::Closed => return Err(DraftPushError::Closed),
+                SourceGate::Closed | SourceGate::Failed => return Err(DraftPushError::Closed),
             }
             state.revision.0 = state.revision.0.saturating_add(1);
             if state.dirty_since.is_none() {
@@ -119,27 +159,39 @@ impl<P: Clone + Send + 'static> PreviewSource for ReplacePreview<P> {
     }
 
     fn snapshot(&self) -> Option<PreviewSnapshot<Self::Preview>> {
-        let state = self.state.lock().expect("drafter source mutex poisoned");
-        Some(PreviewSnapshot { revision: state.revision, preview: state.preview.clone()? })
+        let mut state = self.lock();
+        if state.gate == SourceGate::Failed {
+            return None;
+        }
+        match catch_unwind(AssertUnwindSafe(|| state.preview.clone())) {
+            Ok(preview) => Some(PreviewSnapshot { revision: state.revision, preview: preview? }),
+            Err(payload) => {
+                state.gate = SourceGate::Failed;
+                self.failed.store(true, Ordering::Release);
+                drop(state);
+                dispose_panic(payload);
+                None
+            }
+        }
     }
 
     fn current_revision(&self) -> DraftRevision {
-        self.state.lock().expect("drafter source mutex poisoned").revision
+        self.lock().revision
     }
 
     fn dirty_since(&self) -> Option<Instant> {
-        self.state.lock().expect("drafter source mutex poisoned").dirty_since
+        self.lock().dirty_since
     }
 
     fn mark_delivered(&self, revision: DraftRevision) {
-        let mut state = self.state.lock().expect("drafter source mutex poisoned");
-        if state.revision <= revision {
+        let mut state = self.lock();
+        if state.gate != SourceGate::Failed && state.revision <= revision {
             state.dirty_since = None;
         }
     }
 
     fn begin_transition(&self) {
-        let mut state = self.state.lock().expect("drafter source mutex poisoned");
+        let mut state = self.lock();
         if state.gate == SourceGate::Running {
             state.gate = SourceGate::Transition;
         }
@@ -149,9 +201,9 @@ impl<P: Clone + Send + 'static> PreviewSource for ReplacePreview<P> {
         // As in `apply`, the cleared preview drops after the lock is
         // released; all segment fields are already reset by then.
         let replaced = {
-            let mut state = self.state.lock().expect("drafter source mutex poisoned");
-            if state.gate == SourceGate::Closed {
-                return; // close wins over reopen
+            let mut state = self.lock();
+            if matches!(state.gate, SourceGate::Closed | SourceGate::Failed) {
+                return; // terminal close/failure wins over reopen
             }
             state.gate = SourceGate::Running;
             state.revision = DraftRevision::default();
@@ -163,11 +215,14 @@ impl<P: Clone + Send + 'static> PreviewSource for ReplacePreview<P> {
     }
 
     fn close(&self) {
-        self.state.lock().expect("drafter source mutex poisoned").gate = SourceGate::Closed;
+        let mut state = self.lock();
+        if state.gate != SourceGate::Failed {
+            state.gate = SourceGate::Closed;
+        }
     }
 
     fn is_running(&self) -> bool {
-        self.state.lock().expect("drafter source mutex poisoned").gate == SourceGate::Running
+        self.lock().gate == SourceGate::Running
     }
 }
 
@@ -181,9 +236,23 @@ struct AccumulatorState<A> {
 /// Source backed by a user-owned semantic accumulator.
 pub struct AccumulatorSource<A: DraftAccumulator> {
     state: Mutex<AccumulatorState<A>>,
+    failed: AtomicBool,
 }
 
 impl<A: DraftAccumulator> AccumulatorSource<A> {
+    fn lock(&self) -> MutexGuard<'_, AccumulatorState<A>> {
+        self.state.lock().unwrap_or_else(|poisoned| {
+            let mut state = poisoned.into_inner();
+            state.gate = SourceGate::Failed;
+            self.failed.store(true, Ordering::Release);
+            state
+        })
+    }
+
+    pub(super) fn failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
+    }
+
     #[must_use]
     pub fn new(accumulator: A) -> Self {
         Self {
@@ -193,6 +262,7 @@ impl<A: DraftAccumulator> AccumulatorSource<A> {
                 accumulator,
                 dirty_since: None,
             }),
+            failed: AtomicBool::new(false),
         }
     }
 }
@@ -202,13 +272,19 @@ impl<A: DraftAccumulator> PreviewSource for AccumulatorSource<A> {
     type Preview = A::Preview;
 
     fn apply(&self, update: Self::Update) -> Result<DraftRevision, DraftPushError> {
-        let mut state = self.state.lock().expect("drafter accumulator mutex poisoned");
+        let mut state = self.lock();
         match state.gate {
             SourceGate::Running => {}
             SourceGate::Transition => return Err(DraftPushError::ClosedForTransition),
-            SourceGate::Closed => return Err(DraftPushError::Closed),
+            SourceGate::Closed | SourceGate::Failed => return Err(DraftPushError::Closed),
         }
-        state.accumulator.apply(update);
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| state.accumulator.apply(update))) {
+            state.gate = SourceGate::Failed;
+            self.failed.store(true, Ordering::Release);
+            drop(state);
+            dispose_panic(payload);
+            return Err(DraftPushError::Closed);
+        }
         state.revision.0 = state.revision.0.saturating_add(1);
         if state.dirty_since.is_none() {
             state.dirty_since = Some(Instant::now());
@@ -217,49 +293,70 @@ impl<A: DraftAccumulator> PreviewSource for AccumulatorSource<A> {
     }
 
     fn snapshot(&self) -> Option<PreviewSnapshot<Self::Preview>> {
-        let state = self.state.lock().expect("drafter accumulator mutex poisoned");
-        Some(PreviewSnapshot { revision: state.revision, preview: state.accumulator.snapshot()? })
+        let mut state = self.lock();
+        if state.gate == SourceGate::Failed {
+            return None;
+        }
+        match catch_unwind(AssertUnwindSafe(|| state.accumulator.snapshot())) {
+            Ok(preview) => Some(PreviewSnapshot { revision: state.revision, preview: preview? }),
+            Err(payload) => {
+                state.gate = SourceGate::Failed;
+                self.failed.store(true, Ordering::Release);
+                drop(state);
+                dispose_panic(payload);
+                None
+            }
+        }
     }
 
     fn current_revision(&self) -> DraftRevision {
-        self.state.lock().expect("drafter accumulator mutex poisoned").revision
+        self.lock().revision
     }
 
     fn dirty_since(&self) -> Option<Instant> {
-        self.state.lock().expect("drafter accumulator mutex poisoned").dirty_since
+        self.lock().dirty_since
     }
 
     fn mark_delivered(&self, revision: DraftRevision) {
-        let mut state = self.state.lock().expect("drafter accumulator mutex poisoned");
-        if state.revision <= revision {
+        let mut state = self.lock();
+        if state.gate != SourceGate::Failed && state.revision <= revision {
             state.dirty_since = None;
         }
     }
 
     fn begin_transition(&self) {
-        let mut state = self.state.lock().expect("drafter accumulator mutex poisoned");
+        let mut state = self.lock();
         if state.gate == SourceGate::Running {
             state.gate = SourceGate::Transition;
         }
     }
 
     fn reopen_segment(&self) {
-        let mut state = self.state.lock().expect("drafter accumulator mutex poisoned");
-        if state.gate == SourceGate::Closed {
-            return; // close wins over reopen (#352)
+        let mut state = self.lock();
+        if matches!(state.gate, SourceGate::Closed | SourceGate::Failed) {
+            return; // terminal close/failure wins over reopen (#352)
         }
-        state.accumulator.reset_segment();
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| state.accumulator.reset_segment())) {
+            state.gate = SourceGate::Failed;
+            self.failed.store(true, Ordering::Release);
+            drop(state);
+            dispose_panic(payload);
+            return;
+        }
         state.gate = SourceGate::Running;
         state.revision = DraftRevision::default();
         state.dirty_since = None;
     }
 
     fn close(&self) {
-        self.state.lock().expect("drafter accumulator mutex poisoned").gate = SourceGate::Closed;
+        let mut state = self.lock();
+        if state.gate != SourceGate::Failed {
+            state.gate = SourceGate::Closed;
+        }
     }
 
     fn is_running(&self) -> bool {
-        self.state.lock().expect("drafter accumulator mutex poisoned").gate == SourceGate::Running
+        self.lock().gate == SourceGate::Running
     }
 }
 

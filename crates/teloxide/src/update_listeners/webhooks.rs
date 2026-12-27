@@ -62,7 +62,11 @@ pub struct Options {
     /// `a-z`, `0-9`, `_` and `-` are allowed. The header is useful to ensure
     /// that the request comes from a webhook set by you.
     ///
-    /// Default - `teloxide` will generate a random token.
+    /// Automatic registration generates a random token if unset. Manual
+    /// registration should provide the same token using [`Self::secret_token`].
+    /// With `webhooks-axum`, prefer `try_axum_no_setup` for strict validation;
+    /// the legacy manual router permits an unset token and requires external
+    /// authentication if exposed to untrusted requests.
     pub secret_token: Option<String>,
 }
 
@@ -139,7 +143,8 @@ impl Options {
 pub use self::axum::{
     axum, axum_no_setup, axum_no_setup_with_queue_capacity, axum_to_router,
     axum_to_router_with_allowed_updates, axum_to_router_with_queue_capacity,
-    axum_with_allowed_updates, axum_with_queue_capacity, DEFAULT_QUEUE_CAPACITY,
+    axum_with_allowed_updates, axum_with_queue_capacity, try_axum_no_setup,
+    try_axum_no_setup_with_queue_capacity, ManualWebhookConfigError, DEFAULT_QUEUE_CAPACITY,
 };
 
 #[cfg(feature = "webhooks-axum")]

@@ -30,14 +30,19 @@ pub trait Payload {
     /// (e.g. [`GetUpdates`] with big `timeout`): the minimum timeout the
     /// payload would prefer its transport to respect.
     ///
-    /// Precedence: the HTTP client's configured timeout is authoritative
-    /// for the bundled reqwest transports, which currently do not act on
-    /// this hint (a client's timeout cannot be read back to compute a
-    /// per-request maximum, and silently overriding a caller-configured
-    /// client timeout would be a worse contract). Callers using long
-    /// polling must size their client timeout above the poll timeout —
-    /// see [`crate::net::default_reqwest_settings`]. Custom transports
-    /// that support per-request deadlines may honor the hint as a floor.
+    /// Precedence: the bundled native reqwest transport respects the
+    /// HTTP client's configured timeout and does not act on this hint.
+    /// The client timeout cannot be read back to compute a per-request
+    /// maximum, and silently overriding it would change the caller's
+    /// policy. Callers using native long polling must size their client
+    /// timeout above the poll timeout; see
+    /// [`crate::net::default_reqwest_settings`].
+    ///
+    /// The Emscripten Workers host-Fetch transport instead applies a
+    /// fixed 17-second request deadline, including response reading.
+    /// Long polling on that transport must fit within that deadline.
+    /// Custom transports that support per-request deadlines may honor
+    /// this hint as a floor.
     ///
     /// [`GetUpdates`]: crate::payloads::GetUpdates
     fn timeout_hint(&self) -> Option<Duration> {

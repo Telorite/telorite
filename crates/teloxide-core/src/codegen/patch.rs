@@ -5,33 +5,36 @@ pub fn patch_schema(mut schema: Schema) -> Schema {
         l.map(|m| r == m).unwrap_or(true)
     }
 
-    schema.methods.iter_mut().for_each(|method| {
+    for method in &mut schema.methods {
         method.params.iter_mut().map(|p| &mut p.name).for_each(escape_kw);
+    }
 
-        DOC_PATCHES.iter().for_each(|(key, patch)| match key {
-            Target::Method(m) => {
-                if check(m, &method.names.0) {
-                    method.doc.patch(patch, *key);
+    for (key, patch) in DOC_PATCHES {
+        let mut matched = 0;
+        for method in &mut schema.methods {
+            match key {
+                Target::Field { method_name: m, field_name: f } => {
+                    if check(m, &method.names.0) {
+                        for param in method.params.iter_mut().filter(|p| check(f, &p.name)) {
+                            matched += 1;
+                            param.descr.patch(patch, *key);
+                        }
+                    }
+                }
+                Target::Any { method_name: m } => {
+                    if check(m, &method.names.0) {
+                        method.doc.patch(patch, *key);
+                        for param in &mut method.params {
+                            param.descr.patch(patch, *key);
+                        }
+                    }
                 }
             }
-            Target::Field { method_name: m, field_name: f } => {
-                if check(m, &method.names.0) {
-                    method
-                        .params
-                        .iter_mut()
-                        .filter(|p| check(f, &p.name))
-                        .for_each(|p| p.descr.patch(patch, *key))
-                }
-            }
-            Target::Any { method_name: m } => {
-                if check(m, &method.names.0) {
-                    method.doc.patch(patch, *key);
-
-                    method.params.iter_mut().for_each(|p| p.descr.patch(patch, *key))
-                }
-            }
-        });
-    });
+        }
+        if key.is_exact() {
+            assert_eq!(matched, 1, "Patch error: {key:?} must match exactly one document");
+        }
+    }
 
     schema
 }
@@ -45,124 +48,50 @@ static DOC_PATCHES: &[(Target, Patch)] = &[
         },
     ),
     (
-        Target::Field {
-            method_name: Some("sendChatAction"),
-            field_name: Some("action"),
-        },
-        Patch::ReplaceLink {
-            name: "text messages",
-            value: "crate::payloads::SendMessage",
-        },
+        Target::Field { method_name: Some("sendChatAction"), field_name: Some("action") },
+        Patch::ReplaceLink { name: "text messages", value: "crate::payloads::SendMessage" },
     ),
     (
-        Target::Field {
-            method_name: Some("sendChatAction"),
-            field_name: Some("action"),
-        },
-        Patch::ReplaceLink {
-            name: "photos",
-            value: "crate::payloads::SendPhoto",
-        },
+        Target::Field { method_name: Some("sendChatAction"), field_name: Some("action") },
+        Patch::ReplaceLink { name: "photos", value: "crate::payloads::SendPhoto" },
     ),
     (
-        Target::Field {
-            method_name: Some("sendChatAction"),
-            field_name: Some("action"),
-        },
-        Patch::ReplaceLink {
-            name: "videos",
-            value: "crate::payloads::SendVideo",
-        },
+        Target::Field { method_name: Some("sendChatAction"), field_name: Some("action") },
+        Patch::ReplaceLink { name: "videos", value: "crate::payloads::SendVideo" },
     ),
     (
-        Target::Field {
-            method_name: Some("sendChatAction"),
-            field_name: Some("action"),
-        },
-        Patch::ReplaceLink {
-            name: "voice notes",
-            value: "crate::payloads::SendVoice",
-        },
+        Target::Field { method_name: Some("sendChatAction"), field_name: Some("action") },
+        Patch::ReplaceLink { name: "voice notes", value: "crate::payloads::SendVoice" },
     ),
     (
-        Target::Field {
-            method_name: Some("sendChatAction"),
-            field_name: Some("action"),
-        },
-        Patch::ReplaceLink {
-            name: "general files",
-            value: "crate::payloads::SendDocument",
-        },
+        Target::Field { method_name: Some("sendChatAction"), field_name: Some("action") },
+        Patch::ReplaceLink { name: "general files", value: "crate::payloads::SendDocument" },
     ),
     (
-        Target::Field {
-            method_name: Some("sendChatAction"),
-            field_name: Some("action"),
-        },
-        Patch::ReplaceLink {
-            name: "location data",
-            value: "crate::payloads::SendLocation",
-        },
+        Target::Field { method_name: Some("sendChatAction"), field_name: Some("action") },
+        Patch::ReplaceLink { name: "location data", value: "crate::payloads::SendLocation" },
     ),
     (
-        Target::Field {
-            method_name: Some("sendChatAction"),
-            field_name: Some("action"),
-        },
-        Patch::ReplaceLink {
-            name: "video notes",
-            value: "crate::payloads::SendVideoNote",
-        },
+        Target::Field { method_name: Some("sendChatAction"), field_name: Some("action") },
+        Patch::ReplaceLink { name: "video notes", value: "crate::payloads::SendVideoNote" },
     ),
     (
-        Target::Field {
-            method_name: Some("sendChatAction"),
-            field_name: Some("action"),
-        },
-        Patch::ReplaceLink {
-            name: "stickers",
-            value: "crate::payloads::SendSticker",
-        },
+        Target::Field { method_name: Some("sendChatAction"), field_name: Some("action") },
+        Patch::ReplaceLink { name: "stickers", value: "crate::payloads::SendSticker" },
     ),
-    (
-        Target::Any { method_name: None },
-        Patch::Custom(intra_links),
-    ),
-    (
-        Target::Method(Some("addStickerToSet")),
-        Patch::Replace {
-            text: "You **must** use exactly one of the fields _png\\_sticker_ or _tgs\\_sticker_. ",
-            with: "",
-        },
-    ),
-    (
-        Target::Method(Some("GetFile")),
-        Patch::Replace {
-            text: "The file can then be downloaded via the link `https://api.telegram.org/file/bot<token>/<file_path>`, where `<file_path>` is taken from the response. It is guaranteed that the link will be valid for at least 1 hour. When the link expires, a new one can be requested by calling [`GetFile`] again.",
-            with: "The file can then be downloaded via the method [`Bot::download_file(file_path, dst)`], where `file_path` is taken from the response. It is guaranteed that the path from [`GetFile`] will be valid for at least 1 hour. When the path expires, a new one can be requested by calling [`GetFile`].",
-        },
-    ),
-    (
-        Target::Method(Some("GetFile")),
-        Patch::AddLink {
-            name: "`Bot::download_file(file_path, dst)`",
-            value: "crate::net::Download::download_file",
-        },
-    ),
+    (Target::Any { method_name: None }, Patch::Custom(intra_links)),
     // FIXME: returns
 ];
 
 #[derive(Debug, Clone, Copy)]
 enum Target<'a> {
     Any { method_name: Option<&'a str> },
-    Method(Option<&'a str>),
     Field { method_name: Option<&'a str>, field_name: Option<&'a str> },
 }
 
 impl Target<'_> {
     fn is_exact(&self) -> bool {
         match self {
-            Target::Method(m) => m.is_some(),
             Target::Field { method_name, field_name } => {
                 method_name.is_some() && field_name.is_some()
             }
@@ -173,10 +102,6 @@ impl Target<'_> {
 
 enum Patch<'a> {
     ReplaceLink { name: &'a str, value: &'a str },
-    AddLink { name: &'a str, value: &'a str },
-    // RemoveLink { name: &'a str },
-    // FullReplace { text: &'a str, with: &'a str },
-    Replace { text: &'a str, with: &'a str },
     Custom(fn(&mut Doc)),
 }
 
@@ -191,17 +116,6 @@ impl Doc {
                     panic!("Patch error: {key:?} doesn't have link {name}");
                 }
             }
-            Patch::AddLink { name, value } => {
-                self.md_links.insert((*name).to_owned(), (*value).to_owned());
-            }
-            // Patch::RemoveLink { name } => drop(self.md_links.remove(*name)),
-            // Patch::FullReplace { text, with } => {
-            //     assert_eq!(self.md.as_str(), *text);
-
-            //     self.md.clear();
-            //     self.md += with;
-            // }
-            Patch::Replace { text, with } => self.md = self.md.replace(*text, with),
             Patch::Custom(f) => f(self),
         }
     }
@@ -316,5 +230,71 @@ fn patch_types(schema: &mut Schema, from: Type, to: Type, list: &[(&str, &str)])
 
         assert_eq!(p.ty, from, "{method}::{param}");
         p.ty = to.clone();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codegen::schema_from_ir;
+
+    fn action_param(schema: &mut Schema) -> &mut crate::codegen::schema::Param {
+        schema
+            .methods
+            .iter_mut()
+            .find(|method| method.names.0 == "sendChatAction")
+            .unwrap()
+            .params
+            .iter_mut()
+            .find(|param| param.name == "action")
+            .unwrap()
+    }
+
+    #[test]
+    #[should_panic(expected = "must match exactly one document")]
+    fn exact_patch_rejects_missing_method() {
+        let mut schema = schema_from_ir::build();
+        schema.methods.retain(|method| method.names.0 != "sendChatAction");
+        patch_schema(schema);
+    }
+
+    #[test]
+    #[should_panic(expected = "must match exactly one document")]
+    fn exact_patch_rejects_missing_parameter() {
+        let mut schema = schema_from_ir::build();
+        action_param(&mut schema).name = "renamed_action".into();
+        patch_schema(schema);
+    }
+
+    #[test]
+    #[should_panic(expected = "must match exactly one document")]
+    fn exact_patch_rejects_duplicate_document() {
+        let mut schema = schema_from_ir::build();
+        let method = schema
+            .methods
+            .iter()
+            .find(|method| method.names.0 == "sendChatAction")
+            .unwrap()
+            .clone();
+        schema.methods.push(method);
+        patch_schema(schema);
+    }
+
+    #[test]
+    #[should_panic(expected = "doesn't have link")]
+    fn exact_patch_rejects_missing_link() {
+        let mut schema = schema_from_ir::build();
+        assert!(action_param(&mut schema).descr.md_links.shift_remove("text messages").is_some());
+        patch_schema(schema);
+    }
+
+    #[test]
+    fn wildcard_patch_allows_missing_link() {
+        let mut doc = Doc { md: String::new(), md_links: Default::default() };
+        doc.patch(
+            &Patch::ReplaceLink { name: "absent", value: "crate::types::InputFile" },
+            Target::Any { method_name: None },
+        );
+        assert!(doc.md_links.is_empty());
     }
 }

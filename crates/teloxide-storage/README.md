@@ -33,7 +33,7 @@ versions. A lease is a claim with a fencing token, not a transaction.
 | In-memory, bare Wasm | Yes | No | Yes |
 | SQLite, PostgreSQL, Turso (native, opt-in) | Yes | Yes | Yes |
 | Redis (native, opt-in) | Yes | Yes | No |
-| SQLite-backed Cloudflare Durable Object | Yes | No | No |
+| SQLite-backed Cloudflare Durable Object (0.21.1) | Yes | Yes | No |
 
 On a transaction conflict, restart the entire transaction. Do not retry
 just the failed statement. Persistent backends and serializers remain
@@ -87,6 +87,14 @@ Experimental multiprocess WAL is not supported.
 
 The primary Teloxide Wasm target is `wasm32-unknown-emscripten` with
 Cloudflare Tokio. Bare Wasm is an additional portability profile.
+
+The 0.21.1 extends the SQLite Durable Object backend with fenced,
+expiring single-statement leases. Existing byte/CAS rows are retained; the
+lease table is created if absent. Positive fractional millisecond TTLs round
+up and unrepresentable deadlines are rejected, as in other persisted backends.
+Caller-controlled transactions remain unavailable; no buffered emulation.
+The local Workerd persistence and fencing probe exercises this contract;
+it does not establish a hosted deployment guarantee.
 
 On Emscripten, the experimental `cloudflare-sqlite-storage` feature
 exposes `DurableObjectSqliteStorage`. Open it once inside a SQLite-backed

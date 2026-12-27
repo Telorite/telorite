@@ -1,5 +1,6 @@
 //! Runtime and routing control, not a Telegram SDK or a production webhook.
 mod bot_probe;
+mod components_probe;
 mod lease_probe;
 
 use teloxide::dptree;
@@ -33,6 +34,8 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         }
         (Method::Get, "/probe/leases") => lease_probe::exercise().await,
         (Method::Get, "/probe/dispatch") => dispatch_probe().await,
+        (Method::Get, "/probe/components/outbound") => components_probe::outbound().await,
+        (Method::Get, "/probe/components/throttle") => components_probe::throttle().await,
         (Method::Get, "/probe/fetch-fixture") => fetch_probe::exercise().await,
         (Method::Post, "/probe/teloxide-fixture") => bot_probe::exercise(req, env).await,
         (Method::Get | Method::Post, "/probe/sqlite") => sqlite_probe::exercise(req, env).await,

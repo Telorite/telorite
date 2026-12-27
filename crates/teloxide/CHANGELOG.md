@@ -2,9 +2,91 @@
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
+[project's pre-1.0 release convention](https://github.com/Telorite/telorite/blob/master/docs/development/release.md#versioning-and-promotion):
+backward-compatible fixes and additive APIs use patch releases, intentional
+public-contract breaks use minor releases.
 
 ## Unreleased
+
+## 0.21.2
+
+*Draft hotfix; not a publication notice.*
+
+### Fixed
+
+- With opt-in `event-ops`, select `sender_chat` before the compatibility
+  `from` user for created and edited messages; use the same normalized author
+  policy for reply targets. Keep the reply message reference without
+  attributing a fake user or creating a false interaction. Retain the
+  observable author of self-replies as `target`, without treating them
+  as interactions.
+- In text-fold operations, discard orphan combining marks, break mark
+  adjacency across discarded characters, classify marks before alphabetic
+  letters using the normalization crate's Unicode data, and normalize the
+  filtered result again so prepared needles can match newly composable
+  character sequences.
+
+- Axum webhook listeners drain and finish after the last router and handler
+  disappear. A rejected POST during managed shutdown can no longer end the
+  stream while the webhook deletion attempt is still pending (#975).
+- Correct core outbound reservation scope, lifecycle prefix ordering,
+  penalty timestamps, queue/lane validation and durable outbox heartbeat
+  progress (#973, #974). The facade requires core ^0.17.2.
+
+### Tests
+
+- Add outbound interaction-class regressions for scheduler scopes,
+  backlog boundaries, lane provenance, delayed store acknowledgements
+  and permit cancellation. Integrated results remain pending.
+- Add the reported actor/target and text-fold regressions, extra attribution
+  controls for edited messages and unchanged channel-post subscription
+  behavior, and Unicode mark/normalization cases.
+
+See the [draft release notes](docs/releases/0.21.2.md). Core 0.17.2 must
+be published and verified before facade 0.21.2. No unrelated package or
+default feature changes are proposed. Actual integrated runtime, Formal
+and release validation remain pending.
+
+## 0.21.1
+
+### Added
+
+- Opt-in `event-ops` normalized update envelopes, operation catalog, help and
+  TypeScript declarations for declarative rules (#966). No change to ordinary
+  dispatcher routing.
+- Opt-in durable polling admission before yielding or acknowledging updates
+  (#967). Confirmation comes from the application's storage; this is not an
+  exactly-once handler guarantee. Ordinary polling is unchanged.
+- Opt-in authenticated manual webhook construction with a bounded JSON body;
+  legacy constructors keep their existing contract.
+
+### Fixed
+
+- Validate active shipping and pre-checkout answer fields before transport (#957).
+- Enforce the managed-bot access-list limit only when access is restricted (#959).
+- Compare dispatcher handler descriptions by both observed and filtered update
+  kinds, so `UpdateHandler` supports dptree 0.6.1 opt-in hot reload without
+  adding any default feature or dependency.
+- Workerd expansion (#818): additive DO SQLite autocommit leases with
+  persisted fencing and checked deadlines, and a local webhook starter.
+  Caller-controlled DO transactions are still unsupported; no changes to
+  default features or public future bounds.
+- Contain unwinding Drafter accumulator/preview-clone failures, permanently
+  close failed sources and preserve uncertainty for in-flight effects.
+- Redact Bot debug configuration and transport URLs; escape quoted URL
+  attributes in the HTML renderer.
+- Report native PostgreSQL commit failures independently of version issuance.
+- Require exact documentation patch matches and executed Formal runtime checks.
+
+### Tests
+
+- Cover public URL encoding, mention/time links and channel-link canonicalization (#958).
+
+The facade pins the published `telorite-dptree` 0.6.1 registry package.
+See the [release notes](docs/releases/0.21.1.md).
+
+## 0.21.0
 
 - [**BC**] Public timestamps and expiry ports now use Jiff 1 `Timestamp`,
   and `Seconds::signed_duration()` replaces `chrono_duration()`. Bot API
@@ -24,6 +106,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   See the [package transition](docs/releases/telorite-packaging.md).
 
 ### Added
+
+- The facade re-exports checked UTF-16 offset mapping and strict entity
+  parsing from core. Existing best-effort parsing is unchanged.
 
 - Add opt-in Axum webhook registration helpers with explicit `allowed_updates`.
   Existing registration helpers still preserve Telegram's prior subscription.

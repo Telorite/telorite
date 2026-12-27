@@ -58,10 +58,12 @@ impl UserId {
         self == TELEGRAM_USER_ID
     }
 
-    /// The smallest user id that could possibly be returned by Telegram.
+    /// The smallest raw value retained by this type for compatibility.
+    /// Zero is a sentinel; the documented MTProto user ID range starts at 1.
     pub const MIN: Self = Self(MIN_USER_ID as u64);
 
-    /// The largest user id that could possibly be returned by Telegram.
+    /// The upper bound of the currently documented MTProto user ID range.
+    /// Decoding does not enforce this bound.
     pub const MAX: Self = Self(MAX_USER_ID as u64);
 }
 

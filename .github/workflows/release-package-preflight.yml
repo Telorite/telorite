@@ -59,5 +59,9 @@ jobs:
                          telorite-auth telorite; do
             cargo package --list --locked -p "$package" > "$package_lists/$package.txt"
             test -s "$package_lists/$package.txt"
+            grep -Fxq LICENSE "$package_lists/$package.txt" || {
+              echo "Package $package is missing its LICENSE notice" >&2
+              exit 1
+            }
           done
           echo "Validated nine package file lists; no archive was built or uploaded"

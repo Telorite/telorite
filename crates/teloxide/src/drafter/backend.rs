@@ -33,6 +33,10 @@ pub enum DrafterTerminalOutcome<T> {
     /// The terminal operation itself was acknowledged. This is not a
     /// guarantee of immediate visibility or an addressable output message.
     Acknowledged(T),
+    /// Telegram confirmed the requested state of an addressed message, but
+    /// supplied no fresh output object. This is delivery success, not a
+    /// reason to repeat the operation.
+    AcknowledgedWithoutOutput { message_id: MessageId },
     /// An earlier preview was accepted without an identifier. No new
     /// terminal operation was sent and the payload was not acknowledged.
     AcceptedWithoutId,
@@ -126,6 +130,8 @@ pub trait DrafterBackend: Send + 'static {
     }
 
     /// Finalizes the draft with the same outcome contract as segment commit.
+    /// Prefer the outcome-aware operation when the backend can acknowledge
+    /// delivery without returning a current output object.
     fn finish_outcome(
         &mut self,
         final_payload: &Self::Final,

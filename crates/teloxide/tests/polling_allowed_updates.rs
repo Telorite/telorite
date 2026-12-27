@@ -205,3 +205,192 @@ async fn recreated_stream_resends_selection_and_resumes_after_the_last_issued_id
     .await
     .expect("resumed polling and final acknowledgement complete");
 }
+
+#[cfg(feature = "webhooks-axum")]
+async fn exercise_dispatcher_subscription<L>(
+    make_listener: impl FnOnce(Bot) -> L,
+    expected: Value,
+    deliver_message: bool,
+) where
+    L: UpdateListener + Send,
+    L::Err: std::fmt::Debug,
+{
+    use axum::{routing::post, Json, Router};
+    use telorite::error_handlers::IgnoringErrorHandler;
+
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let router = Router::new().route(
+        "/bot123:offline/GetMe",
+        post(|| async {
+            Json(json!({"ok":true,"result":{
+                "id":1,"is_bot":true,"first_name":"Demo","username":"fixture_bot",
+                "can_join_groups":true,"can_read_all_group_messages":false,
+                "supports_inline_queries":false,"needs_inline_query_location":false,
+                "can_connect_to_business":false,"supports_guest_queries":false,
+                "supports_join_request_queries":false,"has_topics_enabled":false,
+                "allows_users_to_create_topics":false,"has_topic_sidebar":false,
+                "can_manage_bots":false,"has_main_web_app":false
+            }}))
+        }),
+    );
+    let sent = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let router = router.route(
+        "/bot123:offline/GetUpdates",
+        post(move |Json(body): Json<Value>| {
+            let tx = tx.clone();
+            let sent = sent.clone();
+            async move {
+                let _ = tx.send(body);
+                let updates = if deliver_message && !sent.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    json!([{"update_id":42,"message":{"message_id":9,"date":1,"chat":{"id":7,"type":"private","first_name":"fixture"},"text":"fixture"}}])
+                } else { json!([]) };
+                Json(json!({"ok":true,"result":updates}))
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
+    let bot =
+        Bot::with_client("123:offline", reqwest::Client::builder().no_proxy().build().unwrap())
+            .set_api_url(format!("http://{addr}").parse().unwrap());
+    let listener = make_listener(bot.clone());
+    let handled = std::sync::Arc::new(tokio::sync::Notify::new());
+    let handled_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let handler = Update::filter_message().endpoint({
+        let handled = handled.clone();
+        let handled_count = handled_count.clone();
+        move |message: telorite::types::Message| {
+            let handled = handled.clone();
+            let handled_count = handled_count.clone();
+            async move {
+                assert_eq!(message.id, telorite::types::MessageId(9));
+                handled_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                handled.notify_one();
+                Ok::<(), ()>(())
+            }
+        }
+    });
+    let mut dispatcher = Dispatcher::builder(bot, handler).build();
+    let token = dispatcher.shutdown_token();
+    let first = tokio::time::timeout(Duration::from_secs(5), async {
+        let run = dispatcher.try_dispatch_with_listener(listener, IgnoringErrorHandler::new());
+        let control = async {
+            let first = rx.recv().await.unwrap();
+            if deliver_message {
+                handled.notified().await;
+            }
+            token.shutdown().unwrap().await;
+            first
+        };
+        let (result, first) = tokio::join!(run, control);
+        result.unwrap();
+        first
+    })
+    .await
+    .unwrap();
+    server.abort();
+    assert_eq!(first["allowed_updates"], expected);
+    if deliver_message {
+        assert_eq!(handled_count.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(
+            std::iter::from_fn(|| rx.try_recv().ok()).any(|body| body["offset"] == 43),
+            "delivered update must be acknowledged"
+        );
+    }
+}
+
+// Explicit subscriptions belong to the listener, not to the dispatcher hint.
+// A listener with no explicit subscription uses the message handler's hint.
+// Exercise the real dispatcher for both listener modes, including shutdown.
+#[cfg(feature = "webhooks-axum")]
+#[tokio::test]
+async fn review_durable_subscription_with_dispatcher() {
+    exercise_dispatcher_subscription(
+        |bot| {
+            Polling::builder(bot)
+                .allowed_updates(vec![AllowedUpdate::Message, AllowedUpdate::MessageReaction])
+                .try_build_durable(|_| std::future::ready(Ok(())))
+                .unwrap()
+        },
+        json!(["message", "message_reaction"]),
+        false,
+    )
+    .await;
+}
+#[cfg(feature = "webhooks-axum")]
+#[tokio::test]
+async fn review_ordinary_subscription_with_dispatcher() {
+    exercise_dispatcher_subscription(
+        |bot| {
+            Polling::builder(bot)
+                .allowed_updates(vec![AllowedUpdate::Message, AllowedUpdate::MessageReaction])
+                .build()
+        },
+        json!(["message", "message_reaction"]),
+        false,
+    )
+    .await;
+}
+#[cfg(feature = "webhooks-axum")]
+#[tokio::test]
+async fn review_durable_empty_subscription_with_dispatcher() {
+    exercise_dispatcher_subscription(
+        |bot| {
+            Polling::builder(bot)
+                .allowed_updates(vec![])
+                .try_build_durable(|_| std::future::ready(Ok(())))
+                .unwrap()
+        },
+        json!([]),
+        false,
+    )
+    .await;
+}
+#[cfg(feature = "webhooks-axum")]
+#[tokio::test]
+async fn review_ordinary_empty_subscription_with_dispatcher() {
+    exercise_dispatcher_subscription(
+        |bot| Polling::builder(bot).allowed_updates(vec![]).build(),
+        json!([]),
+        false,
+    )
+    .await;
+}
+#[cfg(feature = "webhooks-axum")]
+#[tokio::test]
+async fn review_durable_inferred_subscription_with_dispatcher() {
+    exercise_dispatcher_subscription(
+        |bot| Polling::builder(bot).try_build_durable(|_| std::future::ready(Ok(()))).unwrap(),
+        json!(["message"]),
+        false,
+    )
+    .await;
+}
+#[cfg(feature = "webhooks-axum")]
+#[tokio::test]
+async fn review_ordinary_inferred_subscription_with_dispatcher() {
+    exercise_dispatcher_subscription(
+        |bot| Polling::builder(bot).build(),
+        json!(["message"]),
+        false,
+    )
+    .await;
+}
+
+#[cfg(feature = "webhooks-axum")]
+#[tokio::test]
+async fn review_ordinary_dispatcher_delivers_and_acknowledges_message() {
+    exercise_dispatcher_subscription(|bot| Polling::builder(bot).build(), json!(["message"]), true)
+        .await;
+}
+#[cfg(feature = "webhooks-axum")]
+#[tokio::test]
+async fn review_durable_dispatcher_delivers_and_acknowledges_message() {
+    exercise_dispatcher_subscription(
+        |bot| Polling::builder(bot).try_build_durable(|_| std::future::ready(Ok(()))).unwrap(),
+        json!(["message"]),
+        true,
+    )
+    .await;
+}

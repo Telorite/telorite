@@ -58,11 +58,10 @@ where
         client.post(crate::net::method_url(api_url, token, method_name)).multipart(params);
     let request = super::with_default_timeout(builder).build()?;
 
-    // The payload timeout hint is intentionally not applied here: the
-    // client's configured timeout governs (see `Payload::timeout_hint`
-    // for the precedence contract). Kept as a parameter so a future
-    // per-request-deadline policy can be implemented without plumbing
-    // changes through `Bot::execute_*`.
+    // The payload timeout hint is intentionally not applied here. The
+    // native client's configured timeout or the Workers request deadline
+    // governs (see `Payload::timeout_hint` for the precedence contract).
+    // Keep the parameter for future explicitly configured deadline policy.
 
     let (status, text) = execute_for_text(client, request).await?;
     deserialize_http_response(status, text)
@@ -98,11 +97,10 @@ where
         .body(params);
     let request = super::with_default_timeout(builder).build()?;
 
-    // The payload timeout hint is intentionally not applied here: the
-    // client's configured timeout governs (see `Payload::timeout_hint`
-    // for the precedence contract). Kept as a parameter so a future
-    // per-request-deadline policy can be implemented without plumbing
-    // changes through `Bot::execute_*`.
+    // The payload timeout hint is intentionally not applied here. The
+    // native client's configured timeout or the Workers request deadline
+    // governs (see `Payload::timeout_hint` for the precedence contract).
+    // Keep the parameter for future explicitly configured deadline policy.
 
     let (status, text) = execute_for_text(client, request).await?;
     deserialize_http_response(status, text)

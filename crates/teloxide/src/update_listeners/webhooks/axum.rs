@@ -55,6 +55,20 @@ impl<'a, L: AsUpdateStream<'a>> AsUpdateStream<'a> for StopOnDropListener<L> {
 /// queue.
 pub const DEFAULT_QUEUE_CAPACITY: usize = 256;
 
+fn webhook_secret_matches(provided: Option<&[u8]>, expected: Option<&str>) -> bool {
+    use subtle::ConstantTimeEq;
+
+    match (provided, expected) {
+        // Both slices contain validated token bytes. The audited equality
+        // primitive compares equal-length contents without a prefix-dependent
+        // early exit; differing lengths are rejected.
+        (Some(provided), Some(expected)) => provided.ct_eq(expected.as_bytes()).into(),
+        // Keep the legacy externally authenticated/manual route contract.
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 fn validate_queue_capacity(capacity: usize) {
     assert!(
         (1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&capacity),
@@ -92,6 +106,10 @@ fn validate_queue_capacity(capacity: usize) {
 /// Dropping this future while registration is pending releases the bound
 /// socket. It does not roll back a registration already processed by Telegram.
 /// Dropping the returned listener initiates shutdown and webhook cleanup.
+/// For an orderly shutdown, signal stop and drain the stream. During normal
+/// shutdown the server waits for the deletion attempt before dropping its
+/// sender. A failed deletion is logged. Stream termination does not certify
+/// that the remote registration was removed.
 ///
 /// ## See also
 ///
@@ -188,13 +206,8 @@ where
     R: Requester + Send + 'static,
     <R as Requester>::DeleteWebhook: Send,
 {
-    // The high-level `axum()` path keeps the plain receiver stream:
-    // its EOF is produced by the spawned server's graceful shutdown
-    // (after the delete-webhook future), which existing lifecycle
-    // tests pin. Stop-aware termination is for the caller-served
-    // routers (`axum_no_setup` / `axum_to_router` without graceful
-    // shutdown wiring), where nothing else would ever close the
-    // sender and Dispatcher shutdown would hang (hunt candidate 1).
+    // The spawned server owns the sender through graceful shutdown,
+    // including the delete_webhook attempt.
     let (mut update_listener, stop_flag, app) =
         axum_to_router_inner(bot, options, capacity, false, allowed_updates).await?;
     let stop_token = update_listener.stop_token();
@@ -257,6 +270,10 @@ where
 /// `delete_webhook`. If you attach it via `with_graceful_shutdown`, await
 /// the server task to completion rather than aborting it when dispatch ends;
 /// aborting the server can cancel the deletion.
+///
+/// If all router copies and in-flight handlers are dropped, the stream
+/// also ends after draining the queue. This alone does not request remote
+/// deletion. Signal stop explicitly and drive the stop future for cleanup.
 ///
 /// ## Panics
 ///
@@ -371,6 +388,15 @@ where
 /// Webhook implementation based on the [mod@axum] framework that doesn't
 /// perform any setup work.
 ///
+/// Prefer [`try_axum_no_setup`] when registering a webhook manually: it
+/// requires a valid secret token before constructing the router. This legacy
+/// constructor permits an unset secret for compatibility with callers that
+/// authenticate requests externally. That configuration does not authenticate
+/// requests in this webhook router and must not be exposed directly.
+///
+/// Once all router copies and in-flight handlers are gone, the listener
+/// drains previously accepted updates and ends even without a stop signal.
+///
 /// ## Composing with an application router
 ///
 /// The webhook router has no remaining state requirements. Supply its unit
@@ -380,7 +406,7 @@ where
 ///
 /// ```
 /// use axum::{extract::State, routing::get, Router};
-/// use telorite::update_listeners::webhooks::{axum_no_setup, Options};
+/// use telorite::update_listeners::webhooks::{try_axum_no_setup, Options};
 ///
 /// #[derive(Clone)]
 /// struct AppState {
@@ -398,9 +424,10 @@ where
 ///     certificate: None,
 ///     max_connections: None,
 ///     drop_pending_updates: false,
-///     secret_token: None,
+///     // Use the same secret as the manually registered webhook.
+///     secret_token: Some("fixture-webhook-secret".into()),
 /// };
-/// let (_listener, _stop, webhook_router) = axum_no_setup(options);
+/// let (_listener, _stop, webhook_router) = try_axum_no_setup(options).unwrap();
 /// let app: Router<AppState> = Router::new()
 ///     .route("/health", get(health))
 ///     .merge(webhook_router.with_state::<AppState>(()));
@@ -447,7 +474,77 @@ pub fn axum_no_setup_with_queue_capacity(
     options: Options,
     capacity: usize,
 ) -> (impl UpdateListener<Err = Infallible>, impl Future<Output = ()>, axum::Router) {
+    match options.secret_token.as_deref() {
+        None => log::warn!(
+            "Manual webhook router has no secret token; configure external authentication or use \
+             try_axum_no_setup"
+        ),
+        Some(secret) if super::check_secret(secret.as_bytes()).is_err() => log::warn!(
+            "Manual webhook router has invalid secret configuration; use try_axum_no_setup"
+        ),
+        Some(_) => {}
+    }
     axum_no_setup_inner(options, capacity, true)
+}
+
+/// Invalid configuration for an authenticated manual webhook router.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ManualWebhookConfigError {
+    /// A manually registered webhook must provide its matching secret.
+    #[error("manual webhook secret token is required")]
+    MissingSecretToken,
+    /// The secret must satisfy the Telegram Bot API token format.
+    #[error("manual webhook secret token is invalid")]
+    InvalidSecretToken,
+    /// The queue capacity is outside the supported range.
+    #[error("manual webhook queue capacity is invalid")]
+    InvalidQueueCapacity,
+}
+
+/// Constructs a manual webhook router requiring a valid Telegram secret token.
+///
+/// Register the webhook separately with the same secret. No network request
+/// is made by this constructor; invalid configuration returns an error before
+/// any router or listener is constructed. The request body is bounded to
+/// 2 MiB, matching Axum's default string-extractor limit. See [`axum_no_setup`]
+/// for delivery and stop semantics and
+/// [`try_axum_no_setup_with_queue_capacity`] for a custom queue capacity.
+///
+/// # Panics
+/// Panics if Axum rejects the configured route.
+pub fn try_axum_no_setup(
+    options: Options,
+) -> Result<
+    (impl UpdateListener<Err = Infallible>, impl Future<Output = ()>, axum::Router),
+    ManualWebhookConfigError,
+> {
+    try_axum_no_setup_with_queue_capacity(options, DEFAULT_QUEUE_CAPACITY)
+}
+
+/// Like [`try_axum_no_setup`], with an explicit bounded queue capacity.
+///
+/// # Panics
+/// Panics if Axum rejects the configured route.
+pub fn try_axum_no_setup_with_queue_capacity(
+    options: Options,
+    capacity: usize,
+) -> Result<
+    (impl UpdateListener<Err = Infallible>, impl Future<Output = ()>, axum::Router),
+    ManualWebhookConfigError,
+> {
+    let secret =
+        options.secret_token.as_deref().ok_or(ManualWebhookConfigError::MissingSecretToken)?;
+    super::check_secret(secret.as_bytes())
+        .map_err(|_| ManualWebhookConfigError::InvalidSecretToken)?;
+    if !(1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&capacity) {
+        return Err(ManualWebhookConfigError::InvalidQueueCapacity);
+    }
+    let (listener, stop, router) = axum_no_setup_inner(options, capacity, true);
+    // Pin the existing Axum String-extractor default for this new strict
+    // constructor only; retain legacy router behavior for current callers.
+    let router = router.layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024));
+    Ok((listener, stop, router))
 }
 
 fn axum_no_setup_inner(
@@ -467,25 +564,19 @@ fn axum_no_setup_inner(
     let (tx, rx): (UpdateSender, _) = mpsc::channel(capacity);
 
     async fn telegram_request(
-        State(WebhookState { secret, flag, mut tx }): State<WebhookState>,
+        State(WebhookState { secret, flag, tx }): State<WebhookState>,
         secret_header: XTelegramBotApiSecretToken,
         input: String,
     ) -> impl IntoResponse {
-        // FIXME: use constant time comparison here
-        if secret_header.0.as_deref() != secret.as_deref().map(str::as_bytes) {
+        if !webhook_secret_matches(secret_header.0.as_deref(), secret.as_deref()) {
             return StatusCode::UNAUTHORIZED;
         }
 
-        let tx = match tx.get() {
-            None => return StatusCode::SERVICE_UNAVAILABLE,
-            // Do not process updates after `.stop()` is called even if the server is still
-            // running (useful for when you need to stop the bot but can't stop the server).
-            _ if flag.is_stopped() => {
-                tx.close();
-                return StatusCode::SERVICE_UNAVAILABLE;
-            }
-            Some(tx) => tx,
-        };
+        // A rejected request must not close the server's sender while
+        // graceful shutdown is still waiting for delete_webhook.
+        if flag.is_stopped() {
+            return StatusCode::SERVICE_UNAVAILABLE;
+        }
 
         let update = match serde_json::from_str::<Update>(&input) {
             Ok(mut update) => {
@@ -531,21 +622,15 @@ fn axum_no_setup_inner(
 
     let (stop_token, stop_flag) = mk_stop_token();
 
-    let closable_tx = ClosableSender::new(tx);
     let app = axum::Router::new()
         .route(&options.path, post(telegram_request))
         .layer(TraceLayer::new_for_http())
-        .with_state(WebhookState {
-            tx: closable_tx.clone(),
-            flag: stop_flag.clone(),
-            secret: options.secret_token,
-        });
+        .with_state(WebhookState { tx, flag: stop_flag.clone(), secret: options.secret_token });
 
     let stream = if terminate_on_stop {
         WebhookStream::StopAware(StopAwareReceiverStream {
             inner: ReceiverStream::new(rx),
             flag: stop_flag.clone(),
-            sender: closable_tx,
         })
     } else {
         WebhookStream::Plain(ReceiverStream::new(rx))
@@ -593,48 +678,18 @@ fn restore_raw_update(update: &mut Update, input: &str) {
 }
 
 type UpdateSender = mpsc::Sender<Result<Update, std::convert::Infallible>>;
-type UpdateCSender = ClosableSender<Result<Update, std::convert::Infallible>>;
 
 #[derive(Clone)]
 struct WebhookState {
-    tx: UpdateCSender,
+    tx: UpdateSender,
     flag: StopFlag,
     secret: Option<String>,
 }
 
-/// A terrible workaround to drop axum extension
-struct ClosableSender<T> {
-    origin: std::sync::Arc<std::sync::RwLock<Option<mpsc::Sender<T>>>>,
-}
-
-impl<T> Clone for ClosableSender<T> {
-    fn clone(&self) -> Self {
-        Self { origin: self.origin.clone() }
-    }
-}
-
-impl<T> ClosableSender<T> {
-    fn new(sender: mpsc::Sender<T>) -> Self {
-        Self { origin: std::sync::Arc::new(std::sync::RwLock::new(Some(sender))) }
-    }
-
-    fn get(&self) -> Option<mpsc::Sender<T>> {
-        self.origin.read().unwrap().clone()
-    }
-
-    fn close(&mut self) {
-        self.origin.write().unwrap().take();
-    }
-}
-
-/// Update stream for caller-served routers (`axum_no_setup` /
-/// `axum_to_router`): when the stop token fires, the stream closes
-/// the sender side (mirroring the handler's post-stop close) and
-/// drains already-buffered updates before returning `None`, so
-/// Dispatcher shutdown completes without requiring a further POST
-/// to trigger the close (hunt candidate 1). The high-level `axum()`
-/// path uses the plain variant, whose EOF still comes from the
-/// spawned server's graceful shutdown (after delete-webhook).
+/// Only routers and live handlers own senders. A caller-served router
+/// can outlive its listener, so that receiver also closes on explicit
+/// stop and drains accepted updates. The managed server drops its own
+/// sender after graceful shutdown.
 enum WebhookStream {
     Plain(tokio_stream::wrappers::ReceiverStream<Result<Update, Infallible>>),
     StopAware(StopAwareReceiverStream),
@@ -643,7 +698,6 @@ enum WebhookStream {
 struct StopAwareReceiverStream {
     inner: tokio_stream::wrappers::ReceiverStream<Result<Update, Infallible>>,
     flag: StopFlag,
-    sender: ClosableSender<Result<Update, Infallible>>,
 }
 
 impl futures::Stream for WebhookStream {
@@ -669,7 +723,6 @@ impl futures::Stream for StopAwareReceiverStream {
     ) -> std::task::Poll<Option<Self::Item>> {
         let this = self.as_mut().get_mut();
         if this.flag.is_stopped() {
-            this.sender.close();
             this.inner.close();
             return std::pin::Pin::new(&mut this.inner).poll_next(cx);
         }
@@ -680,7 +733,6 @@ impl futures::Stream for StopAwareReceiverStream {
                     // Stop fired while parking: close and drain in the
                     // same poll so the stop wakeup is never lost.
                     std::task::Poll::Ready(()) => {
-                        this.sender.close();
                         this.inner.close();
                         std::pin::Pin::new(&mut this.inner).poll_next(cx)
                     }
@@ -720,6 +772,66 @@ impl<S> FromRequestParts<S> for XTelegramBotApiSecretToken {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webhook_secret_comparison_preserves_configuration_semantics() {
+        assert!(webhook_secret_matches(Some(b"fixture"), Some("fixture")));
+        assert!(!webhook_secret_matches(Some(b"fixture"), Some("another")));
+        assert!(!webhook_secret_matches(Some(b"fixture-long"), Some("fixture")));
+        assert!(!webhook_secret_matches(None, Some("fixture")));
+        assert!(!webhook_secret_matches(Some(b"fixture"), None));
+        assert!(webhook_secret_matches(None, None));
+    }
+
+    #[test]
+    fn strict_manual_webhook_validates_configuration_before_construction() {
+        let options = || {
+            Options::new(
+                "127.0.0.1:8080".parse().unwrap(),
+                "https://example.invalid/telegram".parse().unwrap(),
+            )
+        };
+        assert!(matches!(
+            try_axum_no_setup(options()),
+            Err(ManualWebhookConfigError::MissingSecretToken)
+        ));
+        for invalid in [String::new(), "fixture secret".into(), "a".repeat(257)] {
+            let mut configured = options();
+            configured.secret_token = Some(invalid);
+            assert!(matches!(
+                try_axum_no_setup(configured),
+                Err(ManualWebhookConfigError::InvalidSecretToken)
+            ));
+        }
+        assert!(matches!(
+            try_axum_no_setup_with_queue_capacity(options().secret_token("fixture".into()), 0),
+            Err(ManualWebhookConfigError::InvalidQueueCapacity)
+        ));
+        assert!(try_axum_no_setup(options().secret_token("fixture".into())).is_ok());
+    }
+
+    #[tokio::test]
+    async fn strict_manual_webhook_enforces_documented_body_boundary() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+
+        let options = Options::new(
+            "127.0.0.1:8080".parse().unwrap(),
+            "https://example.invalid/telegram".parse().unwrap(),
+        )
+        .secret_token("fixture".into());
+        let (_listener, _stop, router) = try_axum_no_setup(options).unwrap();
+        // In-process router only: the body is inert fixture text and no
+        // network request or update dispatch is performed.
+        let request = Request::builder()
+            .method("POST")
+            .uri("/telegram")
+            .header("X-Telegram-Bot-Api-Secret-Token", "fixture")
+            .body(Body::from(vec![b' '; 2 * 1024 * 1024 + 1]))
+            .unwrap();
+        let response = router.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
 
     #[tokio::test]
     async fn webhook_router_merges_with_application_state() {

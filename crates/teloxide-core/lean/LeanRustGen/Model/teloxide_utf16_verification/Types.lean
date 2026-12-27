@@ -46,6 +46,14 @@ inductive dispatcher_worker_owner.WorkerEnd where
 | Joined : dispatcher_worker_owner.WorkerEnd
 | Abandoned : dispatcher_worker_owner.WorkerEnd
 
+/-- [teloxide_utf16_verification::drafter_confirmation_policy::Confirmation]
+    Source: 'src/drafter_confirmation_policy.rs', lines 3:0-7:1 -/
+@[discriminant isize]
+inductive drafter_confirmation_policy.Confirmation where
+| Unknown : drafter_confirmation_policy.Confirmation
+| PayloadOnly : drafter_confirmation_policy.Confirmation
+| WithOutput : drafter_confirmation_policy.Confirmation
+
 /-- [teloxide_utf16_verification::drafter_preview_address_policy::PreviewAddress]
     Source: 'src/drafter_preview_address_policy.rs', lines 3:0-7:1 -/
 @[discriminant isize]
@@ -62,6 +70,42 @@ inductive ephemeral_address_policy.EphemeralSendMode where
 | EmptyParameters : ephemeral_address_policy.EphemeralSendMode
 | CallbackReply : ephemeral_address_policy.EphemeralSendMode
 | Receiver : ephemeral_address_policy.EphemeralSendMode
+
+/-- [teloxide_utf16_verification::event_ops_policy::MessageActor]
+    Source: 'src/event_ops_policy.rs', lines 16:0-24:1
+    Visibility: public -/
+@[discriminant isize]
+inductive event_ops_policy.MessageActor where
+| User : event_ops_policy.MessageActor
+| AnonymousViaSenderChat : event_ops_policy.MessageActor
+| None : event_ops_policy.MessageActor
+
+/-- [teloxide_utf16_verification::event_ops_policy::MemberTransition]
+    Source: 'src/event_ops_policy.rs', lines 51:0-58:1
+    Visibility: public -/
+@[discriminant isize]
+inductive event_ops_policy.MemberTransition where
+| None : event_ops_policy.MemberTransition
+| Joined : event_ops_policy.MemberTransition
+| Left : event_ops_policy.MemberTransition
+
+/-- [teloxide_utf16_verification::event_ops_policy::ReactionActor]
+    Source: 'src/event_ops_policy.rs', lines 81:0-89:1
+    Visibility: public -/
+@[discriminant isize]
+inductive event_ops_policy.ReactionActor where
+| Attributed : event_ops_policy.ReactionActor
+| ViaSenderChat : event_ops_policy.ReactionActor
+| AnonymousAggregate : event_ops_policy.ReactionActor
+
+/-- [teloxide_utf16_verification::event_ops_policy::FoldClass]
+    Source: 'src/event_ops_policy.rs', lines 112:0-119:1
+    Visibility: public -/
+@[discriminant isize]
+inductive event_ops_policy.FoldClass where
+| Letter : event_ops_policy.FoldClass
+| Mark : event_ops_policy.FoldClass
+| Other : event_ops_policy.FoldClass
 
 /-- [teloxide_utf16_verification::wire_policy::ActorShape]
     Source: 'src/wire_policy.rs', lines 3:0-7:1 -/

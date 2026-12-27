@@ -26,16 +26,19 @@ import Proofs.ChatPermissions
 import Proofs.CommandName
 import Proofs.HelpUsername
 import Proofs.PollingSubscription
+import Proofs.PollingAdmission
 import Proofs.RendererLiteralPolicy
 import Proofs.Percentage
 import Proofs.InaccessibleMessage
 import Proofs.TimestampFloor
 import Proofs.CacheInvalidation
+import Proofs.EventOpsPolicy
 import Proofs.InMemLeaseAdmission
 import Proofs.DispatcherWorker
 import Proofs.DurableObjectCas
 import Proofs.OutboundScheduler
 import Proofs.DrafterPreviewAddress
+import Proofs.DrafterConfirmation
 import Spec.RendererLiteral
 import Spec.NedoBotUnblock
 
@@ -48,18 +51,21 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Proofs.CommandName,
     `Spec.GetOrDefault, `Proofs.GetOrDefault, `Proofs.HelpUsername,
     `Spec.PollingSubscription, `Proofs.PollingSubscription,
+    `Spec.PollingAdmission, `Proofs.PollingAdmission,
     `Spec.RendererLiteral, `Proofs.RendererLiteralPolicy, `Proofs.Percentage, `Proofs.InaccessibleMessage, `Proofs.TimestampFloor,
     `Spec.CacheInvalidation, `Proofs.CacheInvalidation, `Proofs.InMemLeaseAdmission,
     `Spec.DispatcherWorker, `Proofs.DispatcherWorker,
     `Spec.DurableObjectCas, `Proofs.DurableObjectCas,
     `Spec.OutboundScheduler, `Proofs.OutboundScheduler,
     `Spec.DrafterPreviewAddress, `Proofs.DrafterPreviewAddress,
+    `Spec.DrafterConfirmation, `Proofs.DrafterConfirmation,
     `Spec.CommandRoute, `Proofs.CommandRoute,
     `Spec.OutboxHeartbeat, `Proofs.OutboxHeartbeat,
     `Spec.MultipartOccurrence, `Proofs.MultipartOccurrence,
     `Spec.DrafterTimerDeadline, `Proofs.DrafterTimerDeadline,
     `Proofs.UrlPrefix, `Proofs.ServerFailure,
-    `Spec.StorageVersionAdmission, `Proofs.StorageVersionAdmission]
+    `Spec.StorageVersionAdmission, `Proofs.StorageVersionAdmission,
+    `Spec.EventOpsPolicy, `Proofs.EventOpsPolicy]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -94,6 +100,14 @@ Python gate checks both sets so deleting an audit command cannot silently
 narrow coverage.
 -/
 
+#print axioms Teloxide.DrafterConfirmation.unknown_never_reused
+#print axioms Teloxide.DrafterConfirmation.payload_only_no_output
+#print axioms Teloxide.DrafterConfirmation.matching_response_reusable
+#print axioms teloxide_utf16_verification.model_drafter_confirmation.proof.refines
+#print axioms Teloxide.DrafterConfirmation.no_restore_on_unknown
+#print axioms Teloxide.DrafterConfirmation.no_restore_without_receipt
+#print axioms Teloxide.DrafterConfirmation.matching_receipt_survives_rejection
+#print axioms teloxide_utf16_verification.model_drafter_restore_on_rejection.proof.refines
 #print axioms Teloxide.DrafterPreviewAddress.ordinary_iff_unaddressed
 #print axioms Teloxide.DrafterPreviewAddress.business_diagnostic_wins
 #print axioms Teloxide.DrafterPreviewAddress.legacy_and_modern_rejected_without_business
@@ -187,6 +201,9 @@ narrow coverage.
 #print axioms teloxide_utf16_verification.model_select_input_content_shape.proof.refines
 #print axioms teloxide_utf16_verification.model_json_number_reconstruction.proof.refines
 #print axioms teloxide_utf16_verification.model_discriminator_slot.proof.refines
+#print axioms Teloxide.UpdatePolicy.webhook_last_producer_drain
+#print axioms Teloxide.UpdatePolicy.webhook_server_retains_sender
+#print axioms Teloxide.UpdatePolicy.webhook_stop_drain
 #print axioms teloxide_utf16_verification.model_update_id_may_be_set.proof.refines
 #print axioms teloxide_utf16_verification.model_observe_update_id.proof.refines
 #print axioms teloxide_utf16_verification.model_update_id_value.proof.refines
@@ -243,6 +260,25 @@ run_cmd do
 #print axioms Teloxide.PollingSubscription.drop_rejection_rearms
 #print axioms Teloxide.PollingSubscription.ordinary_request_preserves_drop_permission
 #print axioms teloxide_utf16_verification.model_polling_drop_attempt.proof.refines
+#print axioms Teloxide.PollingAdmission.failed_absorbing
+#print axioms Teloxide.PollingAdmission.invalid_batch_absorbing
+#print axioms Teloxide.PollingAdmission.dropped_pending_refuses
+#print axioms Teloxide.PollingAdmission.interrupted_poll_refuses
+#print axioms Teloxide.PollingAdmission.fresh_idle_allows
+#print axioms Teloxide.PollingAdmission.unconfirmed_preserves
+#print axioms Teloxide.PollingAdmission.confirmed_advances
+#print axioms Teloxide.PollingAdmission.strict_acceptance
+#print axioms Teloxide.PollingAdmission.ack_exact
+#print axioms Teloxide.PollingAdmission.non_idle_no_ack
+#print axioms Teloxide.PollingAdmission.unconfirmed_cannot_raise_ack
+#print axioms Teloxide.PollingAdmission.unconfirmed_suffix_preserves
+#print axioms Teloxide.PollingAdmission.ordered_first
+#print axioms Teloxide.PollingAdmission.ordered_every_offset_after
+#print axioms teloxide_utf16_verification.model_polling_admission_event.proof.refines
+#print axioms teloxide_utf16_verification.model_polling_admission_continue.proof.refines
+#print axioms teloxide_utf16_verification.model_polling_admission_order.proof.refines
+#print axioms teloxide_utf16_verification.model_polling_admission_offset.proof.refines
+#print axioms teloxide_utf16_verification.model_polling_admission_ack.proof.refines
 
 #print axioms teloxide_utf16_verification.model_renderer_markdown_reserved.proof.refines
 #print axioms teloxide_utf16_verification.model_renderer_html_escape_kind.proof.refines
@@ -282,6 +318,9 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_command_route_step.proof.refines
 
 #print axioms teloxide_utf16_verification.model_outbox_heartbeat.proof.refines
+#print axioms teloxide_utf16_verification.model_outbox_terminal_outcome.proof.refines
+#print axioms teloxide_utf16_verification.model_outbox_executor_admission.proof.refines
+#print axioms Teloxide.OutboxHeartbeat.executor_admission_requires_fresh_fence
 #print axioms Teloxide.MultipartOccurrence.keeps_iff_capacity_and_new
 #print axioms Teloxide.MultipartOccurrence.collision_rebinds
 #print axioms Teloxide.MultipartOccurrence.overflow_rebinds
@@ -300,3 +339,18 @@ run_cmd do
 
 #print axioms teloxide_utf16_verification.floor_signed_split
 #print axioms teloxide_utf16_verification.model_timestamp_floor.proof.refines
+#print axioms Teloxide.EventOpsPolicy.messageActor_user_iff
+#print axioms Teloxide.EventOpsPolicy.messageActor_senderChat_iff
+#print axioms Teloxide.EventOpsPolicy.messageTargetObservable_iff
+#print axioms Teloxide.EventOpsPolicy.reactionActor_aggregate_is_anonymous
+#print axioms Teloxide.EventOpsPolicy.foldKeeps_mark_needs_base
+#print axioms teloxide_utf16_verification.model_message_actor.proof.refines
+#print axioms teloxide_utf16_verification.model_message_target_observable.proof.refines
+#print axioms teloxide_utf16_verification.model_member_transition.proof.refines
+#print axioms teloxide_utf16_verification.model_member_kind_present.proof.refines
+#print axioms teloxide_utf16_verification.model_reaction_actor.proof.refines
+#print axioms teloxide_utf16_verification.model_fold_keeps.proof.refines
+#print axioms teloxide_utf16_verification.model_fold_base_after.proof.refines
+#print axioms Teloxide.OutboundScheduler.scoped_wait_preserves_release
+#print axioms teloxide_utf16_verification.model_outbound_reuse_ticket.proof.refines
+#print axioms teloxide_utf16_verification.model_outbound_capacity_fits.proof.refines

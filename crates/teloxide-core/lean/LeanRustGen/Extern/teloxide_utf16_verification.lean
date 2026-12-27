@@ -137,6 +137,12 @@ def teloxide_utf16_verification.model_outbound_retire_lane.rs : type_of% @teloxi
 @[extern "rs:crate::model_outbound_retire_window(_)"]
 def teloxide_utf16_verification.model_outbound_retire_window.rs : type_of% @teloxide_utf16_verification.model_outbound_retire_window := @teloxide_utf16_verification.model_outbound_retire_window
 
+@[extern "rs:crate::model_outbound_reuse_ticket(_,_)"]
+def teloxide_utf16_verification.model_outbound_reuse_ticket.rs : type_of% @teloxide_utf16_verification.model_outbound_reuse_ticket := @teloxide_utf16_verification.model_outbound_reuse_ticket
+
+@[extern "rs:crate::model_outbound_capacity_fits(_,_)"]
+def teloxide_utf16_verification.model_outbound_capacity_fits.rs : type_of% @teloxide_utf16_verification.model_outbound_capacity_fits := @teloxide_utf16_verification.model_outbound_capacity_fits
+
 @[extern "rs:crate::model_drafter_preview_address(_,_,_,_)"]
 def teloxide_utf16_verification.model_drafter_preview_address.rs : type_of% @teloxide_utf16_verification.model_drafter_preview_address := @teloxide_utf16_verification.model_drafter_preview_address
 
@@ -148,6 +154,12 @@ def teloxide_utf16_verification.model_game_score_admission.rs : type_of% @teloxi
 
 @[extern "rs:crate::model_outbox_heartbeat(_,_)"]
 def teloxide_utf16_verification.model_outbox_heartbeat.rs : type_of% @teloxide_utf16_verification.model_outbox_heartbeat := @teloxide_utf16_verification.model_outbox_heartbeat
+
+@[extern "rs:crate::model_outbox_terminal_outcome(_,_)"]
+def teloxide_utf16_verification.model_outbox_terminal_outcome.rs : type_of% @teloxide_utf16_verification.model_outbox_terminal_outcome := @teloxide_utf16_verification.model_outbox_terminal_outcome
+
+@[extern "rs:crate::model_outbox_executor_admission(_,_,_)"]
+def teloxide_utf16_verification.model_outbox_executor_admission.rs : type_of% @teloxide_utf16_verification.model_outbox_executor_admission := @teloxide_utf16_verification.model_outbox_executor_admission
 
 @[extern "rs:crate::model_drafter_timer_deadline(_,_,_)"]
 def teloxide_utf16_verification.model_drafter_timer_deadline.rs : type_of% @teloxide_utf16_verification.model_drafter_timer_deadline := @teloxide_utf16_verification.model_drafter_timer_deadline
@@ -163,3 +175,45 @@ def teloxide_utf16_verification.model_storage_version_admission.rs : type_of% @t
 
 @[extern "rs:crate::model_timestamp_floor(_,_)"]
 def teloxide_utf16_verification.model_timestamp_floor.rs : type_of% @teloxide_utf16_verification.model_timestamp_floor := @teloxide_utf16_verification.model_timestamp_floor
+
+@[extern "rs:crate::model_message_actor(_,_)"]
+def teloxide_utf16_verification.model_message_actor.rs : type_of% @teloxide_utf16_verification.model_message_actor := @teloxide_utf16_verification.model_message_actor
+
+@[extern "rs:crate::model_message_target_observable(_,_)"]
+def teloxide_utf16_verification.model_message_target_observable.rs : type_of% @teloxide_utf16_verification.model_message_target_observable := @teloxide_utf16_verification.model_message_target_observable
+
+@[extern "rs:crate::model_member_transition(_,_)"]
+def teloxide_utf16_verification.model_member_transition.rs : type_of% @teloxide_utf16_verification.model_member_transition := @teloxide_utf16_verification.model_member_transition
+
+@[extern "rs:crate::model_member_kind_present(_,_)"]
+def teloxide_utf16_verification.model_member_kind_present.rs : type_of% @teloxide_utf16_verification.model_member_kind_present := @teloxide_utf16_verification.model_member_kind_present
+
+@[extern "rs:crate::model_reaction_actor(_,_,_)"]
+def teloxide_utf16_verification.model_reaction_actor.rs : type_of% @teloxide_utf16_verification.model_reaction_actor := @teloxide_utf16_verification.model_reaction_actor
+
+@[extern "rs:crate::model_fold_keeps(_,_)"]
+def teloxide_utf16_verification.model_fold_keeps.rs : type_of% @teloxide_utf16_verification.model_fold_keeps := @teloxide_utf16_verification.model_fold_keeps
+
+@[extern "rs:crate::model_fold_base_after(_,_)"]
+def teloxide_utf16_verification.model_fold_base_after.rs : type_of% @teloxide_utf16_verification.model_fold_base_after := @teloxide_utf16_verification.model_fold_base_after
+
+@[extern "rs:crate::model_polling_admission_event(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_event.rs : type_of% @teloxide_utf16_verification.model_polling_admission_event := @teloxide_utf16_verification.model_polling_admission_event
+
+@[extern "rs:crate::model_polling_admission_continue(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_continue.rs : type_of% @teloxide_utf16_verification.model_polling_admission_continue := @teloxide_utf16_verification.model_polling_admission_continue
+
+@[extern "rs:crate::model_polling_admission_order(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_order.rs : type_of% @teloxide_utf16_verification.model_polling_admission_order := @teloxide_utf16_verification.model_polling_admission_order
+
+@[extern "rs:crate::model_polling_admission_offset(_,_,_)"]
+def teloxide_utf16_verification.model_polling_admission_offset.rs : type_of% @teloxide_utf16_verification.model_polling_admission_offset := @teloxide_utf16_verification.model_polling_admission_offset
+
+@[extern "rs:crate::model_polling_admission_ack(_,_)"]
+def teloxide_utf16_verification.model_polling_admission_ack.rs : type_of% @teloxide_utf16_verification.model_polling_admission_ack := @teloxide_utf16_verification.model_polling_admission_ack
+
+@[extern "rs:crate::model_drafter_confirmation(_,_)"]
+def teloxide_utf16_verification.model_drafter_confirmation.rs : type_of% @teloxide_utf16_verification.model_drafter_confirmation := @teloxide_utf16_verification.model_drafter_confirmation
+
+@[extern "rs:crate::model_drafter_restore_on_rejection(_,_)"]
+def teloxide_utf16_verification.model_drafter_restore_on_rejection.rs : type_of% @teloxide_utf16_verification.model_drafter_restore_on_rejection := @teloxide_utf16_verification.model_drafter_restore_on_rejection

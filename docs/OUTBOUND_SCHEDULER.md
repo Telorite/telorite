@@ -32,10 +32,48 @@ controls liveness and is refreshed by the heartbeat. The worker keeps a
 heartbeat from the initial scheduler acquire through `begin_attempt`, the
 executor future, permit completion and the final store mutation. Every store
 mutation is checked against the current lease liveness using the same fence
-token, so renewal cannot invalidate an operation already in flight. A lease
-can therefore outlive a
-slow rate-limit wait or a slow provider call without allowing a second worker
-to reclaim the record while the first worker is still active.
+token, so renewal cannot invalidate an operation already in flight.
+The worker polls the operation and renewal concurrently, including when both need the same connection. If
+the operation finishes first, the pending renewal can be dropped. A store
+must tolerate cancellation and enforce monotonic expiry under the same fence. Heartbeat deadlines
+are anchored at the start of the corresponding claim or renewal request,
+not at acknowledgement time; an overdue timer is polled immediately.
+A claim acknowledgement must name the requesting worker, and renewal must
+preserve both original fence components. The runtime refuses inconsistent
+acknowledgements before scheduling or publishing a replacement lease, so
+later store operations cannot use a foreign response.
+
+A successful `complete`, `fail` or `reschedule` retires the lease and can race
+a renewal. On renewal failure the worker allows the original write to return
+its result within the remaining known lease time, capped at one lease period.
+A missing reply leaves the renewal error visible. The worker never reissues
+the write to resolve an ambiguous result.
+
+Before executor invocation a dropped worker or failed `begin_attempt` returns
+the scheduler grant as `NoRequest`. This cannot undo a durable attempt counter
+already incremented by the store. If the begin acknowledgement outlives the
+last known lease snapshot, the worker renews once before invocation.
+The worker additionally bounds execution by elapsed monotonic time since
+requesting the last acknowledged claim or renewal (the lease duration, not
+the time since its reply). If that conservative bound expires, it attempts
+the same bounded revalidation even if the wall deadline still appears live.
+Every renewal, including periodic heartbeats during scheduler admission,
+`begin_attempt`, executor and terminal storage operations, is bounded by one
+lease duration measured from request initiation. Missing acknowledgement
+returns a worker error, not a successful processed count. Cancellation does
+not undo a possibly committed store mutation; after executor admission the
+scheduler charge and delivery uncertainty remain. A
+successful renewal reply can also arrive after its own expiry: the worker
+checks the acknowledged fence, wall deadline and local elapsed bound again,
+refuses an invalid reply
+with `InvalidLeaseDuration`, and returns the unused grant. There is no
+additional await between this local admission and invocation. This check is
+not an atomic fence on the external provider; the store and worker must use
+the same wall-clock domain, and elapsed time, process suspension, clock
+adjustments (including forward-and-back jumps within one lease period) or a
+previously invoked effect can still make delivery ambiguous.
+After invocation a cancellation may have external effects and retains the
+charge.
 
 `claim_count` measures lease claims for operational diagnostics. It saturates at
 `u32::MAX`, which means that many claims or more. `attempt`
@@ -151,6 +189,12 @@ stale key in the heap.
 
 ## Ordering lanes
 
+A scheduled request and its lane must share a queue. Both `send` and
+`send_ref` reject a mismatched lane with `OutboundAcquireError::ForeignLane`
+before starting the transport. An Outbox worker configured with a foreign
+lane logs the error at construction and claims zero records. The durable
+requests remain available for a correctly configured worker.
+
 Both lane modes preserve strict FIFO in enqueue order, **independent of
 priority and `not_before`**: a later Critical job can never overtake an
 earlier Normal head, and a delayed head blocks the whole lane. `Serial`
@@ -194,8 +238,10 @@ active, every consumer of the window is parked in the reservation queue, so
 a stream of lighter jobs cannot keep the window full forever and starve the
 blocked candidate. A held global window stops the whole downstream drain
 (conservative); a held chat window stops only that chat. When the hold
-expires, the blocked candidate is granted first and the hold is re-armed
-for the next parked candidate. Ownership can remain with the current
+expires, admission rechecks every constraint. A longer chat, class or
+resource pause cannot extend a shorter global reservation. An eligible
+owner proceeds and the hold is re-armed for the next parked candidate.
+Ownership can remain with the current
 live ordering lane, but after that lane has fully drained and been
 retired, a new lane with the same key does not inherit the reservation's
 owner exemption. Older parked work retains its existing hold. Once the
@@ -253,6 +299,8 @@ tick is due immediately (audit B3-D01).
   **and its scheduling age** (`ready_at`) for ready -> ready replacements
   only; any transition out of delayed starts aging at the moment the job
   actually becomes ready.
+- A parked ready replacement with unchanged priority keeps its exact
+  reservation ticket. A changed priority or delay requires fresh arbitration.
 - The old `JobId` is invalidated: a late `cancel(old_id)` is a no-op.
 - `EnqueueOutcome { job, superseded }` reports the superseded id; its waiter
   must be completed with `Superseded` — never silently dropped,
@@ -279,6 +327,12 @@ is linear in the number of ticks. The
 `mass_grant_of_promoted_delayed_jobs_stays_linear` ignored stress tests
 (50k jobs at capacity 1 over 50k ticks; 100k promoted jobs) guard against
 quadratic regressions.
+
+Idle chat ledgers are swept only once the earliest possible retirement
+time is reached. The sweep still visits all chat ledgers when due. Refunds
+check the affected ledger immediately and changes to limits invalidate the
+cached bound. A parked replacement may search its reservation queue for
+the old ticket. These operations are linear in the affected collection.
 
 ## Actor
 
@@ -495,26 +549,18 @@ Key restrictions of the slice:
   `MESSAGE_MUTATION`, `CHAT_ACTION`, `OTHER`); the taxonomy will be
   refined during the `Throttle` migration.
 
-Actor note (Actor ordering note): causal ordering of completions is
-guaranteed by two mechanisms instead of a channel bias:
+The actor drains up to 64 lifecycle commands before admission of waiting
+jobs. When it receives an enqueue, it snapshots the number of outstanding
+lifecycle commands and processes that finite prefix before accepting the
+enqueue. This includes a completion sent before the acquire even when it
+was deeper than one batch. Later producers cannot extend this prefix.
+Processing it costs time proportional to the backlog at receipt.
 
-1. **Bounded lifecycle drain**: before the fair `select!`, the actor drains
-   up to `LIFECYCLE_DRAIN_BATCH` (64) already-arrived lifecycle commands.
-   Both sends are synchronous, so a completion sent before a subsequent
-   acquire from the same caller is in its channel first and is applied by
-   the drain before the acquire is even considered.
-2. **Per-request completion barrier**: the adaptor uses
-   `OutboundPermit::complete_and_await`, which waits until the actor
-   applied the outcome. The scheduled future does not resolve before the
-   penalty is registered, so a caller that awaits the request result and
-   then acquires again is ordered deterministically.
-
-A strict `biased` select was rejected: the public handle exposes
-`penalize`/`snapshot`/`limits` with no admission, so an absolute lifecycle
-priority would let a busy lifecycle producer starve the enqueue ingress.
-The bounded drain keeps the causal ordering for same-caller sequences
-while the fair `select!` guarantees enqueue progress under any lifecycle
-load.
+The adaptor also uses `OutboundPermit::complete_and_await` to acknowledge
+the outcome before returning the request result. A plain `complete` does
+not wait for the actor to apply its outcome. Standalone `penalize` uses
+the caller's timestamp just like a permit reporting `RetryAfter`. A busy
+actor cannot restart a penalty that has already elapsed.
 
 ## Payload classification
 

@@ -1128,6 +1128,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn review_sqlite_renew_after_writer_wait() {
+        let path = temp_db_path("review-renew");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        let k = key("jobs", "writer-wait");
+        let ttl = Duration::from_millis(150);
+        let lease = storage.acquire(k.clone(), ttl).await.unwrap().unwrap();
+        let writer = storage.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        let mut pending = storage.renew(&lease, Duration::from_secs(10));
+        assert!(futures::poll!(&mut pending).is_pending());
+        assert!(Instant::now() < lease.expires_at());
+        tokio::time::sleep(ttl * 2).await;
+        assert!(Instant::now() > lease.expires_at());
+        writer.rollback().await.unwrap();
+        let renewed = pending.await.unwrap();
+        let next = storage.acquire(k, ttl).await.unwrap();
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            !renewed && next.is_some(),
+            "expired during writer wait, renewed: {renewed}, new owner admitted: {}",
+            next.is_some()
+        );
+    }
+
+    #[tokio::test]
     async fn sqlite_lease_ttl_starts_after_writer_wait() {
         use std::{future::poll_fn, task::Poll};
 

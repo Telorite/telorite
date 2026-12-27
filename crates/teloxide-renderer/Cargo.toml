@@ -1,6 +1,6 @@
 [package]
 name = "telorite-renderer"
-version = "0.1.0"
+version = "0.1.1"
 description = "Rich-text rendering (HTML and Markdown) for Telegram message entities"
 
 rust-version.workspace = true
@@ -9,6 +9,8 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[package.metadata.release]
+tag-prefix = "renderer-"
 
 [features]
 rich-text-projection = []
@@ -18,7 +20,7 @@ name = "teloxide_renderer"
 
 [dependencies]
 # Keep workspace paths for local builds and versions for crates.io publishing.
-teloxide-core = { package = "telorite-core", path = "../teloxide-core", version = "0.17.0-rc.3", default-features = false }
+teloxide-core = { package = "telorite-core", path = "../teloxide-core", version = "0.17.0", default-features = false }
 teloxide-url = { package = "telorite-url", path = "../teloxide-url", version = "0.1.0" }
 
 [dev-dependencies]

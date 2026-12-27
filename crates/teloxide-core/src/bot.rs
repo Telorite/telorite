@@ -77,11 +77,19 @@ const TELOXIDE_API_URL: &str = "TELOXIDE_API_URL";
 /// [`Arc`]: std::sync::Arc
 /// [Telegram Bot API]: https://core.telegram.org/bots/api
 #[must_use]
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Bot {
     token: Arc<str>,
     api_url: Arc<reqwest::Url>,
     client: Client,
+}
+
+impl std::fmt::Debug for Bot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // URLs may contain credentials anywhere, and a custom client may
+        // contain sensitive configuration. Do not delegate Debug to either.
+        f.debug_struct("Bot").finish_non_exhaustive()
+    }
 }
 
 /// Constructors
@@ -386,6 +394,31 @@ fn get_env(env: &'static str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bot_debug_omits_sensitive_configuration() {
+        let token = "fixture-token-value";
+        let url = reqwest::Url::parse(
+            "https://fixture-user:fixture-password@example.invalid/fixture-path?fixture-query=fixture-value#fixture-fragment",
+        )
+        .unwrap();
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            "x-fixture-header",
+            reqwest::header::HeaderValue::from_static("fixture-header-value"),
+        );
+        let client = Client::builder().default_headers(headers).build().unwrap();
+        let bot = Bot::with_client(token, client).set_api_url(url.clone());
+
+        for debug in [format!("{bot:?}"), format!("{bot:#?}"), format!("{:?}", bot.clone())] {
+            assert!(debug.contains("Bot"));
+            assert!(!debug.contains("fixture-"));
+            assert!(!debug.contains("example.invalid"));
+        }
+        // Debug must not alter the request configuration.
+        assert_eq!(bot.token(), token);
+        assert_eq!(bot.api_url(), url);
+    }
 
     #[tokio::test]
     async fn serialization_failure_reports_serialization_error() {

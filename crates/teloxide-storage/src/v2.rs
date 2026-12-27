@@ -43,8 +43,8 @@ use crate::version_admission_policy::admit_version;
     feature = "sqlite-storage-rustls",
     feature = "postgres-storage-nativetls",
     feature = "postgres-storage-rustls",
-    feature = "redis-storage",
-    feature = "turso-storage"
+    feature = "turso-storage",
+    all(feature = "cloudflare-sqlite-storage", target_os = "emscripten")
 ))]
 pub(crate) fn now_unix_ms() -> i64 {
     std::time::SystemTime::now()
@@ -58,7 +58,8 @@ pub(crate) fn now_unix_ms() -> i64 {
     feature = "postgres-storage-nativetls",
     feature = "postgres-storage-rustls",
     feature = "redis-storage",
-    feature = "turso-storage"
+    feature = "turso-storage",
+    all(feature = "cloudflare-sqlite-storage", target_os = "emscripten")
 ))]
 pub(crate) fn deadline_unix_ms(now_ms: i64, ttl: Duration) -> Result<i64, StorageError> {
     // Storage only has millisecond resolution. Keep zero immediate, but
@@ -76,7 +77,8 @@ pub(crate) fn deadline_unix_ms(now_ms: i64, ttl: Duration) -> Result<i64, Storag
     feature = "postgres-storage-nativetls",
     feature = "postgres-storage-rustls",
     feature = "redis-storage",
-    feature = "turso-storage"
+    feature = "turso-storage",
+    all(feature = "cloudflare-sqlite-storage", target_os = "emscripten")
 ))]
 #[test]
 fn persisted_lease_deadline_rounds_up_and_rejects_unrepresentable_values() {
@@ -225,14 +227,6 @@ impl TxVersions {
         if newly_registered {
             self.writes.lock().unwrap().remove(key);
         }
-    }
-
-    /// Call only after operation admission has closed and all already-admitted
-    /// operations have finished. The state owns the first reference; only an
-    /// already-issued version can retain another. No new issuer can appear.
-    #[cfg(any(feature = "postgres-storage-nativetls", feature = "postgres-storage-rustls"))]
-    pub(crate) fn has_live_provisional_version(&self) -> bool {
-        Arc::strong_count(&self.committed) > 1
     }
 
     fn marker_for(&self, key: &ScopedKey) -> Option<Arc<AtomicBool>> {
@@ -513,6 +507,9 @@ impl Lease {
         self.fencing
     }
 
+    /// Local deadline of this acquisition. A successful renewal does not
+    /// mutate this handle, and an acknowledgement can arrive late. Check
+    /// freshness before work and use the fencing token at the effect boundary.
     pub fn expires_at(&self) -> Instant {
         self.deadline
     }

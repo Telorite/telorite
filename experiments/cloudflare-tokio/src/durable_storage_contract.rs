@@ -1,15 +1,21 @@
 //! Synthetic local fixture for the actual Storage V2 adapter. Do not deploy.
-use std::sync::{Mutex, OnceLock};
+use std::{
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
 use teloxide_storage::{
     v2::{
-        Capabilities, ConditionalOutcome, InMemKvStorage, InsertOutcome, KvStorage, LeaseStorage,
-        Observed, Scope, ScopedKey, StorageError, Transaction, TransactionalStorage, Version,
-        VersionedStorage,
+        Capabilities, ConditionalOutcome, InMemKvStorage, InsertOutcome, KvStorage, Lease,
+        LeaseStorage, Observed, Scope, ScopedKey, StorageError, Transaction, TransactionalStorage,
+        Version, VersionedStorage,
     },
     DurableObjectSqliteStorage,
 };
-use worker::{durable_object, DurableObject, Env, Error, Method, Request, Response, Result, State};
+use worker::{
+    durable_object, DurableObject, Env, Error, Method, Request, Response, Result, SqlStorageValue,
+    State,
+};
 
 const PAYLOAD: &[u8] = &[0, 128, 255, 42];
 
@@ -27,6 +33,22 @@ impl DurableObject for DurableStorageContract {
 
     async fn fetch(&self, req: Request) -> Result<Response> {
         if self.storage.get().is_none() {
+            if req.path() == "/probe/durable-storage/contract" {
+                // Simulate an existing 0.21.0 CAS-only object before opening
+                // the new additive leases table. No table or row is replaced.
+                let sql = self.state.storage().sql();
+                sql.exec(
+                    "CREATE TABLE IF NOT EXISTS teloxide_storage_v2 (scope TEXT NOT NULL, \
+                     entry_key TEXT NOT NULL, value BLOB, revision INTEGER NOT NULL CHECK \
+                     (revision > 0), PRIMARY KEY (scope, entry_key)) STRICT",
+                    None,
+                )?;
+                sql.exec(
+                    "INSERT OR IGNORE INTO teloxide_storage_v2 VALUES ('contract', 'legacy', \
+                     X'2A', 7)",
+                    None,
+                )?;
+            }
             let storage =
                 DurableObjectSqliteStorage::open(self.state.storage().sql()).map_err(failure)?;
             let _ = self.storage.set(storage);
@@ -35,8 +57,10 @@ impl DurableObject for DurableStorageContract {
         let race_key = key("race", "expected");
         match (req.method(), req.path().as_str()) {
             (Method::Post, "/probe/durable-storage/contract") => {
-                self.contract(storage).await.map_err(failure)?;
-                Response::from_json(&true)
+                let fencing = self.contract(storage).await.map_err(failure)?;
+                Response::from_json(
+                    &serde_json::json!({"versioned_cas": true, "leases": true, "transactions": false, "fencing": fencing.to_string()}),
+                )
             }
             (Method::Post, "/probe/durable-storage/prepare") => {
                 storage.put(race_key.clone(), PAYLOAD.to_vec()).await.map_err(failure)?;
@@ -54,6 +78,16 @@ impl DurableObject for DurableStorageContract {
             (Method::Get, "/probe/durable-storage/race") => {
                 Response::from_json(&storage.get(&race_key).await.map_err(failure)?)
             }
+            (Method::Get, "/probe/durable-storage/lease-after-restart") => {
+                let lease = storage
+                    .acquire(key("contract", "lease"), Duration::from_secs(60))
+                    .await
+                    .map_err(failure)?
+                    .expect("released lease available after restart");
+                Response::from_json(
+                    &serde_json::json!({"fencing": lease.fencing_token().to_string()}),
+                )
+            }
             (Method::Get, "/probe/durable-storage/persisted") => {
                 let key = key("contract", "restart");
                 Response::from_json(&storage.get(&key).await.map_err(failure)?)
@@ -67,10 +101,12 @@ impl DurableStorageContract {
     async fn contract(
         &self,
         storage: &DurableObjectSqliteStorage,
-    ) -> std::result::Result<(), StorageError> {
-        let caps = Capabilities { versioned_cas: true, leases: false, transactions: false };
+    ) -> std::result::Result<u64, StorageError> {
+        let caps = Capabilities { versioned_cas: true, leases: true, transactions: false };
         assert_eq!(KvStorage::capabilities(storage), caps);
         assert_eq!(VersionedStorage::capabilities(storage), caps);
+        assert_eq!(LeaseStorage::capabilities(storage), caps);
+        assert_eq!(storage.get(&key("contract", "legacy")).await?, Some(vec![42]));
         let a = key("scope:a", "ключ:'?{}");
         let b = key("scope:b", "ключ:'?{}");
         let memory = InMemKvStorage::new();
@@ -180,8 +216,86 @@ impl DurableStorageContract {
         assert!(storage.put(max.clone(), vec![9]).await.is_err());
         assert_eq!(storage.get(&max).await?, Some(vec![42]));
 
+        // Autocommit-only persisted lease boundary; zero TTL is immediate,
+        // a renewal cannot resurrect it, and takeover invalidates old fencing.
+        let lease_key = key("contract", "lease");
+        let overflow_key = key("contract", "overflow-lease");
+        assert!(matches!(
+            storage.acquire(overflow_key.clone(), Duration::MAX).await,
+            Err(StorageError::Unsupported(_))
+        ));
+        let sql = self.state.storage().sql();
+        // A failed overflow acquisition consumes no fence: first valid fence is 1.
+        let first = storage.acquire(overflow_key, Duration::ZERO).await?.expect("new lease");
+        assert_eq!(first.fencing_token(), 1);
+        let unix_ms = || {
+            i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis())
+                .unwrap()
+        };
+        let before = unix_ms();
+        let fractional = storage
+            .acquire(key("contract", "fractional-lease"), Duration::from_nanos(1))
+            .await?
+            .expect("positive fractional TTL");
+        let after = unix_ms();
+        let deadline = sql
+            .exec(
+                "SELECT CAST(deadline_unix_ms AS TEXT) FROM teloxide_storage_v2_leases WHERE \
+                 scope='contract' AND entry_key='fractional-lease'",
+                None,
+            )
+            .expect("read persisted fractional deadline");
+        let row = deadline.raw().next().expect("deadline row").expect("deadline result");
+        let [SqlStorageValue::String(deadline)] = row.as_slice() else {
+            panic!("expected exact deadline text")
+        };
+        let deadline = deadline.parse::<i64>().expect("valid deadline");
+        assert!(deadline > before && deadline <= after + 1);
+        assert!(storage.release(&fractional).await?);
+        drop(storage.acquire(lease_key.clone(), Duration::from_secs(60)));
+        let zero = storage.acquire(lease_key.clone(), Duration::ZERO).await?.expect("zero TTL");
+        assert_eq!(zero.fencing_token(), 1);
+        assert!(!storage.renew(&zero, Duration::from_secs(10)).await?);
+        let held = storage
+            .acquire(lease_key.clone(), Duration::from_secs(60))
+            .await?
+            .expect("expired takeover");
+        assert!(held.fencing_token() > zero.fencing_token());
+        assert!(storage.acquire(lease_key.clone(), Duration::from_secs(60)).await?.is_none());
+        assert!(!storage.renew(&zero, Duration::from_secs(10)).await?);
+        assert!(!storage.release(&zero).await?);
+        assert!(matches!(
+            storage.renew(&held, Duration::MAX).await,
+            Err(StorageError::Unsupported(_))
+        ));
+        assert!(storage.renew(&held, Duration::from_secs(60)).await?);
+        let out_of_range = Lease::from_parts(lease_key.clone(), u64::MAX, Instant::now());
+        assert!(!storage.renew(&out_of_range, Duration::from_secs(60)).await?);
+        assert!(!storage.release(&out_of_range).await?);
+        assert!(storage.release(&held).await?);
+        let wide = key("contract", "wide-lease");
+        sql.exec(
+            "INSERT INTO teloxide_storage_v2_leases VALUES ('contract', 'wide-lease', \
+             9007199254740993, 0)",
+            None,
+        )
+        .expect("seed wide lease");
+        let wide_lease = storage.acquire(wide, Duration::from_secs(60)).await?.expect("wide lease");
+        assert_eq!(wide_lease.fencing_token(), 9_007_199_254_740_994);
+        assert!(storage.release(&wide_lease).await?);
+        // Fence overflow must leave the existing row intact, not wrap/reuse.
+        let max_lease = key("contract", "max-lease");
+        sql.exec(
+            "INSERT INTO teloxide_storage_v2_leases VALUES ('contract', 'max-lease', \
+             9223372036854775807, 0)",
+            None,
+        )
+        .expect("seed exhausted fence");
+        assert!(storage.acquire(max_lease.clone(), Duration::from_secs(60)).await.is_err());
+        let max_token = Lease::from_parts(max_lease, i64::MAX as u64, Instant::now());
+        assert!(storage.release(&max_token).await?);
         storage.put(key("contract", "restart"), PAYLOAD.to_vec()).await?;
-        Ok(())
+        Ok(held.fencing_token())
     }
 }
 

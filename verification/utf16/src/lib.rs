@@ -1019,6 +1019,9 @@ lean_rust::lean! {
 
     def admit (candidate : Option U64) (roundingFits : Bool) : Option U64 :=
       Teloxide.OutboxHeartbeat.admit candidate roundingFits
+
+    def terminalOutcome (reply : Option U64) (renewalFailure : U64) : U64 :=
+      Teloxide.OutboxHeartbeat.terminalOutcome reply renewalFailure
     "#
 }
 
@@ -1026,6 +1029,12 @@ lean_rust::lean! {
 #[lean_rust::model(refines = outbox_heartbeat_spec::admit)]
 pub fn model_outbox_heartbeat(candidate: Option<u64>, rounding_fits: bool) -> Option<u64> {
     outbox_heartbeat_policy::admit_timer_deadline(candidate, rounding_fits)
+}
+
+/// Opaque identities represent the complete result, including errors.
+#[lean_rust::model(refines = outbox_heartbeat_spec::terminal_outcome)]
+pub fn model_outbox_terminal_outcome(reply: Option<u64>, renewal_failure: u64) -> u64 {
+    outbox_heartbeat_policy::terminal_outcome(reply, renewal_failure)
 }
 
 #[path = "drafter_timer_deadline_policy.rs"]

@@ -149,6 +149,9 @@ def teloxide_utf16_verification.model_game_score_admission.rs : type_of% @teloxi
 @[extern "rs:crate::model_outbox_heartbeat(_,_)"]
 def teloxide_utf16_verification.model_outbox_heartbeat.rs : type_of% @teloxide_utf16_verification.model_outbox_heartbeat := @teloxide_utf16_verification.model_outbox_heartbeat
 
+@[extern "rs:crate::model_outbox_terminal_outcome(_,_)"]
+def teloxide_utf16_verification.model_outbox_terminal_outcome.rs : type_of% @teloxide_utf16_verification.model_outbox_terminal_outcome := @teloxide_utf16_verification.model_outbox_terminal_outcome
+
 @[extern "rs:crate::model_drafter_timer_deadline(_,_,_)"]
 def teloxide_utf16_verification.model_drafter_timer_deadline.rs : type_of% @teloxide_utf16_verification.model_drafter_timer_deadline := @teloxide_utf16_verification.model_drafter_timer_deadline
 

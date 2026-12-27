@@ -282,6 +282,7 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_command_route_step.proof.refines
 
 #print axioms teloxide_utf16_verification.model_outbox_heartbeat.proof.refines
+#print axioms teloxide_utf16_verification.model_outbox_terminal_outcome.proof.refines
 #print axioms Teloxide.MultipartOccurrence.keeps_iff_capacity_and_new
 #print axioms Teloxide.MultipartOccurrence.collision_rebinds
 #print axioms Teloxide.MultipartOccurrence.overflow_rebinds

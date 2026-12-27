@@ -472,6 +472,14 @@ spec = "outbox_heartbeat_spec.admit"
 axioms = ["Quot.sound", "propext"]
 
 [[obligation]]
+rust_model = "crate::model_outbox_terminal_outcome"
+lean_model = "teloxide_utf16_verification.model_outbox_terminal_outcome"
+items = ["crate::model_outbox_terminal_outcome", "crate::outbox_heartbeat_policy::terminal_outcome"]
+label = "refines"
+spec = "outbox_heartbeat_spec.terminalOutcome"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
 rust_model = "crate::model_keep_attachment_name"
 lean_model = "teloxide_utf16_verification.model_keep_attachment_name"
 items = ["crate::model_keep_attachment_name", "crate::multipart_policy::keep_attachment_name"]

@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [**BC**] Preserve same-chat replies on `MessageKind::Dice`. Direct
   `MessageDice` literals now initialize `reply_to_message: None` when no reply
   is present; patterns that only need the dice can use `..`.
+- Keep outbox writes progressing during lease renewal, respect delayed
+  acknowledgements of fenced writes and refund unused rate budget when a
+  worker exits before invoking the executor.
 
 ### Added
 

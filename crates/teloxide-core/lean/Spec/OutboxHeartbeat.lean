@@ -7,4 +7,9 @@ def admit {α : Type} : Option α → Bool → Option α
   | some deadline, true => some deadline
   | _, _ => none
 
+/-- A confirmed terminal result (success or rejection) is authoritative.
+    With no reply, preserve the original renewal failure. -/
+def terminalOutcome {α : Type} (reply : Option α) (renewalFailure : α) : α :=
+  reply.getD renewalFailure
+
 end Teloxide.OutboxHeartbeat

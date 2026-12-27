@@ -314,6 +314,12 @@ def teloxide_utf16_verification.model_outbox_heartbeat.impl : type_of% @outbox_h
 
 @[csimp] theorem teloxide_utf16_verification.model_outbox_heartbeat.csimp : @outbox_heartbeat_spec.admit = @teloxide_utf16_verification.model_outbox_heartbeat.impl := rfl
 
+/-- `outbox_heartbeat_spec.terminalOutcome` runs the Rust function `crate::model_outbox_terminal_outcome`: `teloxide_utf16_verification.model_outbox_terminal_outcome.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbox_terminal_outcome(_,_)"]
+def teloxide_utf16_verification.model_outbox_terminal_outcome.impl : type_of% @outbox_heartbeat_spec.terminalOutcome := @outbox_heartbeat_spec.terminalOutcome
+
+@[csimp] theorem teloxide_utf16_verification.model_outbox_terminal_outcome.csimp : @outbox_heartbeat_spec.terminalOutcome = @teloxide_utf16_verification.model_outbox_terminal_outcome.impl := rfl
+
 /-- `drafter_timer_deadline_spec.choose` runs the Rust function `crate::model_drafter_timer_deadline`: `teloxide_utf16_verification.model_drafter_timer_deadline.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_drafter_timer_deadline(_,_,_)"]
 def teloxide_utf16_verification.model_drafter_timer_deadline.impl : type_of% @drafter_timer_deadline_spec.choose := @drafter_timer_deadline_spec.choose

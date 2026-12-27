@@ -222,6 +222,14 @@ def teloxide_utf16_verification.model_outbound_retire_lane.obligation.refines : 
 def teloxide_utf16_verification.model_outbound_retire_window.obligation.refines : Prop :=
   ∀ remaining_debits, teloxide_utf16_verification.model_outbound_retire_window remaining_debits = ok (_root_.outbound_scheduler_spec.retireWindow remaining_debits)
 
+/-- `refines` of `crate::model_outbound_reuse_ticket`. -/
+def teloxide_utf16_verification.model_outbound_reuse_ticket.obligation.refines : Prop :=
+  ∀ delayed same_priority, teloxide_utf16_verification.model_outbound_reuse_ticket delayed same_priority = ok (_root_.outbound_scheduler_spec.reuseTicket delayed same_priority)
+
+/-- `refines` of `crate::model_outbound_capacity_fits`. -/
+def teloxide_utf16_verification.model_outbound_capacity_fits.obligation.refines : Prop :=
+  ∀ capacity maximum, teloxide_utf16_verification.model_outbound_capacity_fits capacity maximum = ok (_root_.outbound_scheduler_spec.capacityFits capacity maximum)
+
 /-- `refines` of `crate::model_drafter_preview_address`. -/
 def teloxide_utf16_verification.model_drafter_preview_address.obligation.refines : Prop :=
   ∀ business modern receiver callback, teloxide_utf16_verification.model_drafter_preview_address business modern receiver callback = ok (_root_.drafter_preview_address_spec.routeCode business modern receiver callback)

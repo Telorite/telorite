@@ -158,6 +158,24 @@ impl WindowSet {
         self.windows.iter_mut().all(|window| window.is_idle(now))
     }
 
+    /// Earliest time this entire set can be idle without a refund.
+    /// A later debit can only postpone that point.
+    pub(super) fn note_cleanup(&self, next: &mut Option<Instant>) {
+        if let Some(at) = self.idle_at() {
+            *next = Some(next.map_or(at, |old| old.min(at)));
+        }
+    }
+
+    fn idle_at(&self) -> Option<Instant> {
+        self.windows
+            .iter()
+            .filter_map(|window| {
+                let (at, _, _) = window.history.back()?;
+                Some(super::saturating_add_instant(*at, window.window))
+            })
+            .max()
+    }
+
     pub(super) fn has_events(&self) -> bool {
         self.windows.iter().any(|window| !window.history.is_empty())
     }

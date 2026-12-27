@@ -17,4 +17,10 @@ def retireLane (pendingEmpty : Bool) (activePermits : Usize) : Bool :=
 def retireWindow (remainingDebits : Usize) : Bool :=
   Teloxide.OutboundScheduler.windowRetirable remainingDebits.val
 
+def reuseTicket (delayed samePriority : Bool) : Bool :=
+  Teloxide.OutboundScheduler.ticketStable delayed samePriority
+
+def capacityFits (capacity maximum : Usize) : Bool :=
+  decide (¬ maximum.val < capacity.val)
+
 end outbound_scheduler_spec

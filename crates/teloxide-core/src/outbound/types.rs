@@ -385,6 +385,8 @@ pub enum SchedulerConfigError {
     /// A zero queue capacity cannot bound an ingress channel (tokio's
     /// bounded channels require a positive buffer).
     ZeroQueueCapacity,
+    /// The ingress buffer exceeds the Tokio semaphore limit.
+    QueueCapacityTooLarge,
     /// A pending job would not fit any new window: lowering the limits
     /// below the weight of a pending job would make it ungrantable. The
     /// update is rejected as a whole and the previous limits stay in
@@ -412,6 +414,9 @@ impl std::fmt::Display for SchedulerConfigError {
                 write!(f, "outbound aging max_boost {max_boost} cannot reach the highest priority")
             }
             Self::ZeroQueueCapacity => f.write_str("outbound queue capacity must be positive"),
+            Self::QueueCapacityTooLarge => {
+                f.write_str("outbound queue capacity exceeds the semaphore limit")
+            }
             Self::PendingWeightExceedsWindow { scope, weight, capacity } => write!(
                 f,
                 "pending outbound weight {weight} for {scope:?} exceeds window capacity {capacity}"
@@ -611,6 +616,8 @@ pub enum OutboundAcquireError {
     /// A latest-wins acquire changed the accounting weight of an existing
     /// slot; the slot was left untouched.
     IncompatibleCoalesceMetadata,
+    /// The selected ordering lane belongs to a different outbound queue.
+    ForeignLane,
     /// The pending job was replaced by a latest-wins acquire of the same
     /// slot; it is neither granted nor silently dropped.
     Superseded,
@@ -658,6 +665,9 @@ impl std::fmt::Display for OutboundAcquireError {
                 f,
                 "a latest-wins acquire changed the accounting metadata of an existing slot"
             ),
+            Self::ForeignLane => {
+                f.write_str("the ordering lane belongs to a different outbound queue")
+            }
             Self::Superseded => write!(f, "the pending job was replaced by a latest-wins acquire"),
         }
     }

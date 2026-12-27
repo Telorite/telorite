@@ -76,3 +76,29 @@ async fn awaited_completion_orders_the_next_acquire() {
         Ok(Err(err)) => panic!("unexpected acquire error: {err:?}"),
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn delayed_penalty_command_does_not_restart_the_wait() {
+    let (queue, actor) = OutboundQueue::new(settings()).unwrap();
+    queue.handle().penalize(OutboundScope::Global, Duration::from_secs(10));
+    tokio::time::advance(Duration::from_secs(8)).await;
+    tokio::spawn(actor);
+    let at = tokio::time::Instant::now();
+    let permit = queue.handle().acquire(metadata(OutboundPriority::NORMAL)).await.unwrap();
+    assert_eq!(at.elapsed(), Duration::from_secs(2));
+    permit.complete(OutboundCompletion::Success);
+}
+
+#[tokio::test(start_paused = true)]
+async fn expired_penalty_does_not_override_a_live_penalty() {
+    let (queue, actor) = OutboundQueue::new(settings()).unwrap();
+    let handle = queue.handle();
+    handle.penalize(OutboundScope::Global, Duration::from_secs(10));
+    handle.penalize(OutboundScope::Global, Duration::from_secs(8));
+    tokio::time::advance(Duration::from_secs(9)).await;
+    tokio::spawn(actor);
+    let at = tokio::time::Instant::now();
+    let permit = handle.acquire(metadata(OutboundPriority::NORMAL)).await.unwrap();
+    assert_eq!(at.elapsed(), Duration::from_secs(1));
+    permit.complete(OutboundCompletion::Success);
+}

@@ -520,7 +520,9 @@ Processing it costs time proportional to the backlog at receipt.
 
 The adaptor also uses `OutboundPermit::complete_and_await` to acknowledge
 the outcome before returning the request result. A plain `complete` does
-not wait for the actor to apply its outcome.
+not wait for the actor to apply its outcome. Standalone `penalize` uses
+the caller's timestamp just like a permit reporting `RetryAfter`. A busy
+actor cannot restart a penalty that has already elapsed.
 
 ## Payload classification
 

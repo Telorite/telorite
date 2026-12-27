@@ -183,6 +183,7 @@ enum OutboundCommand {
     Penalize {
         scope: OutboundScope,
         duration: Duration,
+        observed_at: tokio::time::Instant,
     },
     GetLimits {
         response: oneshot::Sender<OutboundLimits>,
@@ -512,9 +513,14 @@ impl OutboundQueueHandle {
 
     /// Reports a `RetryAfter`-style penalty for a scope without an in-flight
     /// permit (e.g. after a retry sequence exhausted). The scope is blocked
-    /// for the given duration.
+    /// for the given duration starting at this call, including any time
+    /// spent waiting for the actor to process the command.
     pub fn penalize(&self, scope: OutboundScope, duration: Duration) {
-        let _ = self.lifecycle.send(OutboundCommand::Penalize { scope, duration });
+        let _ = self.lifecycle.send(OutboundCommand::Penalize {
+            scope,
+            duration,
+            observed_at: tokio::time::Instant::now(),
+        });
     }
 
     /// Shuts the queue down: all pending waiters resolve with
@@ -1008,10 +1014,8 @@ pub(crate) struct OutboundActor {
     started_at: tokio::time::Instant,
 }
 
-/// Maximum number of lifecycle commands drained per actor loop iteration.
-/// The drain gives already-arrived completions/cancellations priority over
-/// new enqueues; the bound keeps a busy lifecycle producer from starving
-/// the enqueue ingress.
+/// Maximum background drain before the next admission pass. The finite
+/// lifecycle prefix processed for a newly received enqueue is separate.
 const LIFECYCLE_DRAIN_BATCH: usize = 64;
 
 impl OutboundActor {
@@ -1187,10 +1191,15 @@ impl OutboundActor {
                     let _ = ack.send(());
                 }
             }
-            OutboundCommand::Penalize { scope, duration } => {
+            OutboundCommand::Penalize { scope, duration, observed_at } => {
                 if !duration.is_zero() {
-                    let until = super::scheduler::saturating_add_instant(self.now(), duration);
-                    self.scheduler.penalize(scope, until);
+                    let until = super::scheduler::saturating_add_instant(
+                        self.to_std(observed_at),
+                        duration,
+                    );
+                    if until > self.now() {
+                        self.scheduler.penalize(scope, until);
+                    }
                 }
             }
             OutboundCommand::GetLimits { response } => {

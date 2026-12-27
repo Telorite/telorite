@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Isolate scoped outbound waits, preserve parked latest-wins positions and
   apply earlier completions before admitting new requests under backlog.
+  Standalone penalties now start at the call even when the actor is busy.
 - Reject oversized queue capacities and scheduled requests with foreign
   ordering lanes. A foreign Outbox lane disables claims and logs an error.
 - Skip idle chat ledger sweeps before the earliest possible retirement.

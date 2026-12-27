@@ -1847,7 +1847,7 @@ def outbound_scheduler_policy.shifted_sequence
   ok (U64.checked_sub sequence minimum)
 
 /-- [teloxide_utf16_verification::model_outbound_shifted_sequence]:
-    Source: 'src/lib.rs', lines 888:0-890:1
+    Source: 'src/lib.rs', lines 894:0-896:1
     Visibility: public -/
 def model_outbound_shifted_sequence
   (sequence : Std.U64) (minimum : Std.U64) : Result (Option Std.U64) := do
@@ -1862,7 +1862,7 @@ def outbound_scheduler_policy.retire_lane
   else ok false
 
 /-- [teloxide_utf16_verification::model_outbound_retire_lane]:
-    Source: 'src/lib.rs', lines 893:0-895:1
+    Source: 'src/lib.rs', lines 899:0-901:1
     Visibility: public -/
 def model_outbound_retire_lane
   (pending_empty : Bool) (active_permits : Std.Usize) : Result Bool := do
@@ -1875,14 +1875,42 @@ def outbound_scheduler_policy.retire_window
   ok (remaining_debits = 0#usize)
 
 /-- [teloxide_utf16_verification::model_outbound_retire_window]:
-    Source: 'src/lib.rs', lines 898:0-900:1
+    Source: 'src/lib.rs', lines 904:0-906:1
     Visibility: public -/
 def model_outbound_retire_window
   (remaining_debits : Std.Usize) : Result Bool := do
   outbound_scheduler_policy.retire_window remaining_debits
 
+/-- [teloxide_utf16_verification::outbound_scheduler_policy::reuse_ticket]:
+    Source: 'src/outbound_scheduler_policy.rs', lines 20:0-22:1 -/
+def outbound_scheduler_policy.reuse_ticket
+  (delayed : Bool) (same_priority : Bool) : Result Bool := do
+  if delayed
+  then ok false
+  else ok same_priority
+
+/-- [teloxide_utf16_verification::model_outbound_reuse_ticket]:
+    Source: 'src/lib.rs', lines 909:0-911:1
+    Visibility: public -/
+def model_outbound_reuse_ticket
+  (delayed : Bool) (same_priority : Bool) : Result Bool := do
+  outbound_scheduler_policy.reuse_ticket delayed same_priority
+
+/-- [teloxide_utf16_verification::outbound_scheduler_policy::capacity_fits]:
+    Source: 'src/outbound_scheduler_policy.rs', lines 25:0-27:1 -/
+def outbound_scheduler_policy.capacity_fits
+  (capacity : Std.Usize) (maximum : Std.Usize) : Result Bool := do
+  ok (capacity <= maximum)
+
+/-- [teloxide_utf16_verification::model_outbound_capacity_fits]:
+    Source: 'src/lib.rs', lines 914:0-916:1
+    Visibility: public -/
+def model_outbound_capacity_fits
+  (capacity : Std.Usize) (maximum : Std.Usize) : Result Bool := do
+  outbound_scheduler_policy.capacity_fits capacity maximum
+
 /-- [teloxide_utf16_verification::model_drafter_preview_address]:
-    Source: 'src/lib.rs', lines 920:0-932:1
+    Source: 'src/lib.rs', lines 936:0-948:1
     Visibility: public -/
 def model_drafter_preview_address
   (business : Bool) (modern : Bool) (receiver : Bool) (callback : Bool) :
@@ -1897,7 +1925,7 @@ def model_drafter_preview_address
   | drafter_preview_address_policy.PreviewAddress.Ephemeral => ok 2#u8
 
 /-- [teloxide_utf16_verification::model_command_route_step]:
-    Source: 'src/lib.rs', lines 965:0-987:1
+    Source: 'src/lib.rs', lines 981:0-1003:1
     Visibility: public -/
 def model_command_route_step
   (legacy : Option (Bool × (Std.U64 × Std.U64)))
@@ -1928,7 +1956,7 @@ def model_command_route_step
   | command_route_policy.CommandRoute.LegacyError err => ok (4#u8, some err)
 
 /-- [teloxide_utf16_verification::model_game_score_admission]:
-    Source: 'src/lib.rs', lines 1007:0-1009:1
+    Source: 'src/lib.rs', lines 1023:0-1025:1
     Visibility: public -/
 def model_game_score_admission (score : Std.I32) : Result Bool := do
   game_score_policy.admissible_game_score score
@@ -1944,7 +1972,7 @@ def outbox_heartbeat_policy.admit_timer_deadline
   else ok none
 
 /-- [teloxide_utf16_verification::model_outbox_heartbeat]:
-    Source: 'src/lib.rs', lines 1027:0-1029:1
+    Source: 'src/lib.rs', lines 1043:0-1045:1
     Visibility: public -/
 def model_outbox_heartbeat
   (candidate : Option Std.U64) (rounding_fits : Bool) :
@@ -1953,7 +1981,7 @@ def model_outbox_heartbeat
   outbox_heartbeat_policy.admit_timer_deadline candidate rounding_fits
 
 /-- [teloxide_utf16_verification::model_drafter_timer_deadline]:
-    Source: 'src/lib.rs', lines 1048:0-1056:1
+    Source: 'src/lib.rs', lines 1064:0-1072:1
     Visibility: public -/
 def model_drafter_timer_deadline
   (candidate : Option Std.U64) (rounding_fits : Bool) (enclosing : Std.U64) :
@@ -1973,7 +2001,7 @@ def url_prefix_policy.leading_scheme_colon
   else ok false
 
 /-- [teloxide_utf16_verification::model_url_leading_scheme_colon]:
-    Source: 'src/lib.rs', lines 1076:0-1078:1
+    Source: 'src/lib.rs', lines 1092:0-1094:1
     Visibility: public -/
 def model_url_leading_scheme_colon
   (colon : Std.Usize) (first_delimiter : Std.Usize) : Result Bool := do
@@ -2001,7 +2029,7 @@ def server_failure_policy.server_failure_code
     else ok 0#u16
 
 /-- [teloxide_utf16_verification::model_server_failure_code]:
-    Source: 'src/lib.rs', lines 1099:0-1101:1
+    Source: 'src/lib.rs', lines 1115:0-1117:1
     Visibility: public -/
 def model_server_failure_code
   (http : Std.U16) (envelope : Std.U16) : Result Std.U16 := do
@@ -2027,7 +2055,7 @@ def version_admission_policy.admit_version
   else ok false
 
 /-- [teloxide_utf16_verification::model_storage_version_admission]:
-    Source: 'src/lib.rs', lines 1118:0-1132:1
+    Source: 'src/lib.rs', lines 1134:0-1148:1
     Visibility: public -/
 def model_storage_version_admission
   (instance_matches : Bool) (key_matches : Bool) (provisional : Bool)
@@ -2046,7 +2074,7 @@ def timestamp_floor_policy.floor_seconds
   else ok seconds
 
 /-- [teloxide_utf16_verification::model_timestamp_floor]:
-    Source: 'src/lib.rs', lines 1155:0-1157:1
+    Source: 'src/lib.rs', lines 1171:0-1173:1
     Visibility: public -/
 def model_timestamp_floor
   (seconds : Std.I64) (nanos : Std.I32) : Result Std.I64 := do

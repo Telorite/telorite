@@ -762,3 +762,15 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.floor_signed_split"
 axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.scoped_wait_preserves_release"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_reuse_ticket.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_capacity_fits.proof.refines"
+axioms = ["Quot.sound", "propext"]

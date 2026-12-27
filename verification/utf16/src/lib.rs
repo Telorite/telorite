@@ -881,6 +881,12 @@ lean_rust::lean! {
 
     def retireWindow (remainingDebits : Usize) : Bool :=
       Teloxide.OutboundScheduler.windowRetirable remainingDebits.val
+
+    def reuseTicket (delayed samePriority : Bool) : Bool :=
+      Teloxide.OutboundScheduler.ticketStable delayed samePriority
+
+    def capacityFits (capacity maximum : Usize) : Bool :=
+      decide (¬ maximum.val < capacity.val)
     "#
 }
 
@@ -897,6 +903,16 @@ pub fn model_outbound_retire_lane(pending_empty: bool, active_permits: usize) ->
 #[lean_rust::model(refines = outbound_scheduler_spec::retire_window)]
 pub fn model_outbound_retire_window(remaining_debits: usize) -> bool {
     outbound_scheduler_policy::retire_window(remaining_debits)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::reuse_ticket)]
+pub fn model_outbound_reuse_ticket(delayed: bool, same_priority: bool) -> bool {
+    outbound_scheduler_policy::reuse_ticket(delayed, same_priority)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::capacity_fits)]
+pub fn model_outbound_capacity_fits(capacity: usize, maximum: usize) -> bool {
+    outbound_scheduler_policy::capacity_fits(capacity, maximum)
 }
 
 #[path = "drafter_preview_address_policy.rs"]

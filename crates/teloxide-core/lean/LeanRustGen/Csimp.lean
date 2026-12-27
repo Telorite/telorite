@@ -290,6 +290,18 @@ def teloxide_utf16_verification.model_outbound_retire_window.impl : type_of% @ou
 
 @[csimp] theorem teloxide_utf16_verification.model_outbound_retire_window.csimp : @outbound_scheduler_spec.retireWindow = @teloxide_utf16_verification.model_outbound_retire_window.impl := rfl
 
+/-- `outbound_scheduler_spec.reuseTicket` runs the Rust function `crate::model_outbound_reuse_ticket`: `teloxide_utf16_verification.model_outbound_reuse_ticket.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbound_reuse_ticket(_,_)"]
+def teloxide_utf16_verification.model_outbound_reuse_ticket.impl : type_of% @outbound_scheduler_spec.reuseTicket := @outbound_scheduler_spec.reuseTicket
+
+@[csimp] theorem teloxide_utf16_verification.model_outbound_reuse_ticket.csimp : @outbound_scheduler_spec.reuseTicket = @teloxide_utf16_verification.model_outbound_reuse_ticket.impl := rfl
+
+/-- `outbound_scheduler_spec.capacityFits` runs the Rust function `crate::model_outbound_capacity_fits`: `teloxide_utf16_verification.model_outbound_capacity_fits.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbound_capacity_fits(_,_)"]
+def teloxide_utf16_verification.model_outbound_capacity_fits.impl : type_of% @outbound_scheduler_spec.capacityFits := @outbound_scheduler_spec.capacityFits
+
+@[csimp] theorem teloxide_utf16_verification.model_outbound_capacity_fits.csimp : @outbound_scheduler_spec.capacityFits = @teloxide_utf16_verification.model_outbound_capacity_fits.impl := rfl
+
 /-- `drafter_preview_address_spec.routeCode` runs the Rust function `crate::model_drafter_preview_address`: `teloxide_utf16_verification.model_drafter_preview_address.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_drafter_preview_address(_,_,_,_)"]
 def teloxide_utf16_verification.model_drafter_preview_address.impl : type_of% @drafter_preview_address_spec.routeCode := @drafter_preview_address_spec.routeCode

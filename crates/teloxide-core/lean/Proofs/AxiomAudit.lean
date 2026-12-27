@@ -300,3 +300,6 @@ run_cmd do
 
 #print axioms teloxide_utf16_verification.floor_signed_split
 #print axioms teloxide_utf16_verification.model_timestamp_floor.proof.refines
+#print axioms Teloxide.OutboundScheduler.scoped_wait_preserves_release
+#print axioms teloxide_utf16_verification.model_outbound_reuse_ticket.proof.refines
+#print axioms teloxide_utf16_verification.model_outbound_capacity_fits.proof.refines

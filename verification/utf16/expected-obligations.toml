@@ -521,3 +521,19 @@ items = [
 label = "refines"
 spec = "timestamp_floor_spec.floor_seconds"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbound_reuse_ticket"
+lean_model = "teloxide_utf16_verification.model_outbound_reuse_ticket"
+items = ["crate::model_outbound_reuse_ticket", "crate::outbound_scheduler_policy::reuse_ticket"]
+label = "refines"
+spec = "outbound_scheduler_spec.reuseTicket"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbound_capacity_fits"
+lean_model = "teloxide_utf16_verification.model_outbound_capacity_fits"
+items = ["crate::model_outbound_capacity_fits", "crate::outbound_scheduler_policy::capacity_fits"]
+label = "refines"
+spec = "outbound_scheduler_spec.capacityFits"
+axioms = ["Quot.sound", "propext"]

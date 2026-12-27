@@ -137,6 +137,12 @@ def teloxide_utf16_verification.model_outbound_retire_lane.rs : type_of% @teloxi
 @[extern "rs:crate::model_outbound_retire_window(_)"]
 def teloxide_utf16_verification.model_outbound_retire_window.rs : type_of% @teloxide_utf16_verification.model_outbound_retire_window := @teloxide_utf16_verification.model_outbound_retire_window
 
+@[extern "rs:crate::model_outbound_reuse_ticket(_,_)"]
+def teloxide_utf16_verification.model_outbound_reuse_ticket.rs : type_of% @teloxide_utf16_verification.model_outbound_reuse_ticket := @teloxide_utf16_verification.model_outbound_reuse_ticket
+
+@[extern "rs:crate::model_outbound_capacity_fits(_,_)"]
+def teloxide_utf16_verification.model_outbound_capacity_fits.rs : type_of% @teloxide_utf16_verification.model_outbound_capacity_fits := @teloxide_utf16_verification.model_outbound_capacity_fits
+
 @[extern "rs:crate::model_drafter_preview_address(_,_,_,_)"]
 def teloxide_utf16_verification.model_drafter_preview_address.rs : type_of% @teloxide_utf16_verification.model_drafter_preview_address := @teloxide_utf16_verification.model_drafter_preview_address
 

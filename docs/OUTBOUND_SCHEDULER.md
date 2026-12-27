@@ -57,8 +57,12 @@ The worker additionally bounds execution by elapsed monotonic time since
 requesting the last acknowledged claim or renewal (the lease duration, not
 the time since its reply). If that conservative bound expires, it attempts
 the same bounded revalidation even if the wall deadline still appears live.
-The direct pre-execution renewal is bounded by one lease duration; a missing
-acknowledgement returns a worker error, not a successful processed count. A
+Every renewal, including periodic heartbeats during scheduler admission,
+`begin_attempt`, executor and terminal storage operations, is bounded by one
+lease duration measured from request initiation. Missing acknowledgement
+returns a worker error, not a successful processed count. Cancellation does
+not undo a possibly committed store mutation; after executor admission the
+scheduler charge and delivery uncertainty remain. A
 successful renewal reply can also arrive after its own expiry: the worker
 checks the acknowledged fence, wall deadline and local elapsed bound again,
 refuses an invalid reply

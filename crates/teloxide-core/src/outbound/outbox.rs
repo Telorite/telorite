@@ -401,7 +401,7 @@ pub enum OutboxWorkerError<E> {
     Store(E),
     /// `lease_for` is zero, or its wall-clock expiry or monotonic
     /// heartbeat deadline is not representable. Also returned when a
-    /// renewal fails to acknowledge within the pre-execution lease budget,
+    /// renewal fails to acknowledge within one lease period,
     /// a delayed lease reply no longer permits execution, or a backend
     /// acknowledgement violates its fencing identity contract.
     InvalidLeaseDuration,
@@ -416,8 +416,8 @@ impl<E: fmt::Display> fmt::Display for OutboxWorkerError<E> {
         match self {
             Self::Store(error) => write!(f, "outbox store operation failed: {error}"),
             Self::InvalidLeaseDuration => f.write_str(
-                "outbox lease_for must be positive with a representable expiry and its \
-                 acknowledged lease valid before execution",
+                "outbox lease_for must be positive with a representable expiry; lease \
+                 acknowledgements must be valid and timely",
             ),
             Self::InvalidRetryDelay => {
                 f.write_str("outbox retry delay is not representable as a SystemTime")
@@ -509,11 +509,19 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
         // its acknowledgement. A delayed reply consumes the lease budget.
         let deadline = heartbeat_deadline(lease_started_at, self.renew_period)
             .ok_or(OutboxWorkerError::InvalidLeaseDuration)?;
-        let renewed = self
-            .store
-            .renew_lease(self.id, self.lease, until)
-            .await
-            .map_err(OutboxWorkerError::Store)?;
+        // The same reply budget applies to periodic heartbeats and explicit
+        // pre-execution revalidation. A pending store future must not pin a
+        // pending operation or the whole batch indefinitely. A timeout does
+        // not undo a possibly committed renewal, so do not adopt any lease.
+        let reply_deadline = heartbeat_deadline(lease_started_at, self.lease_for)
+            .ok_or(OutboxWorkerError::InvalidLeaseDuration)?;
+        let renewed = tokio::time::timeout_at(
+            reply_deadline,
+            self.store.renew_lease(self.id, self.lease, until),
+        )
+        .await
+        .map_err(|_| OutboxWorkerError::InvalidLeaseDuration)?
+        .map_err(OutboxWorkerError::Store)?;
         // A conforming store never changes either component of the fence
         // during renewal. Fail closed if its reply violates that contract,
         // before any later heartbeat or durable mutation can use the reply.
@@ -825,11 +833,7 @@ where
         // A slow begin may have won the race with a pending renewal.
         // Confirm ownership with the store before starting under a stale snapshot.
         if heartbeat.lease().until <= outbox_wall_now() || !heartbeat.before_local_deadline() {
-            let deadline = heartbeat_deadline(tokio::time::Instant::now(), self.settings.lease_for)
-                .ok_or(OutboxWorkerError::InvalidLeaseDuration)?;
-            tokio::time::timeout_at(deadline, heartbeat.renew())
-                .await
-                .map_err(|_| OutboxWorkerError::InvalidLeaseDuration)??;
+            heartbeat.renew().await?;
         }
         // A successful renewal reply acknowledges a past mutation; the
         // reply itself may arrive after expiry and another worker's claim.

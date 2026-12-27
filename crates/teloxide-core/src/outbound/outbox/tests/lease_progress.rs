@@ -21,6 +21,8 @@ enum Scenario {
     SlowRenewReturn,
     AckLag(u64),
     NoReply,
+    HungBeginAndRenew,
+    HungTerminalAndRenew,
 }
 
 struct TestStore {
@@ -30,6 +32,7 @@ struct TestStore {
     renew_committed: tokio::sync::Notify,
     terminal_committed: tokio::sync::Notify,
     cancelled_renewals: std::sync::atomic::AtomicUsize,
+    terminal_calls: std::sync::atomic::AtomicUsize,
     renew_calls: Arc<std::sync::atomic::AtomicUsize>,
     release_renew_ack: tokio::sync::Notify,
 }
@@ -43,6 +46,7 @@ impl TestStore {
             renew_committed: tokio::sync::Notify::new(),
             terminal_committed: tokio::sync::Notify::new(),
             cancelled_renewals: std::sync::atomic::AtomicUsize::new(0),
+            terminal_calls: std::sync::atomic::AtomicUsize::new(0),
             renew_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             release_renew_ack: tokio::sync::Notify::new(),
         }
@@ -134,7 +138,10 @@ impl OutboxStore for TestStore {
             if let Scenario::AckLag(lag) = self.fault {
                 tokio::time::sleep(Duration::from_secs(lag)).await;
             }
-            if self.fault == Scenario::NoReply {
+            if matches!(
+                self.fault,
+                Scenario::NoReply | Scenario::HungBeginAndRenew | Scenario::HungTerminalAndRenew
+            ) {
                 std::future::pending::<()>().await;
             }
             if self.fault == Scenario::SlowRenewReturn {
@@ -156,7 +163,7 @@ impl OutboxStore for TestStore {
                 Ok(started)
             });
         }
-        if self.fault == Scenario::Lost {
+        if matches!(self.fault, Scenario::Lost | Scenario::HungBeginAndRenew) {
             return Box::pin(std::future::pending());
         }
         if self.fault == Scenario::Begin {
@@ -198,9 +205,10 @@ impl OutboxStore for TestStore {
         l: OutboxLease,
         now: SystemTime,
     ) -> BoxFuture<'_, Result<(), Self::Error>> {
+        self.terminal_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Box::pin(async move {
             match self.fault {
-                Scenario::Unknown => std::future::pending().await,
+                Scenario::Unknown | Scenario::HungTerminalAndRenew => std::future::pending().await,
                 Scenario::WriteError => {
                     tokio::time::sleep(Duration::from_secs(20)).await;
                     Err(InMemoryOutboxError::InjectedFailure)
@@ -967,4 +975,126 @@ async fn missing_prestart_renewal_reply_cannot_hold_batch_forever() {
     assert_eq!(count, 0);
     assert_eq!(snap.attempt, 1);
     assert_eq!(snap.status, OutboxStatus::Failed(OutboxFailureKind::Exhausted));
+}
+
+// Contract: a missing renewal acknowledgement must not leave the worker
+// waiting forever. Before execution, no side effect or scheduler charge is
+// allowed. After execution starts, cancellation is ambiguous, not success.
+// A pending terminal mutation is not repeated to resolve uncertainty.
+#[tokio::test(start_paused = true)]
+async fn missing_periodic_ack_while_begin_pending_is_bounded() {
+    let _clock = PausedOutboxWallClock::start();
+    let inner = InMemoryOutboxStore::new();
+    let OutboxEnqueueResult::Inserted(id) = inner.enqueue(request("pending-begin")).await.unwrap()
+    else {
+        unreachable!()
+    };
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let queue = limited_queue();
+    let worker = OutboundOutbox::new(
+        TestStore::new(inner.clone(), Scenario::HungBeginAndRenew),
+        InvocationCounter(calls.clone()),
+        queue.clone(),
+        OutboxWorkerSettings { lease_for: Duration::from_secs(30), ..Default::default() },
+    );
+    let start = tokio::time::Instant::now();
+    let result = tokio::time::timeout(Duration::from_secs(70), worker.run_once()).await;
+    assert!(matches!(result, Ok(Err(_))), "periodic renewal must have a bounded error: {result:?}");
+    assert!(start.elapsed() <= Duration::from_secs(41));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(inner.get(id).unwrap().unwrap().attempt, 0);
+    let _permit = tokio::time::timeout(Duration::from_secs(1), queue.handle().acquire(metadata()))
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_periodic_ack_while_executor_pending_is_bounded() {
+    let _clock = PausedOutboxWallClock::start();
+    let inner = InMemoryOutboxStore::new();
+    let OutboxEnqueueResult::Inserted(id) =
+        inner.enqueue(request("pending-execution")).await.unwrap()
+    else {
+        unreachable!()
+    };
+    let started = Arc::new(tokio::sync::Notify::new());
+    let queue = limited_queue();
+    let worker = OutboundOutbox::new(
+        TestStore::new(inner.clone(), Scenario::RenewAck),
+        BlockingExecutor {
+            started: started.clone(),
+            release: Arc::new(tokio::sync::Notify::new()),
+        },
+        queue.clone(),
+        OutboxWorkerSettings { lease_for: Duration::from_secs(30), ..Default::default() },
+    );
+    let start = tokio::time::Instant::now();
+    let result = tokio::time::timeout(Duration::from_secs(70), worker.run_once()).await;
+    assert!(matches!(result, Ok(Err(_))), "periodic renewal must have a bounded error: {result:?}");
+    assert!(start.elapsed() <= Duration::from_secs(41));
+    assert!(tokio::time::timeout(Duration::from_secs(1), started.notified()).await.is_ok());
+    let state = inner.get(id).unwrap().unwrap();
+    assert_eq!(state.attempt, 1);
+    assert_eq!(state.status, OutboxStatus::Claimed);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), queue.handle().acquire(metadata()))
+            .await
+            .is_err(),
+        "started charge was refunded"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_periodic_ack_while_terminal_pending_is_bounded() {
+    let _clock = PausedOutboxWallClock::start();
+    let inner = InMemoryOutboxStore::new();
+    let OutboxEnqueueResult::Inserted(id) =
+        inner.enqueue(request("pending-terminal")).await.unwrap()
+    else {
+        unreachable!()
+    };
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let worker = OutboundOutbox::new(
+        TestStore::new(inner.clone(), Scenario::HungTerminalAndRenew),
+        InvocationCounter(calls.clone()),
+        limited_queue(),
+        OutboxWorkerSettings { lease_for: Duration::from_secs(30), ..Default::default() },
+    );
+    let result = tokio::time::timeout(Duration::from_secs(70), worker.run_once()).await;
+    assert!(matches!(result, Ok(Err(_))), "periodic renewal must have a bounded error: {result:?}");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(worker.store().terminal_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let state = inner.get(id).unwrap().unwrap();
+    assert_eq!(state.attempt, 1);
+    assert_eq!(state.status, OutboxStatus::Claimed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_periodic_ack_while_scheduler_waits_is_bounded() {
+    let _clock = PausedOutboxWallClock::start();
+    let inner = InMemoryOutboxStore::new();
+    let OutboxEnqueueResult::Inserted(id) =
+        inner.enqueue(request("pending-scheduler")).await.unwrap()
+    else {
+        unreachable!()
+    };
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let queue = limited_queue_with_window(Duration::from_secs(600));
+    let mut previous = queue.handle().acquire(metadata()).await.unwrap();
+    previous.start();
+    previous.complete_and_await(OutboundCompletion::Success).await;
+    let worker = OutboundOutbox::new(
+        TestStore::new(inner.clone(), Scenario::RenewAck),
+        InvocationCounter(calls.clone()),
+        queue,
+        OutboxWorkerSettings { lease_for: Duration::from_secs(30), ..Default::default() },
+    );
+    let start = tokio::time::Instant::now();
+    let result = tokio::time::timeout(Duration::from_secs(70), worker.run_once()).await;
+    assert!(matches!(result, Ok(Err(_))), "periodic renewal must have a bounded error: {result:?}");
+    assert!(start.elapsed() <= Duration::from_secs(41));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(inner.get(id).unwrap().unwrap().attempt, 0);
+    assert_eq!(worker.store().cancelled_renewals.load(std::sync::atomic::Ordering::SeqCst), 1);
 }

@@ -2,6 +2,7 @@ use std::{
     future::Future,
     marker::PhantomData,
     panic::{catch_unwind, AssertUnwindSafe},
+    pin::Pin,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -280,7 +281,7 @@ where
 }
 
 async fn await_terminal_call<F, T, E, R>(
-    future: F,
+    mut future: Pin<Box<F>>,
     request_timeout: Option<Duration>,
     deadline: Instant,
     reply: &mut oneshot::Sender<R>,
@@ -288,9 +289,9 @@ async fn await_terminal_call<F, T, E, R>(
 where
     F: Future<Output = Result<T, E>>,
 {
-    // Keep ownership in this frame so neither timeout wrapper moves the
-    // potentially large request future into an additional state machine.
-    let mut future = std::pin::pin!(future);
+    // Require heap-pinned terminal state at the boundary, rather than
+    // relying on every caller to remember the debug/nightly stack budget.
+    // Both timeout wrappers borrow the same future.
     let call = async {
         match request_timeout.and_then(|period| checked_timer_deadline(Instant::now(), period)) {
             Some(request_deadline) => {

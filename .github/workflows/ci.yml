@@ -345,9 +345,10 @@ jobs:
             do
               grep -Fx "test $test_name ... ok" "$report"
             done
-            # Fail closed for all dedicated lifecycle/contract suites, not
-            # just a manually maintained subset of their test names.
-            python3 - "$report" <<'PYTHON'
+          fi
+          # Fail closed for lifecycle/contract suites on every compiler
+          # lane, especially full nightly's unboxed request futures.
+          python3 - "$report" <<'PYTHON'
           import pathlib
           import re
           import sys
@@ -356,6 +357,7 @@ jobs:
           suites = {
               "crates/teloxide/tests/review_drafter_followup.rs": "",
               "crates/teloxide/tests/drafter_state_oracle.rs": "",
+              "crates/teloxide/tests/drafter_addressability.rs": "",
               "crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs":
                   "outbound::outbox::tests::lease_progress::",
           }
@@ -372,7 +374,6 @@ jobs:
                   raise SystemExit(f"Contract scenarios not executed exactly once in {file}: {absent}")
               print(f"PASS: all {len(names)} declared scenarios executed exactly once: {file}")
           PYTHON
-          fi
 
       - name: Native Storage V2 conformance
         if: ${{ matrix.rust == 'stable' }}

@@ -8,7 +8,7 @@ use teloxide_core::{
         EditMessageTextSetters, SendMessageDraftSetters, SendMessageSetters,
         SendRichMessageDraftSetters, SendRichMessageSetters,
     },
-    requests::{InvalidValueReason, RequestFieldPath, RequestValidationError, Requester},
+    requests::{InvalidValueReason, Request, RequestFieldPath, RequestValidationError, Requester},
     types::{
         BusinessConnectionId, CallbackQueryId, ChatId, EffectId, EphemeralMessageParameters,
         InlineKeyboardMarkup, InputRichMessage, LinkPreviewOptions, Message, MessageEntity,
@@ -546,38 +546,41 @@ where
     }
 }
 
-async fn send_text<R>(
-    bot: &R,
+fn send_text<'a, R>(
+    bot: &'a R,
     chat_id: ChatId,
     text: String,
-    options: &TelegramSendOptions,
-    context: &mut Option<DrafterRequestContext>,
-) -> Result<Message, DrafterRequestError>
+    options: &'a TelegramSendOptions,
+    context: &'a mut Option<DrafterRequestContext>,
+) -> impl Future<Output = Result<Message, DrafterRequestError>> + 'a
 where
-    R: Requester<Err = RequestError>,
+    R: Requester<Err = RequestError> + 'a,
     R::SendMessage: Send,
 {
-    execute_request(context, super::DrafterRequestClass::Send, || async {
-        apply_text_send_options(bot.send_message(text).chat_id(chat_id), options).await
+    // Request::send is lazy. Avoid redundant async frames around the
+    // scheduler's operation and around the actual request future.
+    execute_request(context, super::DrafterRequestClass::Send, move || {
+        apply_text_send_options(bot.send_message(text).chat_id(chat_id), options).send()
     })
-    .await
 }
 
-async fn send_rich<R>(
-    bot: &R,
+fn send_rich<'a, R>(
+    bot: &'a R,
     chat_id: ChatId,
     rich_message: InputRichMessage,
-    options: &TelegramSendOptions,
-    context: &mut Option<DrafterRequestContext>,
-) -> Result<Message, DrafterRequestError>
+    options: &'a TelegramSendOptions,
+    context: &'a mut Option<DrafterRequestContext>,
+) -> impl Future<Output = Result<Message, DrafterRequestError>> + 'a
 where
-    R: Requester<Err = RequestError>,
+    R: Requester<Err = RequestError> + 'a,
     R::SendRichMessage: Send,
 {
-    execute_request(context, super::DrafterRequestClass::Send, || async {
-        apply_rich_send_options(bot.send_rich_message(rich_message).chat_id(chat_id), options).await
+    // Request::send is lazy. Avoid redundant async frames around the
+    // scheduler's operation and around the actual request future.
+    execute_request(context, super::DrafterRequestClass::Send, move || {
+        apply_rich_send_options(bot.send_rich_message(rich_message).chat_id(chat_id), options)
+            .send()
     })
-    .await
 }
 
 async fn send_message_draft<R>(
@@ -1409,11 +1412,15 @@ where
         legacy_terminal(self.commit_segment_outcome(final_payload).await?)
     }
 
-    async fn commit_segment_outcome(
+    // Commit and finish share the same permanent-send operation. Returning
+    // its future directly avoids a second large async frame, especially in
+    // the nightly unboxed request path.
+    fn commit_segment_outcome(
         &mut self,
         final_payload: &InputRichMessage,
-    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
-        self.finish_outcome(final_payload).await
+    ) -> impl Future<Output = Result<DrafterTerminalOutcome<Message>, DrafterRequestError>> + Send
+    {
+        self.finish_outcome(final_payload)
     }
 
     async fn finish(
@@ -1659,11 +1666,15 @@ where
         legacy_terminal(self.commit_segment_outcome(final_payload).await?)
     }
 
-    async fn commit_segment_outcome(
+    // Commit and finish share the same permanent-send operation. Returning
+    // its future directly avoids a second large async frame, especially in
+    // the nightly unboxed request path.
+    fn commit_segment_outcome(
         &mut self,
         final_payload: &String,
-    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
-        self.finish_outcome(final_payload).await
+    ) -> impl Future<Output = Result<DrafterTerminalOutcome<Message>, DrafterRequestError>> + Send
+    {
+        self.finish_outcome(final_payload)
     }
 
     async fn finish(&mut self, final_payload: &String) -> Result<Message, DrafterRequestError> {

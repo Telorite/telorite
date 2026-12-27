@@ -122,7 +122,7 @@ where
             let attempt = {
                 let backend = self.backend.as_mut().expect("backend exists for commit");
                 await_terminal_call(
-                    backend.commit_segment_outcome(&final_payload),
+                    Box::pin(backend.commit_segment_outcome(&final_payload)),
                     (!request_scheduling).then_some(self.config.request_timeout),
                     operation_deadline,
                     &mut reply,
@@ -558,7 +558,7 @@ where
             let attempt = {
                 let backend = self.backend.as_mut().expect("backend exists for finish");
                 await_terminal_call(
-                    backend.finish_outcome(&final_payload),
+                    Box::pin(backend.finish_outcome(&final_payload)),
                     (!request_scheduling).then_some(self.config.request_timeout),
                     operation_deadline,
                     &mut reply,

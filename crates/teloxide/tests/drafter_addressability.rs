@@ -510,6 +510,25 @@ async fn cancelled_business_rich_commit() {
         .await;
 }
 
+// Both status backends use an ordinary preview and the same permanent
+// send for commit and finish. The alias must not add another request-sized
+// async frame. Runtime cancellation tests above independently exercise the
+// real request and default stack on all supported compiler lanes.
+#[test]
+fn status_terminal_aliases_share_future_footprint() {
+    fn check<B: DrafterBackend<SegmentOutput = Message, Output = Message>>(
+        mut backend: B,
+        payload: B::Final,
+    ) {
+        let commit = std::mem::size_of_val(&backend.commit_segment_outcome(&payload));
+        let finish = std::mem::size_of_val(&backend.finish_outcome(&payload));
+        assert_eq!(commit, finish, "status commit must return the permanent-send future directly");
+    }
+    let bot = Bot::new("123:offline");
+    check(StatusThenTextBackend::new(bot.clone(), ChatId(1)), text("final"));
+    check(StatusThenRichBackend::new(bot, ChatId(1)), rich("final"));
+}
+
 async fn abort_preview<B: DrafterBackend<Error: std::fmt::Debug>>(
     mut backend: B,
     preview: B::Preview,

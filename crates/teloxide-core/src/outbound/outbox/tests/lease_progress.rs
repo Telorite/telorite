@@ -1198,6 +1198,10 @@ async fn renewal_ack_at_or_after_deadline_is_not_adopted() {
 
 // Frozen independent LeaseProtocol: receipt at the new deadline is expired,
 // receipt before it is live; do not infer freshness from the historical write.
+#[expect(
+    clippy::print_stdout,
+    reason = "CI captures the independent model trace emitted by this test"
+)]
 #[tokio::test(start_paused = true)]
 async fn independent_lease_ack_boundary_scale_matrix() {
     let mut traces = 0;
@@ -1261,6 +1265,10 @@ async fn independent_lease_ack_boundary_scale_matrix() {
     println!("independent lease ACK boundary traces: {traces}");
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "CI captures the independent model trace emitted by this test"
+)]
 #[tokio::test(start_paused = true)]
 async fn independent_lease_heartbeat_scheduling_matrix() {
     let mut count = 0;

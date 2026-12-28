@@ -245,7 +245,9 @@ jobs:
           set -euo pipefail
           report=$(mktemp)
           trap 'rm -f -- "$report"' EXIT
-          cargo +${{ matrix.toolchain }} test --locked --tests --verbose ${{ matrix.features }} | tee "$report"
+          # Ordinary inventory requires libtest capture; never interleave observer stdout.
+          unset RUST_TEST_NOCAPTURE
+          cargo +${{ matrix.toolchain }} test --locked --tests --verbose ${{ matrix.features }} -- --format pretty | tee "$report"
           # Verify the class-level regressions actually ran, not merely compiled.
           if [[ "$CLASS_TEST_LANE" == stable || "$CLASS_TEST_LANE" == msrv ]]; then
             for test_name in \
@@ -421,7 +423,9 @@ jobs:
           report=$(mktemp)
           trap 'rm -f -- "$report"' EXIT
           python3 scripts/check_async_protocol_contract.py --self-test
-          cargo +${{ matrix.toolchain }} test --locked --tests ${{ matrix.features }} independent_ -- --nocapture --test-threads=1 | tee "$report"
+          # Emit captured successful-test output in a separate section after result rows.
+          unset RUST_TEST_NOCAPTURE
+          cargo +${{ matrix.toolchain }} test --locked --tests ${{ matrix.features }} independent_ -- --format pretty --show-output --test-threads=1 | tee "$report"
           python3 scripts/check_async_protocol_contract.py --runtime "$report"
           python3 scripts/check_drafter_abort_contract.py --self-test
           python3 scripts/check_drafter_abort_contract.py --runtime "$report"

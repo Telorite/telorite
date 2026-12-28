@@ -1,5 +1,4 @@
 use super::*;
-use std::io::Write as _;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Scenario {
@@ -1254,11 +1253,12 @@ async fn independent_lease_ack_boundary_scale_matrix() {
         } else {
             assert_eq!(heartbeat.lease().until, lease.until);
         }
-        writeln!(std::io::stdout().lock(), "TRACE {row}").unwrap();
+        // Keep ordinary parallel libtest result rows separate from trace output.
+        println!("TRACE {row}");
         traces += 1;
     }
     assert_eq!(traces, 29);
-    writeln!(std::io::stdout().lock(), "independent lease ACK boundary traces: {traces}").unwrap();
+    println!("independent lease ACK boundary traces: {traces}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -1276,12 +1276,11 @@ async fn independent_lease_heartbeat_scheduling_matrix() {
         assert_eq!(cols[1], "30");
         assert_eq!(cols[3], "1");
         check_renewal_schedule(cols[2].parse().unwrap()).await;
-        writeln!(std::io::stdout().lock(), "TRACE {row}").unwrap();
+        println!("TRACE {row}");
         count += 1;
     }
     assert_eq!(count, 13);
-    writeln!(std::io::stdout().lock(), "independent lease heartbeat scheduling traces: {count}")
-        .unwrap();
+    println!("independent lease heartbeat scheduling traces: {count}");
 }
 
 // Independent contract: a locally confirmed lease permits polls only before

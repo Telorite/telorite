@@ -1562,7 +1562,7 @@ async fn abort_contract<P, B>(
         assert_eq!(calls.iter().map(String::as_str).collect::<Vec<_>>(), expected);
     }
     // Keep libtest capture for the ordinary named-regression inventory.
-    // The independent trace stage deliberately runs with --nocapture.
+    // The independent trace stage emits captured output with --show-output.
     println!(
         concat!("DRAFTER_ABORT_TRACE {}\t{:?}\t{}\t{}", "\t{}\t{}\t{}"),
         if rich { "rich" } else { "text" },

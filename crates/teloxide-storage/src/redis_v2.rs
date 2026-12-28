@@ -125,9 +125,15 @@ const LUA_RENEW: &str = concat!(
 local now, new_deadline = lease_clock(ARGV[2])
 if not now then return -1 end
 local fencing = redis.call('HGET', KEYS[1], 'fencing') or '0'
-local deadline = tonumber(redis.call('HGET', KEYS[1], 'deadline') or '0')
+local stored_deadline = redis.call('HGET', KEYS[1], 'deadline') or '0'
+local deadline = tonumber(stored_deadline)
 if fencing == ARGV[1] and deadline > now then
-  redis.call('HSET', KEYS[1], 'deadline', new_deadline)
+  -- Both deadlines are nonnegative canonical decimal i64 strings. Compare
+  -- exactly, not as Lua doubles (which round adjacent values above 2^53).
+  if #new_deadline > #stored_deadline or
+     (#new_deadline == #stored_deadline and new_deadline > stored_deadline) then
+    redis.call('HSET', KEYS[1], 'deadline', new_deadline)
+  end
   return 1
 end
 return 0
@@ -906,6 +912,30 @@ mod tests {
         assert_eq!(value, b"original");
         assert_eq!(version.counter_for(0, &k), Some(i64::MAX as u64));
     }
+    #[tokio::test]
+    #[cfg_attr(not(CI_REDIS), ignore)]
+    async fn redis_renewal_never_shortens() {
+        let store = RedisKvStorage::open(&test_url()).unwrap();
+        crate::v2::renewal_never_shortens_contract(&*store, key(&unique_scope("renewal"), "auto"))
+            .await;
+        // Redis stores signed i64 deadlines as canonical decimal strings.
+        // A wide deadline must survive even a renewal that computes a much
+        // smaller one; never round it through a Lua double.
+        let key = key(&unique_scope("renewal-wide"), "wide");
+        let lease = store.acquire(key.clone(), Duration::from_secs(60)).await.unwrap().unwrap();
+        let encoded = encode("l", &key);
+        for deadline in [9_007_199_254_740_993_i64, i64::MAX] {
+            let mut conn = store.pool.get().await.unwrap();
+            let _: () = conn.hset(&encoded, "deadline", deadline.to_string()).await.unwrap();
+            drop(conn);
+            assert!(store.renew(&lease, Duration::ZERO).await.unwrap());
+            let mut conn = store.pool.get().await.unwrap();
+            let actual: String = conn.hget(&encoded, "deadline").await.unwrap();
+            assert_eq!(actual, deadline.to_string());
+        }
+        assert!(store.release(&lease).await.unwrap());
+    }
+
     #[tokio::test]
     #[cfg_attr(not(CI_REDIS), ignore)]
     async fn redis_release_is_idempotent_only_until_reacquisition() {

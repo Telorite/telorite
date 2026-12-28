@@ -17,11 +17,16 @@ pub async fn exercise() -> Result<Response> {
         let live = backend.acquire(key.clone(), ttl).await?.expect("initial acquisition");
         assert!(backend.acquire(key.clone(), ttl).await?.is_none());
         assert!(backend.renew(&live, Duration::ZERO).await?);
+        assert!(backend.acquire(key.clone(), ttl).await?.is_none());
+        assert!(backend.renew(&live, Duration::from_millis(1)).await?);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(backend.acquire(key.clone(), ttl).await?.is_none());
+        assert!(backend.release(&live).await?);
         assert!(!backend.renew(&live, ttl).await?);
         let young = backend
             .acquire(key.clone(), Duration::from_millis(10))
             .await?
-            .expect("acquisition after zero-TTL renewal");
+            .expect("acquisition after explicit release");
         assert!(young.fencing_token() > live.fencing_token());
         assert!(!backend.release(&live).await?);
         // Inspect the same std clock used by Lease, not only Tokio's timer.

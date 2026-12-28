@@ -4,10 +4,7 @@ pub(super) fn count_after_observation(previous: u32, confirmed: bool) -> u32 {
     if confirmed {
         0
     } else {
-        match previous.checked_add(1) {
-            Some(next) => next,
-            None => u32::MAX,
-        }
+        previous.saturating_add(1)
     }
 }
 

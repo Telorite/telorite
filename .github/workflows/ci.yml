@@ -390,6 +390,20 @@ jobs:
           if missing:
               raise SystemExit(f"Frozen contract scenarios removed: {sorted(missing)}")
           print(f"PASS: {len(mandatory)} frozen scenarios still in the inventory")
+          # Explicit names for suites with independently justified ignored or
+          # feature-gated tests. These new semantic regression cases may never
+          # be absent, ignored, or duplicated in either compiler lane.
+          required = (
+              "ordinary_polling_out_of_order_batch_preserves_prefix_across_drop",
+              "ordinary_polling_duplicate_batch_is_not_acknowledged",
+              "ordinary_polling_stale_batch_preserves_preexisting_watermark",
+              "ordinary_polling_initial_drop_uses_highest_received_id",
+              "drafter::machine::tests::empty_snapshot_does_not_reset_consecutive_failures_in_process_or_outbound",
+          )
+          for name in required:
+              if lines[f"test {name} ... ok"] != 1:
+                  raise SystemExit(f"Required async case not executed exactly once: {name}")
+          print(f"PASS: {len(required)} additional named async regressions")
           PYTHON
 
       - name: Model-generated asynchronous trace inventory
@@ -415,7 +429,12 @@ jobs:
             redis_v2::tests::review_redis_acquire_after_pool_wait \
             redis_v2::tests::review_redis_renew_after_pool_wait \
             sqlite_v2::tests::review_sqlite_renew_after_writer_wait \
-            turso_v2::tests::review_turso_renew_after_writer_wait
+            turso_v2::tests::review_turso_renew_after_writer_wait \
+            v2::tests::inmem_renewal_never_shortens_autocommit_or_transaction \
+            sqlite_v2::tests::sqlite_renewal_never_shortens_autocommit_or_transaction \
+            turso_v2::tests::turso_renewal_never_shortens_autocommit_or_transaction \
+            postgres_v2::tests::postgres_renewal_never_shortens_autocommit_or_transaction \
+            redis_v2::tests::redis_renewal_never_shortens
           do
             grep -Fx "test $test_name ... ok" "$report"
           done

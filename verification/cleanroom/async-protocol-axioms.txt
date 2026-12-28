@@ -5,12 +5,19 @@
 'LeaseProtocol.expiredAckCannotBeFresh' depends on axioms: [propext, Quot.sound]
 'LeaseProtocol.oldAckTrace' depends on axioms: [propext]
 'LeaseProtocol.epochOnlyAckInsufficient' does not depend on any axioms
+'LeaseProtocol.renewalNeverShortens' depends on axioms: [propext]
+'LeaseProtocol.zeroRenewalRetainsLiveDeadline' depends on axioms: [propext]
+'LeaseProtocol.repeatedRenewalsNeverShorten' depends on axioms: [propext]
+'LeaseProtocol.replacementAtZeroViolatesExtension' depends on axioms: [propext, Quot.sound]
 'PollingProtocol.initOK' depends on axioms: [propext, Quot.sound]
 'PollingProtocol.preserves' depends on axioms: [propext, Classical.choice, Quot.sound]
 'PollingProtocol.noAckBeyondDurable' depends on axioms: [propext, Classical.choice, Quot.sound]
 'PollingProtocol.trackedPrefixMonotone' depends on axioms: [propext, Quot.sound]
 'PollingProtocol.partialFailureTrace' does not depend on any axioms
 'PollingProtocol.batchAckInsufficient' does not depend on any axioms
+'PollingProtocol.orderedPrefixDoesNotAckUnissued' does not depend on any axioms
+'PollingProtocol.discardWatermarkNeverRegresses' depends on axioms: [propext, Quot.sound]
+'PollingProtocol.discardWatermarkCoversAll' depends on axioms: [propext, Quot.sound]
 'WebhookProtocol.initOK' depends on axioms: [propext]
 'WebhookProtocol.preserves' depends on axioms: [propext]
 'WebhookProtocol.noRestartBeforeDelete' does not depend on any axioms

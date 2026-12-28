@@ -1317,10 +1317,11 @@ async fn independent_drafter_desired_trace<P, B, L>(
         }
         Err(err) => panic!("unexpected terminal result {err:?}; lost={lost} desired={desired:?}"),
     }
-    let h = history.lock().unwrap();
-    assert_eq!(h.last().unwrap(), final_text);
-    assert!(h.len() <= before + 1, "duplicate terminal edit {h:?}");
-    drop(h);
+    {
+        let h = history.lock().unwrap();
+        assert_eq!(h.last().unwrap(), final_text);
+        assert!(h.len() <= before + 1, "duplicate terminal edit {h:?}");
+    }
     server.abort();
     let _ = server.await;
 }

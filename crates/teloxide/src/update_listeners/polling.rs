@@ -515,6 +515,11 @@ where
 ///     P->>C: None
 /// ```
 ///
+/// Ordinary polling yields unique fresh update IDs in increasing order. An
+/// out-of-order batch is sorted before yielding anything. A duplicate or
+/// stale ID makes the stream stop without acknowledging that batch; durable
+/// polling rejects invalid order before admission as before.
+///
 /// [get_updates]: crate::requests::Requester::get_updates
 /// [`Dispatcher`]: crate::dispatching::Dispatcher
 #[must_use = "`Polling` is an update listener and does nothing unless used"]
@@ -1063,33 +1068,41 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
 
                     return Ready(Some(Err(err)));
                 }
-                Ok(updates) => {
+                Ok(mut updates) => {
                     // Once we got the update the backoff reconnection strategy worked
                     *this.error_count = 0;
 
                     if initial_drop {
-                        // Successful destructive drop: discard the batch
-                        // and acknowledge through its last update only
-                        // (the drop's purpose), never re-derive the
-                        // watermark from ordinary buffered receipts.
-                        if let Some(upd) = updates.last() {
-                            this.polling.last_issued_offset = upd.id.as_offset();
+                        // Successful destructive drop: all received items are
+                        // discarded, so acknowledge through the highest ID,
+                        // without regressing an existing watermark.
+                        if let Some(offset) = updates.iter().map(|upd| upd.id.as_offset()).max() {
+                            this.polling.last_issued_offset =
+                                this.polling.last_issued_offset.max(offset);
                         }
                     } else {
-                        // An invalid batch order could acknowledge a later,
-                        // unadmitted lower ID. Reject before admitting anything.
+                        // Ordinary polling can recover from a non-ordered
+                        // batch of unique, fresh IDs before yielding any item.
+                        // Merely taking max(offset, yielded_id) would discard an
+                        // unissued lower ID if this stream were dropped early.
+                        // Durable polling preserves its stricter admission rule.
+                        if this.polling.admission.is_none()
+                            && updates.windows(2).any(|pair| pair[0].id.0 > pair[1].id.0)
+                        {
+                            updates.sort_unstable_by_key(|upd| upd.id.0);
+                        }
+                        let invalid = updates.first().is_some_and(|upd| {
+                            !admission_policy::strictly_increasing(
+                                this.polling.last_issued_offset,
+                                upd.id.as_offset(),
+                            )
+                        }) || updates.windows(2).any(|pair| {
+                            !admission_policy::strictly_increasing(
+                                pair[0].id.as_offset(),
+                                pair[1].id.as_offset(),
+                            )
+                        });
                         if let Some(admission) = &this.polling.admission {
-                            let invalid = updates.first().is_some_and(|upd| {
-                                !admission_policy::strictly_increasing(
-                                    this.polling.last_issued_offset,
-                                    upd.id.as_offset(),
-                                )
-                            }) || updates.windows(2).any(|pair| {
-                                !admission_policy::strictly_increasing(
-                                    pair[0].id.as_offset(),
-                                    pair[1].id.as_offset(),
-                                )
-                            });
                             if invalid {
                                 admission.on_event(EVENT_INVALID_BATCH);
                                 *this.force_stop = true;
@@ -1105,6 +1118,13 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                                         ordered_ids: updates.iter().map(|upd| upd.id).collect(),
                                     });
                             }
+                        } else if invalid {
+                            log::error!(
+                                "invalid polling batch: duplicate or stale update ID; no update \
+                                 \n                                 from the batch acknowledged"
+                            );
+                            *this.force_stop = true;
+                            return Ready(None);
                         }
                         // Buffer only; watermark advances on yield above.
                         *this.buffer = updates.into_iter();

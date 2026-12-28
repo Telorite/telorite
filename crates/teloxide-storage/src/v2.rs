@@ -536,7 +536,10 @@ pub trait LeaseStorage: Send + Sync + 'static {
     ) -> BoxFuture<'static, Result<Option<Lease>, Self::Error>>;
 
     /// Extends the lease iff it is still ours (same fencing token, not
-    /// expired). `false` = lost; the caller must stop acting on the lease.
+    /// expired). The stored deadline never decreases: renewal retains the
+    /// later of the current deadline and the new deadline computed from TTL.
+    /// A zero TTL retains a live lease; use [`Self::release`] to relinquish it.
+    /// `false` = lost; the caller must stop acting on the lease.
     #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn renew(&self, lease: &Lease, ttl: Duration) -> BoxFuture<'static, Result<bool, Self::Error>>;
 
@@ -759,7 +762,7 @@ fn mem_renew(leases: &mut HashMap<ScopedKey, InMemLease>, lease: &Lease, ttl: Du
     let now = Instant::now();
     match leases.get_mut(lease.key()) {
         Some(current) if current.fencing == lease.fencing && current.deadline > now => {
-            current.deadline = add_duration(now, ttl);
+            current.deadline = current.deadline.max(add_duration(now, ttl));
             true
         }
         _ => false,
@@ -1253,6 +1256,32 @@ impl LeaseStorage for InMemTx {
     }
 }
 
+// Shared contract for every native LeaseStorage backend and transaction.
+// A short renewal can never give another claimant the live lease; release
+// remains the explicit hand-off operation. The only sleep is longer than
+// the intentionally tiny candidate deadline, far shorter than the live TTL.
+#[cfg(test)]
+pub(crate) async fn renewal_never_shortens_contract<S: LeaseStorage>(store: &S, key: ScopedKey) {
+    let ttl = Duration::from_secs(60);
+    let first = store.acquire(key.clone(), ttl).await.unwrap().unwrap();
+    for shorter in [Duration::ZERO, Duration::from_millis(1), Duration::ZERO] {
+        assert!(store.renew(&first, shorter).await.unwrap());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(
+            store.acquire(key.clone(), ttl).await.unwrap().is_none(),
+            "short renewal released an originally live lease: {shorter:?}"
+        );
+    }
+    assert!(store.renew(&first, ttl * 2).await.unwrap());
+    assert!(store.renew(&first, Duration::ZERO).await.unwrap());
+    assert!(store.acquire(key.clone(), ttl).await.unwrap().is_none());
+    assert!(store.release(&first).await.unwrap());
+    let second = store.acquire(key, ttl).await.unwrap().unwrap();
+    assert!(second.fencing_token() > first.fencing_token());
+    assert!(!store.renew(&first, ttl).await.unwrap());
+    assert!(store.release(&second).await.unwrap());
+}
+
 #[cfg(test)]
 pub(crate) mod capability_contract {
     use super::{Capabilities, KvStorage, LeaseStorage, TransactionalStorage, VersionedStorage};
@@ -1614,6 +1643,15 @@ mod tests {
         assert_eq!(storage.get(&b).await.unwrap(), None);
         storage.put(b, b"b".to_vec()).await.unwrap();
         assert_eq!(storage.get(&a).await.unwrap().as_deref(), Some(b"a".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn inmem_renewal_never_shortens_autocommit_or_transaction() {
+        let store = InMemKvStorage::new();
+        renewal_never_shortens_contract(&*store, key("renewal", "auto")).await;
+        let tx = store.begin().await.unwrap();
+        renewal_never_shortens_contract(&tx, key("renewal", "tx")).await;
+        tx.commit().await.unwrap();
     }
 
     #[tokio::test]

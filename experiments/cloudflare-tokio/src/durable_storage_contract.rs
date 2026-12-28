@@ -268,6 +268,8 @@ impl DurableStorageContract {
             storage.renew(&held, Duration::MAX).await,
             Err(StorageError::Unsupported(_))
         ));
+        assert!(storage.renew(&held, Duration::ZERO).await?);
+        assert!(storage.acquire(lease_key.clone(), Duration::from_secs(60)).await?.is_none());
         assert!(storage.renew(&held, Duration::from_secs(60)).await?);
         let out_of_range = Lease::from_parts(lease_key.clone(), u64::MAX, Instant::now());
         assert!(!storage.renew(&out_of_range, Duration::from_secs(60)).await?);

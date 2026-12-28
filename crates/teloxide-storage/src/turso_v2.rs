@@ -720,8 +720,9 @@ impl LeaseStorage for TursoKvStorage {
                     };
                     let updated = conn
                         .execute(
-                            "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE \
-                             scope = ? AND key = ? AND fencing = ? AND deadline_unix_ms > ?",
+                            "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = \
+                             MAX(deadline_unix_ms, ?) WHERE scope = ? AND key = ? AND fencing = ? \
+                             AND deadline_unix_ms > ?",
                             (
                                 deadline,
                                 lease.key().scope().as_str().to_owned(),
@@ -1199,8 +1200,9 @@ impl LeaseStorage for TursoTx {
             let conn = operation.await?;
             let updated = conn
                 .execute(
-                    "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? \
-                     AND key = ? AND fencing = ? AND deadline_unix_ms > ?",
+                    "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = \
+                     MAX(deadline_unix_ms, ?) WHERE scope = ? AND key = ? AND fencing = ? AND \
+                     deadline_unix_ms > ?",
                     (
                         deadline_unix_ms(now_unix_ms(), ttl)?,
                         lease.key().scope().as_str().to_owned(),
@@ -1560,6 +1562,23 @@ mod tests {
 
         drop(storage);
         cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn turso_renewal_never_shortens_autocommit_or_transaction() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        for mvcc in [false, true] {
+            let path =
+                temp_db_path(if mvcc { "renew-no-shorten-mvcc" } else { "renew-no-shorten-wal" });
+            let store = TursoKvStorage::open_inner(&path, mvcc).await.unwrap();
+            crate::v2::renewal_never_shortens_contract(&*store, key("renewal", "auto")).await;
+            let tx = store.begin().await.unwrap();
+            crate::v2::renewal_never_shortens_contract(&tx, key("renewal", "tx")).await;
+            tx.commit().await.unwrap();
+            drop(store);
+            cleanup(&path);
+        }
     }
 
     #[tokio::test]

@@ -15,7 +15,7 @@ generated_external_axioms = [
 # refinement theorems below; their axiom dependencies therefore flow into
 # those theorem results.
 transitively_audited_private_theorems = [
-  "teloxide_utf16_verification.checked_preview_increment_refines",
+  "teloxide_utf16_verification.saturating_preview_increment_refines",
   "Teloxide.RendererLiteral.backslashReserved",
   "Teloxide.RendererLiteral.markdownStep",
   "Teloxide.RendererLiteral.htmlStep",

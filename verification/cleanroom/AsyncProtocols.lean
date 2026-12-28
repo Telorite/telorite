@@ -120,6 +120,25 @@ theorem epochOnlyAckInsufficient :
     otherOwner.ackEpoch = otherOwner.grantEpoch ∧
     otherOwner.ackUntil ≤ otherOwner.now ∧
     otherOwner.ackEpoch ≠ otherOwner.epoch := by decide
+-- Storage V2 maintainer contract: renewal is an extension, not release.
+-- This is the backend's mathematical deadline policy. SQL, Lua, Instant
+-- and Workerd application of it are separate executable obligations.
+def renewalDeadline (current now ttl : Nat) : Nat := max current (now + ttl)
+
+theorem renewalNeverShortens (current now ttl : Nat) :
+    current ≤ renewalDeadline current now ttl := Nat.le_max_left _ _
+
+theorem zeroRenewalRetainsLiveDeadline (current now : Nat) (live : now < current) :
+    renewalDeadline current now 0 = current := by
+  simp [renewalDeadline, Nat.max_eq_left (Nat.le_of_lt live)]
+
+theorem repeatedRenewalsNeverShorten (current now1 ttl1 now2 ttl2 : Nat) :
+    current ≤ renewalDeadline (renewalDeadline current now1 ttl1) now2 ttl2 :=
+  Nat.le_trans (renewalNeverShortens current now1 ttl1) (renewalNeverShortens _ now2 ttl2)
+
+theorem replacementAtZeroViolatesExtension (current now : Nat) (live : now < current) :
+    ¬ current ≤ now + 0 := by omega
+
 end LeaseProtocol
 
 namespace PollingProtocol
@@ -167,6 +186,39 @@ theorem partialFailureTrace : Reach Step initial firstStored := by
   · exact Step.storeFails firstStored
 
 theorem batchAckInsufficient : firstStored.persisted < firstStored.fetched := by decide
+-- Ordinary polling uses numeric Telegram offsets only after choosing an
+-- increasing sequence of distinct fresh IDs. The sorting implementation and
+-- validation/refusal are runtime obligations, not assumptions about HTTP.
+theorem orderedPrefixDoesNotAckUnissued (issued : Nat) (remaining : List Nat)
+    (ordered : ∀ id, id ∈ remaining → issued < id) :
+    ∀ id, id ∈ remaining → issued + 1 ≤ id := by
+  intro id h
+  exact Nat.succ_le_of_lt (ordered id h)
+
+def discardWatermark (previous : Nat) (ids : List Nat) : Nat :=
+  ids.foldl (fun w id => max w (id + 1)) previous
+
+theorem discardWatermarkNeverRegresses (previous : Nat) (ids : List Nat) :
+    previous ≤ discardWatermark previous ids := by
+  induction ids generalizing previous with
+  | nil => simp [discardWatermark]
+  | cons id ids ih =>
+    unfold discardWatermark
+    simp only [List.foldl_cons]
+    exact Nat.le_trans (Nat.le_max_left _ _) (ih _)
+
+theorem discardWatermarkCoversAll (previous : Nat) (ids : List Nat) (id : Nat)
+    (h : id ∈ ids) : id + 1 ≤ discardWatermark previous ids := by
+  induction ids generalizing previous with
+  | nil => simp at h
+  | cons head rest ih =>
+    simp only [List.mem_cons] at h
+    unfold discardWatermark
+    simp only [List.foldl_cons]
+    rcases h with rfl | hrest
+    · exact Nat.le_trans (Nat.le_max_right _ _) (discardWatermarkNeverRegresses _ _)
+    · exact ih _ hrest
+
 end PollingProtocol
 
 namespace WebhookProtocol
@@ -420,12 +472,19 @@ end SegmentProtocol
 #print axioms LeaseProtocol.expiredAckCannotBeFresh
 #print axioms LeaseProtocol.oldAckTrace
 #print axioms LeaseProtocol.epochOnlyAckInsufficient
+#print axioms LeaseProtocol.renewalNeverShortens
+#print axioms LeaseProtocol.zeroRenewalRetainsLiveDeadline
+#print axioms LeaseProtocol.repeatedRenewalsNeverShorten
+#print axioms LeaseProtocol.replacementAtZeroViolatesExtension
 #print axioms PollingProtocol.initOK
 #print axioms PollingProtocol.preserves
 #print axioms PollingProtocol.noAckBeyondDurable
 #print axioms PollingProtocol.trackedPrefixMonotone
 #print axioms PollingProtocol.partialFailureTrace
 #print axioms PollingProtocol.batchAckInsufficient
+#print axioms PollingProtocol.orderedPrefixDoesNotAckUnissued
+#print axioms PollingProtocol.discardWatermarkNeverRegresses
+#print axioms PollingProtocol.discardWatermarkCoversAll
 #print axioms WebhookProtocol.initOK
 #print axioms WebhookProtocol.preserves
 #print axioms WebhookProtocol.noRestartBeforeDelete

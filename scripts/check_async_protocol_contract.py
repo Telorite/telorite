@@ -62,7 +62,7 @@ def main():
         rows = [line for line in exported if line.split("\t", 1)[0] in TYPES]
         audit = proof_lines + [line for line in exported if line.split("\t", 1)[0] not in TYPES]
         expected_axioms = (CONTRACT / "async-protocol-axioms.txt").read_text().splitlines()
-        require(audit == expected_axioms and len(audit) == 37, "unexpected kernel axiom inventory")
+        require(audit == expected_axioms and len(audit) == 44, "unexpected kernel axiom inventory")
         require(not any("sorryAx" in line for line in audit), "unproved theorem")
         require(rows == expected, "Lean emitted a different ordered fixture")
         verify_rows(expected, rows)
@@ -70,7 +70,7 @@ def main():
             copy = ROOT / "crates" / crate / "tests" / "fixtures" / "async-protocol-traces.tsv"
             require(copy.read_bytes() == (CONTRACT / "async-protocol-traces.tsv").read_bytes(),
                     f"crate fixture drift: {crate}")
-        print("PASS: 37 audited theorem reports, 122 generated rows, both crate copies")
+        print("PASS: 44 audited theorem reports, 122 generated rows, both crate copies")
     elif args.runtime:
         # Do not let universal-newline translation hide embedded CR.
         actual_count = verify_runtime(expected, args.runtime.read_bytes().decode("utf-8"))

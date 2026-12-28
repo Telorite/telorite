@@ -49,14 +49,23 @@ public-contract breaks use minor releases.
 - Keep lease deadlines consistent across Redis, SQLite and Turso storage;
   use the backend's admitted transaction or server clock and retain conservative
   acknowledgement bounds. The facade requires storage ^0.1.2.
+- Storage V2 renewals never shorten a live lease on any backend or transaction.
+  A zero TTL retains the existing deadline; use `release` to relinquish it.
+- Ordinary polling orders distinct fresh IDs before yielding, refuses duplicate
+  or stale batches without advancing the watermark, and initial destructive
+  drop acknowledges the highest returned ID. Durable admission is unchanged.
+- A locally settled empty Drafter snapshot is not backend confirmation and
+  does not reset consecutive backend failures.
 
 ### Tests
 
 - Add class-level independent contract and integration regressions for
   attribution, Unicode folding, scheduler scopes and Outbox lifecycle,
   webhook ownership, Drafter delivery, and ordinary/durable polling.
-- Require 146 frozen named regression scenarios across the native compiler lanes;
-  generate 122 asynchronous trace identities from independently audited Lean models;
+- Require 146 frozen named regression scenarios plus five additional polling/
+  Drafter regression identities across the native compiler lanes; separately require
+  the five native Storage V2 renewal tests, including their transaction and backend cases.
+  Generate 122 asynchronous trace identities and audit 44 independent Lean theorem reports;
   check independent Lean models, source-linked proofs and negative proof gates.
 
 See the [draft release notes](docs/releases/0.21.2.md). Core 0.17.2 and

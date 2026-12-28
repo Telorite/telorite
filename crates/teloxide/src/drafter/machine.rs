@@ -1515,6 +1515,8 @@ where
     }
 
     /// Waits until a revision existing at call time has been delivered.
+    /// A revision whose accumulator produces no preview is settled locally;
+    /// this does not confirm a remote message or reset backend failure history.
     pub async fn flush(&self) -> Result<DraftRevision, DraftFlushError> {
         let target = self.source.current_revision();
         if (self.source_failed)(&self.source) {
@@ -3340,6 +3342,89 @@ mod tests {
         ));
         assert_eq!(*attempts.lock().unwrap(), 1);
         let _ = drafter.abort().await;
+    }
+
+    async fn empty_snapshot_is_neutral_contract<L: DrafterRateLimiter>(limiter: L) {
+        struct OptionalSnapshot(Option<String>);
+        impl DraftAccumulator for OptionalSnapshot {
+            type Update = Option<String>;
+            type Preview = String;
+            fn apply(&mut self, update: Self::Update) {
+                self.0 = update;
+            }
+            fn snapshot(&self) -> Option<Self::Preview> {
+                self.0.clone()
+            }
+            fn reset_segment(&mut self) {
+                self.0 = None;
+            }
+        }
+        let attempts = Arc::new(Mutex::new(0));
+        let observer = RecordingObserver::default();
+        let backend = AlwaysRetryAfterBackend {
+            retry_after: Duration::from_secs(1),
+            preview_attempts: Some(Arc::clone(&attempts)),
+            commit_attempts: Arc::new(Mutex::new(0)),
+            finish_attempts: Arc::new(Mutex::new(0)),
+            abort_calls: Arc::new(Mutex::new(0)),
+        };
+        let (owner, sink) = Drafter::accumulating_with_observer(
+            OptionalSnapshot(None),
+            backend,
+            limiter,
+            DraftConfig { max_consecutive_preview_failures: Some(2), ..DraftConfig::default() },
+            Arc::new(observer.clone()),
+        )
+        .unwrap();
+        sink.push(Some("first".into())).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if observer
+                    .events
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|e| e.kind == DrafterEventKind::RetryAfter)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap();
+        sink.push(None).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), owner.flush()).await.unwrap().unwrap();
+        assert_eq!(
+            *attempts.lock().unwrap(),
+            1,
+            "empty snapshot is not a request or backend confirmation"
+        );
+        sink.push(Some("second".into())).unwrap();
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(3), owner.flush()).await,
+            Ok(Err(DraftFlushError::PreviewDisabled))
+        ));
+        assert_eq!(*attempts.lock().unwrap(), 2);
+        let _ = owner.abort().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn empty_snapshot_does_not_reset_consecutive_failures_in_process_or_outbound() {
+        empty_snapshot_is_neutral_contract(InProcessRateLimiter::new(
+            Duration::ZERO,
+            Duration::ZERO,
+        ))
+        .await;
+        let limiter = DrafterOutboundLimiter::new(
+            OutboundQueue::new_spawn(OutboundSettings {
+                limits: OutboundLimits { global: Vec::new(), chat: Vec::new() },
+                queue_capacity: 16,
+                aging: AgingPolicy { quantum: Duration::from_secs(1), max_boost: u8::MAX },
+            })
+            .unwrap(),
+        );
+        empty_snapshot_is_neutral_contract(limiter).await;
     }
 
     #[tokio::test(start_paused = true)]

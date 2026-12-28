@@ -171,19 +171,15 @@ def drafter_preview_address_policy.classify_preview_address
         else ok drafter_preview_address_policy.PreviewAddress.Ordinary
 
 /-- [teloxide_utf16_verification::drafter_preview_failure_policy::count_after_observation]:
-    Source: 'src/drafter_preview_failure_policy.rs', lines 3:0-12:1 -/
+    Source: 'src/drafter_preview_failure_policy.rs', lines 3:0-9:1 -/
 def drafter_preview_failure_policy.count_after_observation
   (previous : Std.U32) (confirmed : Bool) : Result Std.U32 := do
   if confirmed
   then ok 0#u32
-  else
-    let o ← lift (U32.checked_add previous 1#u32)
-    match o with
-    | none => ok core.num.U32.MAX
-    | some next => ok next
+  else ok (core.num.U32.saturating_add previous 1#u32)
 
 /-- [teloxide_utf16_verification::drafter_preview_failure_policy::limit_reached]:
-    Source: 'src/drafter_preview_failure_policy.rs', lines 14:0-19:1 -/
+    Source: 'src/drafter_preview_failure_policy.rs', lines 11:0-16:1 -/
 def drafter_preview_failure_policy.limit_reached
   (count : Std.U32) (limit : Option Std.U32) : Result Bool := do
   match limit with

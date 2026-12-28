@@ -6,33 +6,19 @@ open Aeneas Aeneas.Std Result
 namespace teloxide_utf16_verification
 
 @[utf16_audit]
-private theorem checked_preview_increment_refines (current : U32) :
-    (match U32.checked_add current 1#u32 with
-     | some next => next
-     | none => 4294967295#u32) =
+private theorem saturating_preview_increment_refines (current : U32) :
+    core.num.U32.saturating_add current 1#u32 =
       U32.ofNatCore (min (current.val + 1) (2^32 - 1))
         (by change min (current.val + 1) (2^32 - 1) < 2^32; omega) := by
-  have h := U32.checked_add_bv_spec current 1#u32
-  cases hr : U32.checked_add current 1#u32 with
-  | none =>
-    rw [hr] at h
-    rw [U32.max_eq] at h
-    apply UScalar.eq_of_val_eq
-    rw [U32.ofNatCore_val_eq]
-    have hb : 2^32 - 1 ≤ current.val + 1 := by
-      simp at h
-      omega
-    rw [Nat.min_eq_right hb]
-    decide
-  | some next =>
-    rw [hr] at h
-    have hb := h.1
-    rw [U32.max_eq] at hb
-    apply UScalar.eq_of_val_eq
-    rw [U32.ofNatCore_val_eq]
-    have bound : current.val + 1 ≤ 2^32 - 1 := by simpa using hb
-    rw [Nat.min_eq_left bound]
-    simpa using h.2.1
+  apply UScalar.eq_of_val_eq
+  rw [U32.ofNatCore_val_eq]
+  unfold core.num.U32.saturating_add UScalar.saturating_add UScalar.val
+  simp only [UScalar.max_UScalarTy_U32_eq, U32.max_eq, UScalarTy.U32_numBits_eq,
+    BitVec.toNat_ofNat]
+  change min 4294967295 (current.val + 1) % (2^32) = min (current.val + 1) (2^32 - 1)
+  have bound : min 4294967295 (current.val + 1) < 2^32 := by omega
+  rw [Nat.mod_eq_of_lt bound]
+  exact Nat.min_comm _ _
 
 unseal Result in
 @[utf16_audit]
@@ -41,25 +27,11 @@ theorem model_drafter_preview_failure_count.proof.refines :
   intro previous confirmed
   cases confirmed with
   | false =>
-    have h := checked_preview_increment_refines previous
-    cases hr : U32.checked_add previous 1#u32 with
-    | none =>
-      rw [hr] at h
-      have hmax : core.num.U32.MAX = 4294967295#u32 := by
-        apply UScalar.eq_of_val_eq
-        decide
-      simpa [model_drafter_preview_failure_count,
-        drafter_preview_failure_policy.count_after_observation,
-        drafter_preview_failure_spec.countAfter,
-        Teloxide.DrafterFailureStreak.countStep, Teloxide.DrafterFailureStreak.represented,
-        lift, hr, hmax] using congrArg Result.ok h
-    | some next =>
-      rw [hr] at h
-      simpa [model_drafter_preview_failure_count,
-        drafter_preview_failure_policy.count_after_observation,
-        drafter_preview_failure_spec.countAfter,
-        Teloxide.DrafterFailureStreak.countStep, Teloxide.DrafterFailureStreak.represented,
-        lift, hr] using congrArg Result.ok h
+    simpa [model_drafter_preview_failure_count,
+      drafter_preview_failure_policy.count_after_observation,
+      drafter_preview_failure_spec.countAfter,
+      Teloxide.DrafterFailureStreak.countStep, Teloxide.DrafterFailureStreak.represented,
+      lift] using congrArg Result.ok (saturating_preview_increment_refines previous)
   | true =>
     simp [model_drafter_preview_failure_count,
       drafter_preview_failure_policy.count_after_observation,

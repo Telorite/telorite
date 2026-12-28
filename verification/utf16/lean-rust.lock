@@ -1333,7 +1333,7 @@ proof = "lean/Proofs/DrafterConfirmation.lean:19"
 rust = "crate::model_drafter_preview_failure_count"
 lean = "teloxide_utf16_verification.model_drafter_preview_failure_count"
 items = [
-  { rust = "crate::drafter_preview_failure_policy::count_after_observation", hash = "sha256:51e53f79ecfa4925ac52ebdfc3761c7997c937ba6552b865c134f897e6b83ed5" },
+  { rust = "crate::drafter_preview_failure_policy::count_after_observation", hash = "sha256:067f0481501c3cb559eff59888e5fcd2d3fd7068cc2dd89f0c7f98df0c944b52" },
   { rust = "crate::model_drafter_preview_failure_count", hash = "sha256:24a46f471f850012bae9ea3948aee8088473287015fa1f9dc338fad64d96a612" },
 ]
 
@@ -1345,7 +1345,7 @@ spec_hash = "sha256:ce5fb90596b8ccb4c1e098f5911959631eff45e770ea2ad173928877d0e6
 hash = "sha256:13ddbf5cac71098ed05a3345e8295d04f670f8e642817543702f2329bb721189"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/DrafterFailureStreak.lean:38"
+proof = "lean/Proofs/DrafterFailureStreak.lean:24"
 
 [[model]]
 rust = "crate::model_drafter_preview_failure_limit"
@@ -1363,4 +1363,4 @@ spec_hash = "sha256:ce5fb90596b8ccb4c1e098f5911959631eff45e770ea2ad173928877d0e6
 hash = "sha256:0465af4b9ad162b1704da8ab84992880f8a31b081688164b4a7e9c38e0df0194"
 status = "proved"
 axioms = ["Quot.sound", "propext"]
-proof = "lean/Proofs/DrafterFailureStreak.lean:73"
+proof = "lean/Proofs/DrafterFailureStreak.lean:45"

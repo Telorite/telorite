@@ -422,8 +422,8 @@ impl LeaseStorage for SqliteKvStorage {
             let now = now_unix_ms();
             let deadline = deadline_unix_ms(now, ttl)?;
             let updated = sqlx::query(
-                "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? AND \
-                 key = ? AND fencing = ? AND deadline_unix_ms > ?",
+                "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = MAX(deadline_unix_ms, \
+                 ?) WHERE scope = ? AND key = ? AND fencing = ? AND deadline_unix_ms > ?",
             )
             .bind(deadline)
             .bind(key.scope().as_str())
@@ -1017,8 +1017,8 @@ impl LeaseStorage for SqliteTx {
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let updated = sqlx::query(
-                "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? AND \
-                 key = ? AND fencing = ? AND deadline_unix_ms > ?",
+                "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = MAX(deadline_unix_ms, \
+                 ?) WHERE scope = ? AND key = ? AND fencing = ? AND deadline_unix_ms > ?",
             )
             .bind(deadline_unix_ms(now_unix_ms(), ttl)?)
             .bind(lease.key().scope().as_str())
@@ -1203,6 +1203,20 @@ mod tests {
         assert!(!storage.release(&first).await.unwrap());
 
         drop(storage);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_renewal_never_shortens_autocommit_or_transaction() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        let path = temp_db_path("renew-never-shorten");
+        let store = SqliteKvStorage::open(&path).await.unwrap();
+        crate::v2::renewal_never_shortens_contract(&*store, key("renewal", "auto")).await;
+        let tx = store.begin().await.unwrap();
+        crate::v2::renewal_never_shortens_contract(&tx, key("renewal", "tx")).await;
+        tx.commit().await.unwrap();
+        drop(store);
         let _ = std::fs::remove_file(&path);
     }
 

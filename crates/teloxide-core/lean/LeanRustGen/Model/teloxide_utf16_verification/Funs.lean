@@ -145,8 +145,8 @@ def drafter_confirmation_policy.classify_confirmation
 /-- [teloxide_utf16_verification::drafter_confirmation_policy::restore_after_rejection]:
     Source: 'src/drafter_confirmation_policy.rs', lines 22:0-24:1 -/
 def drafter_confirmation_policy.restore_after_rejection
-  (retry_after : Bool) (retained : Bool) : Result Bool := do
-  if retry_after
+  (definite_rejection : Bool) (retained : Bool) : Result Bool := do
+  if definite_rejection
   then ok retained
   else ok false
 
@@ -169,6 +169,26 @@ def drafter_preview_address_policy.classify_preview_address
         if legacy_callback
         then ok drafter_preview_address_policy.PreviewAddress.Ephemeral
         else ok drafter_preview_address_policy.PreviewAddress.Ordinary
+
+/-- [teloxide_utf16_verification::drafter_preview_failure_policy::count_after_observation]:
+    Source: 'src/drafter_preview_failure_policy.rs', lines 3:0-12:1 -/
+def drafter_preview_failure_policy.count_after_observation
+  (previous : Std.U32) (confirmed : Bool) : Result Std.U32 := do
+  if confirmed
+  then ok 0#u32
+  else
+    let o ← lift (U32.checked_add previous 1#u32)
+    match o with
+    | none => ok core.num.U32.MAX
+    | some next => ok next
+
+/-- [teloxide_utf16_verification::drafter_preview_failure_policy::limit_reached]:
+    Source: 'src/drafter_preview_failure_policy.rs', lines 14:0-19:1 -/
+def drafter_preview_failure_policy.limit_reached
+  (count : Std.U32) (limit : Option Std.U32) : Result Bool := do
+  match limit with
+  | none => ok false
+  | some limit1 => ok (count >= limit1)
 
 /-- [teloxide_utf16_verification::drafter_timer_deadline_policy::admit_deadline]:
     Source: 'src/drafter_timer_deadline_policy.rs', lines 3:0-9:1 -/
@@ -2923,5 +2943,19 @@ def model_drafter_confirmation
 def model_drafter_restore_on_rejection
   (rejected : Bool) (retained : Bool) : Result Bool := do
   drafter_confirmation_policy.restore_after_rejection rejected retained
+
+/-- [teloxide_utf16_verification::model_drafter_preview_failure_count]:
+    Source: 'src/lib.rs', lines 1393:0-1395:1
+    Visibility: public -/
+def model_drafter_preview_failure_count
+  (previous : Std.U32) (confirmed : Bool) : Result Std.U32 := do
+  drafter_preview_failure_policy.count_after_observation previous confirmed
+
+/-- [teloxide_utf16_verification::model_drafter_preview_failure_limit]:
+    Source: 'src/lib.rs', lines 1398:0-1400:1
+    Visibility: public -/
+def model_drafter_preview_failure_limit
+  (count : Std.U32) (limit : Option Std.U32) : Result Bool := do
+  drafter_preview_failure_policy.limit_reached count limit
 
 end teloxide_utf16_verification

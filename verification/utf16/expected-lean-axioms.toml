@@ -15,6 +15,7 @@ generated_external_axioms = [
 # refinement theorems below; their axiom dependencies therefore flow into
 # those theorem results.
 transitively_audited_private_theorems = [
+  "teloxide_utf16_verification.checked_preview_increment_refines",
   "Teloxide.RendererLiteral.backslashReserved",
   "Teloxide.RendererLiteral.markdownStep",
   "Teloxide.RendererLiteral.htmlStep",
@@ -957,4 +958,56 @@ axioms = []
 
 [[theorem]]
 name = "teloxide_utf16_verification.model_drafter_restore_on_rejection.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.confirmation_independent_of_origin"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.reset_after_arbitrary_prefix"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.count_repeated_failures"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.disabled_sticky"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.neutral_preserves_streak"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.nonconsecutive_rejection_remains_enabled"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.threshold_reached_without_confirmation"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.unlimited_failures_do_not_disable"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.represented_threshold_equivalence"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.represented_failure_step"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.represented_confirmation_step"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_preview_failure_count.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_preview_failure_limit.proof.refines"
 axioms = ["Quot.sound", "propext"]

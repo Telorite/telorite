@@ -695,3 +695,19 @@ items = ["crate::drafter_confirmation_policy::restore_after_rejection", "crate::
 label = "refines"
 spec = "drafter_confirmation_spec.restoreOnRejection"
 axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_preview_failure_count"
+lean_model = "teloxide_utf16_verification.model_drafter_preview_failure_count"
+items = ["crate::drafter_preview_failure_policy::count_after_observation", "crate::model_drafter_preview_failure_count"]
+label = "refines"
+spec = "drafter_preview_failure_spec.countAfter"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_preview_failure_limit"
+lean_model = "teloxide_utf16_verification.model_drafter_preview_failure_limit"
+items = ["crate::drafter_preview_failure_policy::limit_reached", "crate::model_drafter_preview_failure_limit"]
+label = "refines"
+spec = "drafter_preview_failure_spec.limitReached"
+axioms = ["Quot.sound", "propext"]

@@ -20,6 +20,7 @@ use tracing::Instrument;
 
 use super::{
     observer::{next_instance_id, DrafterErrorEvent},
+    preview_failure_policy::{count_after_observation, limit_reached},
     AccumulatorSource, CleanupFailure, DeliveryCertainty, DraftAbortError, DraftCommitError,
     DraftConfig, DraftFinishError, DraftFlushError, DraftPushError, DraftRevision, DraftStartError,
     DrafterAcquireError, DrafterBackend, DrafterCapabilities, DrafterErrorClass,
@@ -769,8 +770,7 @@ where
             return PreviewRunResult::Continue;
         }
         if let Some(revision) = no_op_revision {
-            self.last_delivered = self.last_delivered.max(revision);
-            self.source.mark_delivered(revision);
+            self.acknowledge_preview(revision);
             self.complete_flushes();
             return PreviewRunResult::Continue;
         }
@@ -817,8 +817,7 @@ where
             })
         {
             complete_permit(&self.limiter, permit, DrafterPermitCompletion::NoRequest).await;
-            self.last_delivered = self.last_delivered.max(snapshot.revision);
-            self.source.mark_delivered(snapshot.revision);
+            self.acknowledge_preview(snapshot.revision);
             self.complete_flushes();
             return PreviewRunResult::Continue;
         }
@@ -900,11 +899,7 @@ where
                 .await;
                 let skipped_from = DraftRevision(self.last_delivered.get().saturating_add(1));
                 let skipped_to = DraftRevision(snapshot.revision.get().saturating_sub(1));
-                self.last_delivered = self.last_delivered.max(snapshot.revision);
-                self.source.mark_delivered(snapshot.revision);
-                self.retry_delay = self.config.retry_initial;
-                self.consecutive_preview_failures = 0;
-                self.retry_not_before = None;
+                self.acknowledge_preview(snapshot.revision);
                 self.next_watchdog = self
                     .capabilities
                     .expires_without_refresh
@@ -996,28 +991,36 @@ where
         PreviewRunResult::Continue
     }
 
+    // A confirmed revision ends the failure streak regardless of whether
+    // the backend needed a request. Cadence, watchdog, and transport
+    // observations are intentionally handled by their respective paths.
+    fn acknowledge_preview(&mut self, revision: DraftRevision) {
+        self.last_delivered = self.last_delivered.max(revision);
+        self.source.mark_delivered(revision);
+        self.retry_delay = self.config.retry_initial;
+        self.consecutive_preview_failures =
+            count_after_observation(self.consecutive_preview_failures, true);
+        self.retry_not_before = None;
+    }
+
     fn handle_preview_error(&mut self, class: DrafterErrorClass, operation: DrafterOperation) {
-        self.consecutive_preview_failures = self.consecutive_preview_failures.saturating_add(1);
+        self.consecutive_preview_failures =
+            count_after_observation(self.consecutive_preview_failures, false);
+        let exhausted = limit_reached(
+            self.consecutive_preview_failures,
+            self.config.max_consecutive_preview_failures,
+        );
         match class {
             DrafterErrorClass::RetryAfter { delay, scope: _scope } => {
                 self.record(DrafterEventKind::RetryAfter, None, Some(operation));
                 self.retry_not_before = Some(PreviewRetryDelay::new(delay));
-                if self
-                    .config
-                    .max_consecutive_preview_failures
-                    .is_some_and(|max| self.consecutive_preview_failures >= max)
-                {
+                if exhausted {
                     self.preview_state = WorkerPreviewState::Disabled;
                     self.next_watchdog = None;
                     self.complete_flushes();
                 }
             }
-            DrafterErrorClass::Transient { retry_safe: true }
-                if self
-                    .config
-                    .max_consecutive_preview_failures
-                    .is_none_or(|max| self.consecutive_preview_failures < max) =>
-            {
+            DrafterErrorClass::Transient { retry_safe: true } if !exhausted => {
                 self.record(DrafterEventKind::TransientRetry, None, Some(operation));
                 self.retry_not_before = Some(PreviewRetryDelay::new(self.retry_delay));
                 self.retry_delay = self.retry_delay.saturating_mul(2).min(self.config.retry_max);

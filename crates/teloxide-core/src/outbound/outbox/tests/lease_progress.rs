@@ -1098,3 +1098,186 @@ async fn missing_periodic_ack_while_scheduler_waits_is_bounded() {
     assert_eq!(inner.get(id).unwrap().unwrap().attempt, 0);
     assert_eq!(worker.store().cancelled_renewals.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+// The scheduler charge is refundable before any durable attempt or executor
+// starts, even if the actor has already delivered a grant into the channel.
+#[tokio::test(start_paused = true)]
+async fn cancelling_worker_after_buffered_grant_refunds_without_start() {
+    for with_lane in [false, true] {
+        let inner = InMemoryOutboxStore::new();
+        let OutboxEnqueueResult::Inserted(id) = inner.enqueue(request("buffered")).await.unwrap()
+        else {
+            unreachable!()
+        };
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let queue = limited_queue();
+        let handle = queue.handle();
+        let settings = OutboxWorkerSettings {
+            lease_for: Duration::from_secs(30),
+            lane: with_lane.then(|| handle.serial_lane()),
+            ..Default::default()
+        };
+        let worker = OutboundOutbox::new(
+            inner.clone(),
+            RecordingExecutor { started: started.clone(), result: Mutex::new(VecDeque::new()) },
+            queue.clone(),
+            settings,
+        );
+        let mut running = Box::pin(worker.run_once());
+        assert!(futures::poll!(&mut running).is_pending());
+        // Do not poll the worker again. The snapshot proves the actor has
+        // granted the slot, not merely that the future returned Pending.
+        let mut granted = false;
+        for _ in 0..32 {
+            let snap = handle.snapshot().await.unwrap();
+            if snap.in_flight == 1 {
+                granted = true;
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(granted, "worker never received a buffered grant");
+        assert_eq!(inner.get(id).unwrap().unwrap().attempt, 0);
+        assert!(started.lock().unwrap().is_empty());
+        drop(running);
+        let start = tokio::time::Instant::now();
+        let permit = tokio::time::timeout(Duration::from_secs(1), handle.acquire(metadata()))
+            .await
+            .expect("pre-executor cancellation must refund grant")
+            .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(started.lock().unwrap().is_empty());
+        permit.complete(OutboundCompletion::NoRequest);
+    }
+}
+
+// A renewal ACK is evidence of a past write, not proof it remains live at
+// observation. Poll the actual heartbeat at either side of the deadline;
+// Tokio may choose the inner future when both it and timeout are ready.
+#[tokio::test(start_paused = true)]
+async fn renewal_ack_at_or_after_deadline_is_not_adopted() {
+    for (lag, expected) in [(29, true), (30, false), (31, false)] {
+        let _clock = PausedOutboxWallClock::start();
+        let inner = InMemoryOutboxStore::new();
+        let OutboxEnqueueResult::Inserted(id) =
+            inner.enqueue(request("renew-deadline")).await.unwrap()
+        else {
+            unreachable!()
+        };
+        let started_at = tokio::time::Instant::now();
+        let lease = inner
+            .claim_due(
+                OutboxWorkerId::new(1),
+                outbox_wall_now(),
+                Duration::from_secs(30),
+                NonZeroUsize::new(1).unwrap(),
+            )
+            .await
+            .unwrap()
+            .pop()
+            .unwrap()
+            .lease;
+        let store = Arc::new(TestStore::new(inner.clone(), Scenario::AckLag(lag)));
+        let mut heartbeat =
+            LeaseHeartbeat::new(store, id, lease, Duration::from_secs(30), started_at).unwrap();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let result = heartbeat.renew().await;
+        assert_eq!(result.is_ok(), expected, "ack lag {lag}: {result:?}");
+        if expected {
+            assert!(heartbeat.lease().until > lease.until);
+            assert!(heartbeat.before_local_deadline());
+        } else {
+            assert_eq!(
+                heartbeat.lease().until,
+                lease.until,
+                "expired ACK must not update snapshot"
+            );
+        }
+    }
+}
+
+// Frozen independent LeaseProtocol: receipt at the new deadline is expired,
+// receipt before it is live; do not infer freshness from the historical write.
+#[tokio::test(start_paused = true)]
+async fn independent_lease_ack_boundary_scale_matrix() {
+    let mut traces = 0;
+    for row in include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/async-protocol-traces.tsv"
+    ))
+    .lines()
+    .filter(|x| x.starts_with("lease_ack\t"))
+    {
+        let cols: Vec<_> = row.split('\t').collect();
+        assert_eq!(cols.len(), 4);
+        let ttl: u64 = cols[1].parse().unwrap();
+        let lag: u64 = cols[2].parse().unwrap();
+        let expected = match cols[3] {
+            "0" => false,
+            "1" => true,
+            _ => panic!("invalid model boolean"),
+        };
+        let _clock = PausedOutboxWallClock::start();
+        let inner = InMemoryOutboxStore::new();
+        let OutboxEnqueueResult::Inserted(id) =
+            inner.enqueue(request("independent-deadline")).await.unwrap()
+        else {
+            unreachable!()
+        };
+        let started_at = tokio::time::Instant::now();
+        let duration = Duration::from_secs(ttl);
+        let lease = inner
+            .claim_due(
+                OutboxWorkerId::new(1),
+                outbox_wall_now(),
+                duration,
+                NonZeroUsize::new(1).unwrap(),
+            )
+            .await
+            .unwrap()
+            .pop()
+            .unwrap()
+            .lease;
+        let store = Arc::new(TestStore::new(inner.clone(), Scenario::AckLag(lag)));
+        let mut heartbeat = LeaseHeartbeat::new(store, id, lease, duration, started_at).unwrap();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let result = heartbeat.renew().await;
+        assert_eq!(
+            result.is_ok(),
+            expected,
+            "independent lease deadline TTL={ttl} lag={lag}: {result:?}"
+        );
+        if expected {
+            assert!(heartbeat.lease().until > lease.until);
+            assert!(heartbeat.before_local_deadline());
+        } else {
+            assert_eq!(heartbeat.lease().until, lease.until);
+        }
+        println!("TRACE {row}");
+        traces += 1;
+    }
+    assert_eq!(traces, 29);
+    println!("independent lease ACK boundary traces: {traces}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn independent_lease_heartbeat_scheduling_matrix() {
+    let mut count = 0;
+    for row in include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/async-protocol-traces.tsv"
+    ))
+    .lines()
+    .filter(|x| x.starts_with("lease_heartbeat\t"))
+    {
+        let cols: Vec<_> = row.split('\t').collect();
+        assert_eq!(cols.len(), 4);
+        assert_eq!(cols[1], "30");
+        assert_eq!(cols[3], "1");
+        check_renewal_schedule(cols[2].parse().unwrap()).await;
+        println!("TRACE {row}");
+        count += 1;
+    }
+    assert_eq!(count, 13);
+    println!("independent lease heartbeat scheduling traces: {count}");
+}

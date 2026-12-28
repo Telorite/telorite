@@ -4,6 +4,7 @@ The expected cases and models here were derived before looking at Telorite's imp
 
 - Telegram Bot API 10.5: <https://core.telegram.org/bots/api>; `TelegramIdentity.lean` proves 15 role/identity theorems, `GeneratedWitnesses.lean` checks 102 independent synthetic cases. V1 `event-ops` deliberately does not subscribe to channel posts or `my_chat_member`. User/author/editor and membership roles are represented separately in the oracle; compare only documented observable projections. Maintainer-approved behavior: observable self replies retain `target`; `reply_other` and `interaction` exclude self.
 - Unicode 17.0, UAX15 revision 57 and UCD 17 data: <https://www.unicode.org/reports/tr15/tr15-57.html>, <https://www.unicode.org/Public/17.0.0/ucd/>. `UnicodeContract.lean` proves conditional relations for an abstract Unicode backend; it does not prove Unicode data. Telorite's application moderation profile uses lowercase, not full case folding. Full casefold differences are diagnostic, not treated as regressions; canonical-equivalence, idempotence and raw/prepared matcher properties are checked in Rust.
+- Preview failure-streak contract: the standalone clean-room model was frozen before source linkage (SHA256 `94dab845a30547711608e9de84e5e64606476e045a40a25717e87782746d822d`). The resulting model is in `Spec/DrafterFailureStreak.lean`; its unbounded event traces prove confirmation provenance independence, reset after arbitrary prefix, true consecutive cutoffs, neutral preservation, disabled stickiness and finite counter saturation. Source-linked arithmetic refinements are distinct from the actual loopback trace tests: classification, scheduling/permit ownership and the wiring of the worker are runtime obligations. No full async-worker proof is claimed.
 - `Scheduler.lean`: independent bounded model, checked finite guards and selected trace correspondence; no proof of actual async scheduling. `Lifecycle.lean`: independent bounded model for durable state and local teardown, using executable `#guard` (not native proof axioms), and kernel-checked ordinary cases. Runtime tests cover compatible actor, unequal window, explicit NoRequest, fencing, and pure-router cases. The abstract model does not assert remote conditional deletion or database-specific runtime behavior.
 - `PresenceModel.lean`, `BotApi105Presence.lean`: independent structural model from official Bot API HTML snapshot SHA256 `f6a00ba7c5569568efa5ffd47d58986d4d48deadf2f1f6d5510a00811eb7d58c`. Extractor recognized 572 table sections (185 method, 387 object), 2,989 field/parameter rows, 8,118 structural presence cases. Three explicit parser diagnostics; tableless items, conditional constraints, authorization and server acceptance are outside this model. `extract.py` supports locally saved official HTML; fixture and 12 Python tests are synthetic and not extracted from the product's IR. No copy of the official web page is distributed here.
 
@@ -12,3 +13,25 @@ Run `bash scripts/check_cleanroom_lean.sh` using the pinned Formal devshell. It 
 Source evidence: Telegram identity model `ea400d9adbf39b3b5fb4ecdc8fb9e42236b03f389f71cd0a36adbc936153870b`, generated witnesses `bc041483604977fb409541887725a494b2d9c44e132e8da6605869541f3ebe78`, Unicode model `caec156d7dfa70fb1ba3e106076a250381dd12a7075e12b796fc1a35ee00f810`, scheduler model `de2cc9d262cd31b6c99e34c8e8eec87b521e075ec8e3fa2c59b917f269b425c5`, lifecycle guard model `8d4fd2942801fb4a6ca9ed495d6244153cbc997dfbf3dc52fead5f8fbb8a29df`, official generated structural contract `cea3c96593247ddd9fda668311593fe1867cf2502649a23d95355a80c421337e`. The standalone modules were executed with Lean 4.35.0; the CI gate independently checks the exact candidate using its pinned toolchain.
 
 The full local experiment included 62,797 sealed rows, 222 coverage partitions and 19/19 synthetic semantic mutations to independent models, with baseline/restored results verified. These are not mutations of Telorite production code; do not report them as such. Product proof and historical regression gates remain mandatory and independent.
+
+## Asynchronous protocol refinement by executable traces
+
+`AsyncProtocols.lean` was frozen independently before inspecting the Rust
+observers (SHA256 `94200e3a93395afe5cf45a8b1f5d4e737d57b00de0d2766ff1ceded4da057b25`).
+It proves 36 theorems over arbitrary finite admissible transition sequences:
+lease freshness, durable prefixes, webhook stop completion, Drafter receipt
+soundness, permit cancellation and segment admission. It is not a proof of
+Tokio, transport delivery, the database implementation, or distributed
+exactly-once effects. See `async-protocol-contract.md`. `TraceManifest.lean`
+generates 122 bounded concrete inputs and proves the strict expiry boundary.
+The Formal gate checks exact kernel axiom reports, regenerates the TSV and
+compares both package-local copies. Native CI drives local synthetic Rust
+observers, compares every emitted trace identity to that independent TSV
+exactly once, and rejects missing, duplicate, or changed rows. The model
+and observer checks are deliberately separate from source-linked proofs.
+
+The matrix comprises 32 durable polling, 16 webhook completion, 29 lease
+deadline, 13 heartbeat scheduling and 32 Drafter desired-revision traces.
+The six model protocols also retain explicit historical failure witnesses;
+new model-derived probes complement rather than replace existing lifetime
+and cancellation regressions.

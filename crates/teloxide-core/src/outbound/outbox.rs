@@ -522,10 +522,15 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
         .await
         .map_err(|_| OutboxWorkerError::InvalidLeaseDuration)?
         .map_err(OutboxWorkerError::Store)?;
-        // A conforming store never changes either component of the fence
-        // during renewal. Fail closed if its reply violates that contract,
-        // before any later heartbeat or durable mutation can use the reply.
-        if !self.lease.has_same_fence(renewed) {
+        // Timeout can poll the inner future first when both are ready.
+        // The reply acknowledges a previous mutation, not present ownership.
+        // Recheck the same fence and both deadlines before adopting it on
+        // *every* path (including periodic heartbeat, while execution waits).
+        if !heartbeat_policy::admit_executor_lease(
+            self.lease.has_same_fence(renewed),
+            renewed.until > outbox_wall_now(),
+            tokio::time::Instant::now() < reply_deadline,
+        ) {
             return Err(OutboxWorkerError::InvalidLeaseDuration);
         }
         self.lease = renewed;
@@ -577,24 +582,6 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
             Err(error) => return Err(error),
         };
         outcome.map_err(OutboxWorkerError::Store)
-    }
-}
-
-// Until the executor boundary we know that no request could have been
-// sent, including when the worker is dropped during begin_attempt.
-struct UnstartedPermit(Option<super::OutboundPermit>);
-
-impl UnstartedPermit {
-    fn take(mut self) -> super::OutboundPermit {
-        self.0.take().expect("unstarted permit is consumed once")
-    }
-}
-
-impl Drop for UnstartedPermit {
-    fn drop(&mut self) {
-        if let Some(permit) = self.0.take() {
-            permit.complete(OutboundCompletion::NoRequest);
-        }
     }
 }
 
@@ -765,15 +752,17 @@ where
         let correlation_id = OutboundCorrelationId::new(id.get());
 
         let acquire = match &self.settings.lane {
-            Some(lane) => lane.acquire_with_correlation(request.metadata.clone(), correlation_id),
+            Some(lane) => {
+                lane.acquire_unstarted_with_correlation(request.metadata.clone(), correlation_id)
+            }
             None => self
                 .queue
                 .handle()
-                .acquire_with_correlation(request.metadata.clone(), correlation_id),
+                .acquire_unstarted_with_correlation(request.metadata.clone(), correlation_id),
         };
         let acquire = heartbeat.drive(acquire).await?;
-        let pending = match acquire {
-            Ok(permit) => UnstartedPermit(Some(permit)),
+        let mut permit = match acquire {
+            Ok(permit) => permit,
             Err(
                 OutboundAcquireError::QueueFull
                 | OutboundAcquireError::Closed
@@ -820,9 +809,7 @@ where
         let attempt = match begin {
             OutboxAttemptStart::Started { attempt } => attempt,
             OutboxAttemptStart::Exhausted => {
-                heartbeat
-                    .drive(pending.take().complete_and_await(OutboundCompletion::NoRequest))
-                    .await?;
+                heartbeat.drive(permit.complete_and_await(OutboundCompletion::NoRequest)).await?;
                 let lease = heartbeat.lease();
                 return heartbeat
                     .finish(store.fail(id, lease, OutboxFailure::new(OutboxFailureKind::Exhausted)))
@@ -838,8 +825,8 @@ where
         // A successful renewal reply acknowledges a past mutation; the
         // reply itself may arrive after expiry and another worker's claim.
         // Recheck the acknowledged fence and both deadlines after the await,
-        // with no further await before invocation. On refusal `pending`
-        // refunds the unused scheduler charge; a durable attempt counter
+        // with no further await before invocation. The unstarted permit
+        // refunds the unused scheduler charge on refusal; a durable attempt counter
         // already incremented by begin_attempt cannot be rolled back.
         let lease = heartbeat.lease();
         if !heartbeat_policy::admit_executor_lease(
@@ -849,7 +836,6 @@ where
         ) {
             return Err(OutboxWorkerError::InvalidLeaseDuration);
         }
-        let mut permit = pending.take();
         request.attempt = attempt;
         request.lease = lease;
         // This is intentionally immediately adjacent to executor invocation:

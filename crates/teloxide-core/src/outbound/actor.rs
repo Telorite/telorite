@@ -140,6 +140,8 @@ enum OutboundCommand {
         lane_mode: Option<OutboundLaneMode>,
         mode: OutboundEnqueueMode,
         correlation_id: Option<OutboundCorrelationId>,
+        /// Internal outbox permits can prove no request began until start().
+        refund_unstarted: bool,
         /// Unique cancellation identity of the acquire future. The caller
         /// can cancel a job with `Cancel { token }` BEFORE the actor has
         /// mapped the token to a `JobId` (the enqueue command may still be
@@ -212,8 +214,8 @@ enum OutboundCommand {
 enum AcquireResult {
     /// The job was granted; the permit is owned by whoever holds this
     /// message. If the acquire future dies before polling it, the buffered
-    /// permit is dropped and its `Drop` reports `CancelledAfterGrant` —
-    /// an in-flight slot or lane lock can never leak.
+    /// permit is dropped and its `Drop` completes the job, refunding only
+    /// internal pre-start outbox grants — an in-flight slot cannot leak.
     Granted(OutboundPermit),
     /// The job was superseded by a latest-wins replacement.
     Superseded,
@@ -308,6 +310,23 @@ impl OutboundQueueHandle {
         self.acquire_inner(metadata, None, None, OutboundEnqueueMode::Fifo, Some(correlation_id))
     }
 
+    /// Internal outbox path: a dropped grant before start() proves NoRequest,
+    /// including when the grant is still buffered in the actor channel.
+    pub(super) fn acquire_unstarted_with_correlation(
+        &self,
+        metadata: OutboundMetadata,
+        correlation_id: OutboundCorrelationId,
+    ) -> OutboundAcquire {
+        self.acquire_with_policy(
+            metadata,
+            None,
+            None,
+            OutboundEnqueueMode::Fifo,
+            Some(correlation_id),
+            true,
+        )
+    }
+
     /// Starts a TWO-PHASE acquire for an independent request (no ordering
     /// lane): the returned future resolves once the ACTOR ACCEPTED the job
     /// into the scheduler backlog — before any rate-limit wait — and hands
@@ -322,7 +341,7 @@ impl OutboundQueueHandle {
     /// when a second caller appears.
     #[cfg(any(feature = "throttle", test))]
     pub(crate) fn enqueue(&self, metadata: OutboundMetadata) -> OutboundEnqueue {
-        self.enqueue_inner(metadata, None, None, OutboundEnqueueMode::Fifo, None)
+        self.enqueue_inner(metadata, None, None, OutboundEnqueueMode::Fifo, None, false)
     }
 
     /// Acquires a permit for a latest-wins slot: while the job is still
@@ -384,6 +403,18 @@ impl OutboundQueueHandle {
         mode: OutboundEnqueueMode,
         correlation_id: Option<OutboundCorrelationId>,
     ) -> OutboundAcquire {
+        self.acquire_with_policy(metadata, lane, lane_mode, mode, correlation_id, false)
+    }
+
+    fn acquire_with_policy(
+        &self,
+        metadata: OutboundMetadata,
+        lane: Option<OutboundLaneKey>,
+        lane_mode: Option<OutboundLaneMode>,
+        mode: OutboundEnqueueMode,
+        correlation_id: Option<OutboundCorrelationId>,
+        refund_unstarted: bool,
+    ) -> OutboundAcquire {
         OutboundAcquire {
             inner: AcquireInner::Enqueuing(Box::new(self.enqueue_inner(
                 metadata,
@@ -391,6 +422,7 @@ impl OutboundQueueHandle {
                 lane_mode,
                 mode,
                 correlation_id,
+                refund_unstarted,
             ))),
         }
     }
@@ -402,6 +434,7 @@ impl OutboundQueueHandle {
         lane_mode: Option<OutboundLaneMode>,
         mode: OutboundEnqueueMode,
         correlation_id: Option<OutboundCorrelationId>,
+        refund_unstarted: bool,
     ) -> OutboundEnqueue {
         let (response, response_rx) = oneshot::channel();
         let (granted, granted_rx) = oneshot::channel();
@@ -416,6 +449,7 @@ impl OutboundQueueHandle {
             lane_mode,
             mode,
             correlation_id,
+            refund_unstarted,
             token,
             token_state: token_state.clone(),
             response,
@@ -581,6 +615,21 @@ impl OutboundLane {
             Some(self.mode),
             OutboundEnqueueMode::Fifo,
             Some(correlation_id),
+        )
+    }
+
+    pub(super) fn acquire_unstarted_with_correlation(
+        &self,
+        metadata: OutboundMetadata,
+        correlation_id: OutboundCorrelationId,
+    ) -> OutboundAcquire {
+        self.handle.acquire_with_policy(
+            metadata,
+            Some(self.key),
+            Some(self.mode),
+            OutboundEnqueueMode::Fifo,
+            Some(correlation_id),
+            true,
         )
     }
 
@@ -878,6 +927,7 @@ pub struct OutboundPermit {
     correlation_id: Option<OutboundCorrelationId>,
     completed: bool,
     started: bool,
+    refund_unstarted: bool,
 }
 
 impl OutboundPermit {
@@ -886,8 +936,17 @@ impl OutboundPermit {
         lifecycle: mpsc::UnboundedSender<OutboundCommand>,
         token_state: Arc<AtomicU8>,
         correlation_id: Option<OutboundCorrelationId>,
+        refund_unstarted: bool,
     ) -> Self {
-        Self { job_id, lifecycle, token_state, correlation_id, completed: false, started: false }
+        Self {
+            job_id,
+            lifecycle,
+            token_state,
+            correlation_id,
+            completed: false,
+            started: false,
+            refund_unstarted,
+        }
     }
 
     /// Confirms that the actual outbound request is about to start.
@@ -978,7 +1037,11 @@ impl Drop for OutboundPermit {
                 job_id: self.job_id,
                 correlation_id: self.correlation_id,
                 token_state: self.token_state.clone(),
-                outcome: OutboundCompletion::CancelledAfterGrant,
+                outcome: if self.refund_unstarted && !self.started {
+                    OutboundCompletion::NoRequest
+                } else {
+                    OutboundCompletion::CancelledAfterGrant
+                },
                 observed_at: tokio::time::Instant::now(),
                 ack: None,
             });
@@ -986,11 +1049,16 @@ impl Drop for OutboundPermit {
     }
 }
 
+struct GrantWaiter {
+    sender: oneshot::Sender<AcquireResult>,
+    refund_unstarted: bool,
+}
+
 /// The actor: sole owner of the mutable scheduling state.
 pub(crate) struct OutboundActor {
     scheduler: SchedulerState,
     /// Waiters of enqueued jobs: resolved on grant, supersede or shutdown.
-    waiters: HashMap<JobId, oneshot::Sender<AcquireResult>>,
+    waiters: HashMap<JobId, GrantWaiter>,
     /// Client token -> job id of every accepted, still-pending acquire.
     /// Lets a `Cancel { token }` find the job BEFORE the grant; the token
     /// is the cancellation identity known to the caller from the moment
@@ -1065,6 +1133,7 @@ impl OutboundActor {
                 lane_mode,
                 mode,
                 correlation_id,
+                refund_unstarted,
                 token,
                 token_state,
                 response,
@@ -1115,7 +1184,7 @@ impl OutboundActor {
                     Ok(outcome) => {
                         if let Some(superseded) = outcome.superseded {
                             if let Some(waiter) = self.waiters.remove(&superseded) {
-                                let _ = waiter.send(AcquireResult::Superseded);
+                                let _ = waiter.sender.send(AcquireResult::Superseded);
                             }
                             self.forget_job(superseded);
                         }
@@ -1134,7 +1203,8 @@ impl OutboundActor {
                             self.forget_job(outcome.job);
                             return;
                         }
-                        self.waiters.insert(outcome.job, granted);
+                        self.waiters
+                            .insert(outcome.job, GrantWaiter { sender: granted, refund_unstarted });
                     }
                     Err(EnqueueError::QueueFull) => {
                         token_state.store(TOKEN_TERMINAL, Ordering::Release);
@@ -1254,8 +1324,8 @@ impl OutboundActor {
     /// waiter is gone (the acquire future was dropped in any state, whether
     /// the grant was already buffered in its channel or the waiter send
     /// fails here), the permit is dropped and its `Drop` reports
-    /// `CancelledAfterGrant` — the lane is released and the rate budget
-    /// stays consumed. A permit can therefore never be lost: it either
+    /// `CancelledAfterGrant` for ordinary requests; internal outbox grants
+    /// report `NoRequest` until start(). A permit therefore either
     /// reaches the caller or completes the job itself.
     fn deliver_grants(&mut self, grants: Vec<Grant>) {
         for grant in grants {
@@ -1265,22 +1335,24 @@ impl OutboundActor {
             let token = self.job_tokens.get(&grant.job).copied();
             let Some(token) = token else { continue };
             let Some(token_state) = self.token_states.get(&token).cloned() else { continue };
+            let waiter = self.waiters.remove(&grant.job);
             let permit = OutboundPermit::new(
                 grant.job,
                 self.lifecycle_tx.clone(),
                 token_state,
                 grant.correlation_id,
+                waiter.as_ref().is_some_and(|waiter| waiter.refund_unstarted),
             );
             self.observe(OutboundEventKind::Granted, grant.correlation_id);
-            if let Some(waiter) = self.waiters.remove(&grant.job) {
-                let _ = waiter.send(AcquireResult::Granted(permit));
+            if let Some(waiter) = waiter {
+                let _ = waiter.sender.send(AcquireResult::Granted(permit));
             }
         }
     }
 
     fn shutdown_waiters(&mut self) {
         for waiter in self.waiters.drain() {
-            let _ = waiter.1.send(AcquireResult::Closed);
+            let _ = waiter.1.sender.send(AcquireResult::Closed);
         }
     }
 

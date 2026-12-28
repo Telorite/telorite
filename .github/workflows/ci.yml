@@ -359,10 +359,21 @@ jobs:
               "crates/teloxide/tests/drafter_state_oracle.rs": "",
               "crates/teloxide/tests/drafter_addressability.rs": "",
               "crates/teloxide/tests/polling_allowed_updates.rs": "",
+              "crates/teloxide/tests/formal_polling_prefix_traces.rs": "",
+              "crates/teloxide/tests/formal_webhook_transition_traces.rs": "",
               "crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs":
                   "outbound::outbox::tests::lease_progress::",
           }
           lines = Counter(pathlib.Path(sys.argv[1]).read_text().splitlines())
+          frozen = pathlib.Path("verification/cleanroom/runtime-regression-cases.tsv")
+          mandatory_rows = [line.split("\t") for line in frozen.read_text().splitlines()
+                            if line and not line.startswith("#")]
+          if any(len(row) != 2 or row[0] not in suites for row in mandatory_rows):
+              raise SystemExit("Invalid frozen contract scenario manifest")
+          mandatory = set(map(tuple, mandatory_rows))
+          if not mandatory or len(mandatory) != len(mandatory_rows):
+              raise SystemExit("Empty or duplicate frozen contract scenario manifest")
+          inventoried = set()
           for file, prefix in suites.items():
               source = pathlib.Path(file).read_text()
               # Extra/unknown attribute forms are not a successful inventory.
@@ -370,11 +381,26 @@ jobs:
               names = re.findall(r"(?m)^\s*#\[(?:tokio::)?test(?:\([^\n]*\))?\]\s*(?:async )?fn (\w+)\(", source)
               if not names or len(attrs) != len(names) or len(set(names)) != len(names):
                   raise SystemExit(f"Contract test declaration inventory mismatch: {file}")
+              inventoried.update((file, prefix + name) for name in names)
               absent = [name for name in names if lines[f"test {prefix}{name} ... ok"] != 1]
               if absent:
                   raise SystemExit(f"Contract scenarios not executed exactly once in {file}: {absent}")
               print(f"PASS: all {len(names)} declared scenarios executed exactly once: {file}")
+          missing = mandatory - inventoried
+          if missing:
+              raise SystemExit(f"Frozen contract scenarios removed: {sorted(missing)}")
+          print(f"PASS: {len(mandatory)} frozen scenarios still in the inventory")
           PYTHON
+
+      - name: Model-generated asynchronous trace inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          report=$(mktemp)
+          trap 'rm -f -- "$report"' EXIT
+          python3 scripts/check_async_protocol_contract.py --self-test
+          cargo +${{ matrix.toolchain }} test --locked --tests ${{ matrix.features }} independent_ -- --nocapture --test-threads=1 | tee "$report"
+          python3 scripts/check_async_protocol_contract.py --runtime "$report"
 
       - name: Native Storage V2 conformance
         if: ${{ matrix.rust == 'stable' }}

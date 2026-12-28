@@ -39,6 +39,7 @@ import Proofs.DurableObjectCas
 import Proofs.OutboundScheduler
 import Proofs.DrafterPreviewAddress
 import Proofs.DrafterConfirmation
+import Proofs.DrafterFailureStreak
 import Spec.RendererLiteral
 import Spec.NedoBotUnblock
 
@@ -59,6 +60,7 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.OutboundScheduler, `Proofs.OutboundScheduler,
     `Spec.DrafterPreviewAddress, `Proofs.DrafterPreviewAddress,
     `Spec.DrafterConfirmation, `Proofs.DrafterConfirmation,
+    `Spec.DrafterFailureStreak, `Proofs.DrafterFailureStreak,
     `Spec.CommandRoute, `Proofs.CommandRoute,
     `Spec.OutboxHeartbeat, `Proofs.OutboxHeartbeat,
     `Spec.MultipartOccurrence, `Proofs.MultipartOccurrence,
@@ -354,3 +356,17 @@ run_cmd do
 #print axioms Teloxide.OutboundScheduler.scoped_wait_preserves_release
 #print axioms teloxide_utf16_verification.model_outbound_reuse_ticket.proof.refines
 #print axioms teloxide_utf16_verification.model_outbound_capacity_fits.proof.refines
+
+#print axioms Teloxide.DrafterFailureStreak.confirmation_independent_of_origin
+#print axioms Teloxide.DrafterFailureStreak.reset_after_arbitrary_prefix
+#print axioms Teloxide.DrafterFailureStreak.count_repeated_failures
+#print axioms Teloxide.DrafterFailureStreak.disabled_sticky
+#print axioms Teloxide.DrafterFailureStreak.neutral_preserves_streak
+#print axioms Teloxide.DrafterFailureStreak.nonconsecutive_rejection_remains_enabled
+#print axioms Teloxide.DrafterFailureStreak.threshold_reached_without_confirmation
+#print axioms Teloxide.DrafterFailureStreak.unlimited_failures_do_not_disable
+#print axioms Teloxide.DrafterFailureStreak.represented_threshold_equivalence
+#print axioms Teloxide.DrafterFailureStreak.represented_failure_step
+#print axioms Teloxide.DrafterFailureStreak.represented_confirmation_step
+#print axioms teloxide_utf16_verification.model_drafter_preview_failure_count.proof.refines
+#print axioms teloxide_utf16_verification.model_drafter_preview_failure_limit.proof.refines

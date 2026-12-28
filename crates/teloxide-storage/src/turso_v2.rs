@@ -1486,7 +1486,14 @@ mod tests {
         let mut pending = storage.renew(&lease, Duration::from_secs(10));
         assert!(futures::poll!(&mut pending).is_pending());
         assert!(Instant::now() < lease.expires_at());
-        tokio::time::sleep(ttl * 2).await;
+        // Continue actually polling the renewal while the writer remains
+        // reserved. A single Pending poll could otherwise suspend it before
+        // admission. The expiry boundary is observed before releasing writer.
+        tokio::select! {
+            biased;
+            result = &mut pending => panic!("renewal resolved during held writer: {result:?}"),
+            _ = tokio::time::sleep(ttl * 2) => {},
+        }
         assert!(Instant::now() > lease.expires_at());
         writer.execute("ROLLBACK", ()).await.unwrap();
         drop(writer);

@@ -217,3 +217,9 @@ def teloxide_utf16_verification.model_drafter_confirmation.rs : type_of% @teloxi
 
 @[extern "rs:crate::model_drafter_restore_on_rejection(_,_)"]
 def teloxide_utf16_verification.model_drafter_restore_on_rejection.rs : type_of% @teloxide_utf16_verification.model_drafter_restore_on_rejection := @teloxide_utf16_verification.model_drafter_restore_on_rejection
+
+@[extern "rs:crate::model_drafter_preview_failure_count(_,_)"]
+def teloxide_utf16_verification.model_drafter_preview_failure_count.rs : type_of% @teloxide_utf16_verification.model_drafter_preview_failure_count := @teloxide_utf16_verification.model_drafter_preview_failure_count
+
+@[extern "rs:crate::model_drafter_preview_failure_limit(_,_)"]
+def teloxide_utf16_verification.model_drafter_preview_failure_limit.rs : type_of% @teloxide_utf16_verification.model_drafter_preview_failure_limit := @teloxide_utf16_verification.model_drafter_preview_failure_limit

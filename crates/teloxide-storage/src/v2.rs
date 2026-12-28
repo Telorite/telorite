@@ -507,7 +507,9 @@ impl Lease {
         self.fencing
     }
 
-    /// Local deadline of this acquisition. A successful renewal does not
+    /// Approximate process-local deadline of this acquisition. Persisted
+    /// millisecond rounding and backend clock differences mean this is not
+    /// a guaranteed lower bound on ownership. A successful renewal does not
     /// mutate this handle, and an acknowledgement can arrive late. Check
     /// freshness before work and use the fencing token at the effect boundary.
     pub fn expires_at(&self) -> Instant {

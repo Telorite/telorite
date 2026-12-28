@@ -20,8 +20,9 @@ theorem payload_only_no_output : route true false = 1 := rfl
 @[utf16_audit]
 theorem matching_response_reusable : route true true = 2 := rfl
 
-/-- A terminal retry may recover the matching receipt only after an
-explicit rate-limit rejection, not an ambiguous outcome. -/
+/-- A mutation may recover previous payload eligibility only after a
+known non-attempt or definite rejection, not an ambiguous outcome.
+A full output additionally requires a matching retained receipt. -/
 def restoreOnRejection (rejected retained : Bool) : Bool :=
   match rejected with
   | false => false

@@ -1370,3 +1370,31 @@ pub fn model_drafter_confirmation(matching: bool, retained: bool) -> u8 {
 pub fn model_drafter_restore_on_rejection(rejected: bool, retained: bool) -> bool {
     drafter_confirmation_policy::restore_after_rejection(rejected, retained)
 }
+
+#[path = "drafter_preview_failure_policy.rs"]
+mod drafter_preview_failure_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.DrafterFailureStreak"])]
+    pub mod drafter_preview_failure_spec;
+    r#"
+    open Aeneas Aeneas.Std
+    open Teloxide.DrafterFailureStreak
+    def countAfter (current : U32) (confirmed : Bool) : U32 :=
+      U32.ofNatCore (represented (2^32 - 1)
+        (countStep current.val (if confirmed then .confirmed .backend else .retryableFailure)))
+        (by unfold represented; change min _ (2^32 - 1) < 2^32; omega)
+    def limitReached (count : U32) (limit : Option U32) : Bool :=
+      cutoff (limit.map (fun h => h.val)) count.val
+    "#
+}
+
+#[lean_rust::model(refines = drafter_preview_failure_spec::count_after)]
+pub fn model_drafter_preview_failure_count(previous: u32, confirmed: bool) -> u32 {
+    drafter_preview_failure_policy::count_after_observation(previous, confirmed)
+}
+
+#[lean_rust::model(refines = drafter_preview_failure_spec::limit_reached)]
+pub fn model_drafter_preview_failure_limit(count: u32, limit: Option<u32>) -> bool {
+    drafter_preview_failure_policy::limit_reached(count, limit)
+}

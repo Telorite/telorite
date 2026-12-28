@@ -756,3 +756,650 @@ async fn native_rich_true_preview_then_permanent_commit() {
 async fn native_rich_true_preview_then_permanent_commit_outbound() {
     native_rich_commit_boundary(outbound_limiter()).await;
 }
+
+// Contract: a definitely rejected edit does not alter the previous remote
+// message. A lost or cancelled edit cannot certify its previous receipt.
+#[derive(Clone, Copy, Debug)]
+enum PreviewInterruption {
+    RateLimit,
+    Rejected,
+    TargetMissing,
+    Unknown,
+    Cancelled,
+}
+
+async fn preview_rejection_contract<P, B>(
+    make: impl FnOnce(Bot) -> B,
+    payload: impl Fn(&str) -> P,
+    rich: bool,
+    commit: bool,
+    issue: PreviewInterruption,
+    terminal_attempt: bool,
+) where
+    P: Clone + Send + Sync + 'static,
+    B: DrafterBackend<
+        Preview = P,
+        Final = P,
+        Output = Message,
+        SegmentOutput = Message,
+        Error = DrafterRequestError,
+    >,
+{
+    use telorite::drafter::DrafterTerminalOutcome;
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let history = Arc::new(Mutex::new(Vec::new()));
+    let remote = history.clone();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let observed = entered.clone();
+    let router = Router::new().route("/bot123:offline/{method}", post(move |axum::extract::Path(method): axum::extract::Path<String>, body: String| {
+        let remote = remote.clone();
+        let observed = observed.clone();
+        async move {
+            let text = if rich {
+                serde_json::from_str::<Value>(&wire_field(&body,"rich_message")).unwrap()["html"].as_str().unwrap().to_owned()
+            } else { wire_field(&body,"text") };
+            let method = method.to_ascii_lowercase();
+            assert_eq!(wire_field(&body,"chat_id"), "7");
+            let n = { let mut calls = remote.lock().unwrap(); calls.push((method.clone(),text.clone())); calls.len() };
+            if n == 1 {
+                assert_eq!(method, if rich {"sendrichmessage"} else {"sendmessage"});
+                assert_eq!(text, "A");
+                return receipt(rich,7,"A");
+            }
+            assert_eq!(method,"editmessagetext");
+            assert_eq!(wire_field(&body,"message_id"), "7");
+            if n == 2 {
+                assert_eq!(text,"B");
+                observed.notify_one();
+                return match issue {
+                    PreviewInterruption::RateLimit => Json(json!({"ok":false,"error_code":429,"description":"Too Many Requests: retry after 1","parameters":{"retry_after":1}})),
+                    PreviewInterruption::Rejected => Json(json!({"ok":false,"error_code":400,"description":"Bad Request: message text is empty"})),
+                    PreviewInterruption::TargetMissing => Json(json!({"ok":false,"error_code":400,"description":"Bad Request: message to edit not found"})),
+                    PreviewInterruption::Unknown => Json(json!({"ok":false,"error_code":500,"description":"Internal Server Error"})),
+                    PreviewInterruption::Cancelled => std::future::pending().await,
+                };
+            }
+            assert_eq!(n,3);
+            assert_eq!(text,"A");
+            Json(json!({"ok":false,"error_code":400,"description":"Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"}))
+        }
+    }));
+    let server = tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
+    let bot =
+        Bot::with_client("123:offline", reqwest::Client::builder().no_proxy().build().unwrap())
+            .set_api_url(format!("http://{addr}").parse().unwrap());
+    let mut backend = make(bot);
+    backend.update_outcome(payload("A")).await.unwrap();
+    if matches!(issue, PreviewInterruption::Cancelled) {
+        let future = backend.update_outcome(payload("B"));
+        tokio::pin!(future);
+        tokio::select! { biased; _ = entered.notified() => {}, result = &mut future => panic!("edit unexpectedly resolved: {result:?}"), _ = tokio::time::sleep(Duration::from_secs(2)) => panic!("edit not observed") }
+    } else if terminal_attempt {
+        let result = if commit {
+            backend.commit_segment_outcome(&payload("B")).await
+        } else {
+            backend.finish_outcome(&payload("B")).await
+        };
+        assert!(result.is_err(), "{issue:?}");
+    } else {
+        assert!(backend.update_outcome(payload("B")).await.is_err(), "{issue:?}");
+    }
+    let outcome = if commit {
+        backend.commit_segment_outcome(&payload("A")).await.unwrap()
+    } else {
+        backend.finish_outcome(&payload("A")).await.unwrap()
+    };
+    server.abort();
+    assert_eq!(history.lock().unwrap().len(), 3);
+    match (issue, outcome) {
+        (
+            PreviewInterruption::RateLimit | PreviewInterruption::Rejected,
+            DrafterTerminalOutcome::Acknowledged(msg),
+        ) => {
+            assert_eq!(msg.chat.id, ChatId(7));
+            assert_eq!(msg.id, MessageId(7));
+            if rich {
+                assert_eq!(
+                    serde_json::to_value(msg).unwrap()["rich_message"]["blocks"][0],
+                    json!({"type":"paragraph","text":"A"})
+                );
+            } else {
+                assert_eq!(msg.text(), Some("A"));
+            }
+        }
+        (
+            PreviewInterruption::Unknown
+            | PreviewInterruption::Cancelled
+            | PreviewInterruption::TargetMissing,
+            DrafterTerminalOutcome::AcknowledgedWithoutOutput { message_id },
+        ) => assert_eq!(message_id, MessageId(7)),
+        (issue, outcome) => {
+            panic!("contract mismatch: {issue:?}, rich={rich}, commit={commit}, {outcome:?}")
+        }
+    }
+}
+
+async fn preview_contract_matrix(issue: PreviewInterruption, terminal_attempt: bool) {
+    for commit in [false, true] {
+        preview_rejection_contract(
+            |bot| EditInPlaceBackend::new(bot, ChatId(7)),
+            str::to_owned,
+            false,
+            commit,
+            issue,
+            terminal_attempt,
+        )
+        .await;
+        preview_rejection_contract(
+            |bot| RichEditInPlaceBackend::new(bot, ChatId(7)),
+            |v| InputRichMessage::html(v),
+            true,
+            commit,
+            issue,
+            terminal_attempt,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn preview_rate_limit_preserves_receipt() {
+    preview_contract_matrix(PreviewInterruption::RateLimit, false).await;
+}
+#[tokio::test]
+async fn preview_definite_rejection_preserves_receipt() {
+    preview_contract_matrix(PreviewInterruption::Rejected, false).await;
+}
+#[tokio::test]
+async fn preview_unknown_never_restores_stale_receipt() {
+    preview_contract_matrix(PreviewInterruption::Unknown, false).await;
+}
+#[tokio::test]
+async fn preview_cancelled_never_restores_stale_receipt() {
+    preview_contract_matrix(PreviewInterruption::Cancelled, false).await;
+}
+
+#[tokio::test]
+async fn preview_target_loss_never_restores_receipt() {
+    preview_contract_matrix(PreviewInterruption::TargetMissing, false).await;
+}
+#[tokio::test]
+async fn terminal_definite_rejections_preserve_prior_payload() {
+    preview_contract_matrix(PreviewInterruption::RateLimit, true).await;
+    preview_contract_matrix(PreviewInterruption::Rejected, true).await;
+}
+#[tokio::test]
+async fn terminal_unknown_or_target_loss_never_restores_receipt() {
+    preview_contract_matrix(PreviewInterruption::Unknown, true).await;
+    preview_contract_matrix(PreviewInterruption::TargetMissing, true).await;
+}
+
+// Contract: a successfully acknowledged revision interrupts consecutive preview
+// failures, regardless of which limiter or local no-request path supplies it.
+async fn preview_failure_streak_contract<P, B, L>(
+    limiter: L,
+    make: impl FnOnce(Bot) -> B,
+    payload: impl Fn(&str) -> P,
+    rich: bool,
+    confirmed_between: bool,
+    unknown_first: bool,
+    post_grant: Option<&GatedPreviewLimiter>,
+) where
+    P: Clone + Send + Sync + 'static,
+    B: DrafterBackend<
+        Preview = P,
+        Final = P,
+        Output = Message,
+        SegmentOutput = Message,
+        Error = DrafterRequestError,
+    >,
+    L: telorite::drafter::DrafterRateLimiter,
+{
+    use telorite::drafter::{DraftFlushError, DrafterEvent, DrafterEventKind, DrafterObserver};
+    struct RetryObserver(tokio::sync::mpsc::UnboundedSender<()>);
+    impl DrafterObserver for RetryObserver {
+        fn record(&self, event: DrafterEvent) {
+            if matches!(event.kind, DrafterEventKind::RetryAfter | DrafterEventKind::TransientRetry)
+            {
+                let _ = self.0.send(());
+            }
+        }
+    }
+    let (tx, mut retries) = tokio::sync::mpsc::unbounded_channel();
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let history = Arc::new(Mutex::new(Vec::<String>::new()));
+    let remote = history.clone();
+    let router = Router::new().route("/bot123:offline/{method}", post(move |axum::extract::Path(method): axum::extract::Path<String>, body: String| {
+        let remote = remote.clone();
+        async move {
+            let text = if rich { serde_json::from_str::<Value>(&wire_field(&body,"rich_message")).unwrap()["html"].as_str().unwrap().to_owned() } else { wire_field(&body,"text") };
+            assert_eq!(wire_field(&body,"chat_id"), "7");
+            let n = {let mut h = remote.lock().unwrap(); h.push(text.clone()); h.len()};
+            if n==1 { assert_eq!(method.to_ascii_lowercase(), if rich {"sendrichmessage"} else {"sendmessage"}); assert_eq!(text,"A"); return receipt(rich,7,"A"); }
+            assert_eq!(method.to_ascii_lowercase(), "editmessagetext");
+            assert_eq!(wire_field(&body,"message_id"),"7");
+            if unknown_first && n==2 { return Json(json!({"ok":false,"error_code":500,"description":"Internal Server Error"})); }
+            if n==2 || n==if unknown_first {4} else {3} { return Json(json!({"ok":false,"error_code":429,"description":"Too Many Requests: retry after 1","parameters":{"retry_after":1}})); }
+            receipt(rich,7,&text)
+        }
+    }));
+    let server = tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
+    let bot =
+        Bot::with_client("123:offline", reqwest::Client::builder().no_proxy().build().unwrap())
+            .set_api_url(format!("http://{addr}").parse().unwrap());
+    let (owner, sink) = Drafter::snapshots_with_observer(
+        make(bot),
+        limiter,
+        DraftConfig {
+            min_update_interval: Duration::from_millis(10),
+            coalesce_window: Duration::from_millis(10),
+            request_timeout: Duration::from_secs(2),
+            max_consecutive_preview_failures: Some(2),
+            retry_initial: Duration::from_secs(1),
+            ..DraftConfig::default()
+        },
+        Arc::new(RetryObserver(tx)),
+    )
+    .unwrap();
+    sink.push(payload("A")).unwrap();
+    timeout(Duration::from_secs(3), owner.flush()).await.unwrap().unwrap();
+    sink.push(payload("B")).unwrap();
+    timeout(Duration::from_secs(3), retries.recv()).await.unwrap().unwrap();
+    if confirmed_between {
+        if let Some(gate) = post_grant {
+            gate.armed.store(true, std::sync::atomic::Ordering::SeqCst);
+            sink.push(payload("C")).unwrap();
+            timeout(Duration::from_secs(3), gate.acquired.notified()).await.unwrap();
+            assert_eq!(gate.inner.queue().handle().snapshot().await.unwrap().in_flight, 1);
+        }
+        sink.push(payload("A")).unwrap();
+        if let Some(gate) = post_grant {
+            gate.release.notify_one();
+            timeout(Duration::from_secs(3), async {
+                loop {
+                    if gate.inner.queue().handle().snapshot().await.unwrap().in_flight == 0 {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+        timeout(Duration::from_secs(3), owner.flush()).await.unwrap().unwrap();
+        if unknown_first {
+            assert_eq!(
+                *history.lock().unwrap(),
+                ["A", "B", "A"],
+                "unknown delivery must require new confirmation"
+            );
+        } else {
+            assert_eq!(
+                *history.lock().unwrap(),
+                ["A", "B"],
+                "confirmed no-op must make no request"
+            );
+        }
+    }
+    sink.push(payload("C")).unwrap();
+    let result = timeout(Duration::from_secs(5), owner.flush()).await.unwrap();
+    if confirmed_between {
+        assert!(result.is_ok(), "successful confirmation interrupted the error streak: {result:?}");
+        if unknown_first {
+            assert_eq!(*history.lock().unwrap(), ["A", "B", "A", "C", "C"]);
+        } else {
+            assert_eq!(*history.lock().unwrap(), ["A", "B", "C", "C"]);
+        }
+    } else {
+        assert!(
+            matches!(result, Err(DraftFlushError::PreviewDisabled)),
+            "two successive failures must disable previews: {result:?}"
+        );
+        assert_eq!(*history.lock().unwrap(), ["A", "B", "C"]);
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn text_inprocess_confirmed_preview_resets_failure_streak() {
+    for (confirmed, unknown) in [(true, false), (false, false), (true, true)] {
+        preview_failure_streak_contract(
+            InProcessRateLimiter::new(Duration::ZERO, Duration::ZERO),
+            |bot| EditInPlaceBackend::new(bot, ChatId(7)),
+            str::to_owned,
+            false,
+            confirmed,
+            unknown,
+            None,
+        )
+        .await;
+    }
+}
+#[tokio::test]
+async fn text_outbound_confirmed_preview_resets_failure_streak() {
+    for (confirmed, unknown) in [(true, false), (false, false), (true, true)] {
+        preview_failure_streak_contract(
+            outbound_limiter(),
+            |bot| EditInPlaceBackend::new(bot, ChatId(7)),
+            str::to_owned,
+            false,
+            confirmed,
+            unknown,
+            None,
+        )
+        .await;
+    }
+}
+#[tokio::test]
+async fn rich_inprocess_confirmed_preview_resets_failure_streak() {
+    for (confirmed, unknown) in [(true, false), (false, false), (true, true)] {
+        preview_failure_streak_contract(
+            InProcessRateLimiter::new(Duration::ZERO, Duration::ZERO),
+            |bot| RichEditInPlaceBackend::new(bot, ChatId(7)),
+            |v| InputRichMessage::html(v),
+            true,
+            confirmed,
+            unknown,
+            None,
+        )
+        .await;
+    }
+}
+#[tokio::test]
+async fn rich_outbound_confirmed_preview_resets_failure_streak() {
+    for (confirmed, unknown) in [(true, false), (false, false), (true, true)] {
+        preview_failure_streak_contract(
+            outbound_limiter(),
+            |bot| RichEditInPlaceBackend::new(bot, ChatId(7)),
+            |v| InputRichMessage::html(v),
+            true,
+            confirmed,
+            unknown,
+            None,
+        )
+        .await;
+    }
+}
+
+#[derive(Clone)]
+struct GatedPreviewLimiter {
+    inner: telorite::drafter::DrafterOutboundLimiter,
+    armed: Arc<std::sync::atomic::AtomicBool>,
+    acquired: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+impl GatedPreviewLimiter {
+    fn new() -> Self {
+        Self {
+            inner: outbound_limiter(),
+            armed: Default::default(),
+            acquired: Default::default(),
+            release: Default::default(),
+        }
+    }
+}
+impl telorite::drafter::DrafterRateLimiter for GatedPreviewLimiter {
+    async fn acquire(
+        &self,
+        key: telorite::drafter::DrafterRateLimitKey,
+        priority: telorite::drafter::DrafterPriority,
+        class: telorite::drafter::DrafterRequestClass,
+    ) -> Result<telorite::drafter::DrafterPermit, telorite::drafter::DrafterAcquireError> {
+        let permit = self.inner.acquire(key, priority, class).await?;
+        if self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.acquired.notify_one();
+            self.release.notified().await;
+        }
+        Ok(permit)
+    }
+    fn penalize(&self, scope: telorite::drafter::DrafterRateLimitScope, delay: Duration) {
+        self.inner.penalize(scope, delay);
+    }
+    fn completion_handles_retry_after(&self) -> bool {
+        self.inner.completion_handles_retry_after()
+    }
+    fn request_context(
+        &self,
+        permit: telorite::drafter::DrafterPermit,
+        key: telorite::drafter::DrafterRateLimitKey,
+        priority: telorite::drafter::DrafterPriority,
+    ) -> Result<telorite::drafter::DrafterRequestContext, telorite::drafter::DrafterPermit> {
+        self.inner.request_context(permit, key, priority)
+    }
+    fn uses_request_scheduler(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn text_post_grant_confirmed_preview_resets_failure_streak() {
+    let gate = GatedPreviewLimiter::new();
+    preview_failure_streak_contract(
+        gate.clone(),
+        |bot| EditInPlaceBackend::new(bot, ChatId(7)),
+        str::to_owned,
+        false,
+        true,
+        false,
+        Some(&gate),
+    )
+    .await;
+}
+#[tokio::test]
+async fn rich_post_grant_confirmed_preview_resets_failure_streak() {
+    let gate = GatedPreviewLimiter::new();
+    preview_failure_streak_contract(
+        gate.clone(),
+        |bot| RichEditInPlaceBackend::new(bot, ChatId(7)),
+        |v| InputRichMessage::html(v),
+        true,
+        true,
+        false,
+        Some(&gate),
+    )
+    .await;
+}
+
+// Frozen independent DrafterProtocol: a successful flush must match the
+// authoritative server payload even when the desired revision changes more
+// than once while an earlier edit response is suspended.
+async fn independent_drafter_desired_trace<P, B, L>(
+    limiter: L,
+    make: impl FnOnce(Bot) -> B,
+    payload: impl Fn(&str) -> P,
+    rich: bool,
+    lost: bool,
+    desired: &[&str],
+    final_text: &str,
+) where
+    P: Clone + Send + Sync + 'static,
+    B: DrafterBackend<
+        Preview = P,
+        Final = P,
+        Output = Message,
+        SegmentOutput = Message,
+        Error = DrafterRequestError,
+    >,
+    L: telorite::drafter::DrafterRateLimiter,
+{
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let history = Arc::new(Mutex::new(Vec::<String>::new()));
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let router=Router::new().route("/bot123:offline/{method}",post({
+        let history=history.clone(); let entered=entered.clone(); let release=release.clone();
+        move |axum::extract::Path(method):axum::extract::Path<String>,body:String| {
+            let history=history.clone(); let entered=entered.clone(); let release=release.clone();
+            async move {
+                let method=method.to_ascii_lowercase();
+                assert_eq!(wire_field(&body,"chat_id"),"7");
+                let text=if rich {
+                    serde_json::from_str::<Value>(&wire_field(&body,"rich_message")).unwrap()["html"].as_str().unwrap().to_owned()
+                } else {wire_field(&body,"text")};
+                let (n,same)={
+                    let mut h=history.lock().unwrap();
+                    if h.is_empty() {
+                        assert_eq!(method,if rich{"sendrichmessage"}else{"sendmessage"});
+                        assert_eq!(wire_field(&body,"message_id"),"null");
+                    } else {
+                        assert_eq!(method,"editmessagetext");
+                        assert_eq!(wire_field(&body,"message_id"),"7");
+                    }
+                    let same=h.last()==Some(&text);
+                    h.push(text.clone()); (h.len(),same)
+                };
+                if n==2 {
+                    assert_eq!(text,"B");
+                    entered.notify_one();
+                    if lost { std::future::pending::<()>().await; }
+                    else {release.notified().await;}
+                }
+                if same {
+                    return Json(json!({"ok":false,"error_code":400,"description":"Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"}));
+                }
+                receipt(rich,7,&text)
+            }
+        }
+    }));
+    let server = tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
+    let bot =
+        Bot::with_client("123:offline", reqwest::Client::builder().no_proxy().build().unwrap())
+            .set_api_url(format!("http://{addr}").parse().unwrap());
+    let config = DraftConfig {
+        request_timeout: Duration::from_millis(300),
+        min_update_interval: Duration::from_millis(10),
+        coalesce_window: Duration::from_millis(10),
+        retry_initial: Duration::from_millis(20),
+        ..Default::default()
+    };
+    let (owner, sink) = Drafter::snapshots(make(bot), limiter, config).unwrap();
+    let a = sink.push(payload("A")).unwrap();
+    assert!(
+        timeout(Duration::from_secs(3), owner.flush()).await.unwrap().unwrap().get() >= a.get()
+    );
+    sink.push(payload("B")).unwrap();
+    timeout(Duration::from_secs(3), entered.notified()).await.unwrap();
+    assert_eq!(&*history.lock().unwrap(), &["A", "B"]);
+    let mut revision = None;
+    for text in desired {
+        revision = Some(sink.push(payload(text)).unwrap());
+    }
+    if !lost {
+        release.notify_one();
+    }
+    assert_eq!(desired.last().copied(), Some(final_text));
+    let delivered = timeout(Duration::from_secs(4), owner.flush()).await.unwrap().unwrap();
+    assert!(delivered.get() >= revision.unwrap().get());
+    assert_eq!(
+        history.lock().unwrap().last().unwrap(),
+        final_text,
+        "flush success must match independent server state: lost={lost} desired={desired:?}"
+    );
+    let before = history.lock().unwrap().len();
+    match timeout(Duration::from_secs(4), owner.finish(payload(final_text))).await.unwrap() {
+        Ok(msg) => {
+            assert_eq!(msg.chat.id, ChatId(7));
+            assert_eq!(msg.id, MessageId(7));
+            if rich {
+                assert_eq!(
+                    serde_json::to_value(msg).unwrap()["rich_message"]["blocks"][0]["text"],
+                    final_text
+                );
+            } else {
+                assert_eq!(msg.text(), Some(final_text));
+            }
+        }
+        Err(DraftFinishError::AcknowledgedWithoutOutput { message_id }) => {
+            assert_eq!(message_id, MessageId(7))
+        }
+        Err(err) => panic!("unexpected terminal result {err:?}; lost={lost} desired={desired:?}"),
+    }
+    let h = history.lock().unwrap();
+    assert_eq!(h.last().unwrap(), final_text);
+    assert!(h.len() <= before + 1, "duplicate terminal edit {h:?}");
+    drop(h);
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn independent_drafter_desired_interleavings() {
+    let mut count = 0;
+    for row in include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/async-protocol-traces.tsv"
+    ))
+    .lines()
+    .filter(|x| x.starts_with("drafter\t"))
+    {
+        let cols: Vec<_> = row.split('\t').collect();
+        assert_eq!(cols.len(), 6);
+        let flag = |x: &str| match x {
+            "0" => false,
+            "1" => true,
+            _ => panic!("invalid model boolean"),
+        };
+        let lost = flag(cols[1]);
+        let desired: Vec<_> = cols[2].split(',').collect();
+        let rich = flag(cols[3]);
+        let outbound = flag(cols[4]);
+        let final_text = cols[5];
+        match (rich, outbound) {
+            (false, false) => {
+                independent_drafter_desired_trace(
+                    InProcessRateLimiter::new(Duration::ZERO, Duration::ZERO),
+                    |bot| EditInPlaceBackend::new(bot, ChatId(7)),
+                    str::to_owned,
+                    false,
+                    lost,
+                    &desired,
+                    final_text,
+                )
+                .await
+            }
+            (false, true) => {
+                independent_drafter_desired_trace(
+                    outbound_limiter(),
+                    |bot| EditInPlaceBackend::new(bot, ChatId(7)),
+                    str::to_owned,
+                    false,
+                    lost,
+                    &desired,
+                    final_text,
+                )
+                .await
+            }
+            (true, false) => {
+                independent_drafter_desired_trace(
+                    InProcessRateLimiter::new(Duration::ZERO, Duration::ZERO),
+                    |bot| RichEditInPlaceBackend::new(bot, ChatId(7)),
+                    |text| InputRichMessage::html(text),
+                    true,
+                    lost,
+                    &desired,
+                    final_text,
+                )
+                .await
+            }
+            (true, true) => {
+                independent_drafter_desired_trace(
+                    outbound_limiter(),
+                    |bot| RichEditInPlaceBackend::new(bot, ChatId(7)),
+                    |text| InputRichMessage::html(text),
+                    true,
+                    lost,
+                    &desired,
+                    final_text,
+                )
+                .await
+            }
+        }
+        println!("TRACE {row}");
+        count += 1;
+    }
+    assert_eq!(count, 32);
+    println!("independent drafter desired-transition traces: {count}");
+}

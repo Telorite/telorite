@@ -34,19 +34,36 @@ public-contract breaks use minor releases.
   penalty timestamps, queue/lane validation and durable outbox heartbeat
   progress (#973, #974). The facade requires core ^0.17.2.
 
+- Keep an explicit `allowed_updates` subscription (including an empty list)
+  for both ordinary and durable polling; handler-inferred subscriptions
+  remain automatic. Preserve delivery and acknowledgement behavior across
+  dispatcher cycles on stable and nightly.
+- Preserve confirmed Drafter content and message receipts across definite
+  rejections, distinguish ambiguous delivery from confirmed delivery, bound
+  retry budgets, and avoid blocking a source on cancelled segment admission.
+  Terminal outcomes can explicitly acknowledge delivery without an output
+  message when the server does not return a current object.
+- Reset the consecutive preview failure streak on both confirmed no-request paths, without changing request admission, cadence or the failure limit.
+- Preserve the prior confirmed Drafter receipt when a preview edit is definitely rejected; never reuse it after ambiguous delivery, cancellation or loss of the target.
+- Refund an internal Outbox grant dropped before the worker receives or uses it; retain ordinary public permit cancellation behavior. Reject lease renewal acknowledgements at or beyond the prior wall-clock or monotonic deadline.
+- Keep lease deadlines consistent across Redis, SQLite and Turso storage;
+  use the backend's admitted transaction or server clock and retain conservative
+  acknowledgement bounds. The facade requires storage ^0.1.2.
+
 ### Tests
 
-- Add outbound interaction-class regressions for scheduler scopes,
-  backlog boundaries, lane provenance, delayed store acknowledgements
-  and permit cancellation. Integrated results remain pending.
-- Add the reported actor/target and text-fold regressions, extra attribution
-  controls for edited messages and unchanged channel-post subscription
-  behavior, and Unicode mark/normalization cases.
+- Add class-level independent contract and integration regressions for
+  attribution, Unicode folding, scheduler scopes and Outbox lifecycle,
+  webhook ownership, Drafter delivery, and ordinary/durable polling.
+- Require 146 frozen named regression scenarios across the native compiler lanes;
+  generate 122 asynchronous trace identities from independently audited Lean models;
+  check independent Lean models, source-linked proofs and negative proof gates.
 
-See the [draft release notes](docs/releases/0.21.2.md). Core 0.17.2 must
-be published and verified before facade 0.21.2. No unrelated package or
-default feature changes are proposed. Actual integrated runtime, Formal
-and release validation remain pending.
+See the [draft release notes](docs/releases/0.21.2.md). Core 0.17.2 and
+storage 0.1.2 must be published and verified before facade 0.21.2. No
+unrelated package or default feature changes are proposed. Integrated #976
+CI passed; the versioned release candidate, archive and final platform gates
+remain distinct and pending.
 
 ## 0.21.1
 

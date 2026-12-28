@@ -43,6 +43,7 @@ mod machine;
 mod observer;
 mod outbound;
 mod preview_address_policy;
+mod preview_failure_policy;
 mod source;
 mod telegram;
 

@@ -8,6 +8,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.custom_em
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.dispatcher_worker_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_confirmation_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_preview_address_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_preview_failure_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_timer_deadline_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.durable_object_cas_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
@@ -448,3 +449,15 @@ def teloxide_utf16_verification.model_drafter_confirmation.impl : type_of% @draf
 def teloxide_utf16_verification.model_drafter_restore_on_rejection.impl : type_of% @drafter_confirmation_spec.restoreOnRejection := @drafter_confirmation_spec.restoreOnRejection
 
 @[csimp] theorem teloxide_utf16_verification.model_drafter_restore_on_rejection.csimp : @drafter_confirmation_spec.restoreOnRejection = @teloxide_utf16_verification.model_drafter_restore_on_rejection.impl := rfl
+
+/-- `drafter_preview_failure_spec.countAfter` runs the Rust function `crate::model_drafter_preview_failure_count`: `teloxide_utf16_verification.model_drafter_preview_failure_count.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_drafter_preview_failure_count(_,_)"]
+def teloxide_utf16_verification.model_drafter_preview_failure_count.impl : type_of% @drafter_preview_failure_spec.countAfter := @drafter_preview_failure_spec.countAfter
+
+@[csimp] theorem teloxide_utf16_verification.model_drafter_preview_failure_count.csimp : @drafter_preview_failure_spec.countAfter = @teloxide_utf16_verification.model_drafter_preview_failure_count.impl := rfl
+
+/-- `drafter_preview_failure_spec.limitReached` runs the Rust function `crate::model_drafter_preview_failure_limit`: `teloxide_utf16_verification.model_drafter_preview_failure_limit.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_drafter_preview_failure_limit(_,_)"]
+def teloxide_utf16_verification.model_drafter_preview_failure_limit.impl : type_of% @drafter_preview_failure_spec.limitReached := @drafter_preview_failure_spec.limitReached
+
+@[csimp] theorem teloxide_utf16_verification.model_drafter_preview_failure_limit.csimp : @drafter_preview_failure_spec.limitReached = @teloxide_utf16_verification.model_drafter_preview_failure_limit.impl := rfl

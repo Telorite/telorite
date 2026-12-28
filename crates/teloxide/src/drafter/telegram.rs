@@ -1782,14 +1782,36 @@ impl<P: PartialEq> ConfirmedPreview<P> {
         self.message = None;
     }
 
-    // Keep an eligible response in the backend, not in the async frame:
-    // Message is large. Clearing the payload first makes it ineligible for
-    // any subsequent operation if this future is cancelled.
-    fn begin_terminal_mutation(&mut self, payload: &P) {
-        if self.confirmation(payload) != Confirmation::WithOutput {
+    // Keep the large Message in the backend but move its eligibility out
+    // of the shared state before awaiting the mutation. Dropping the future
+    // drops the previous payload; a later operation cannot reuse the receipt.
+    fn begin_mutation(&mut self) -> Option<P> {
+        let previous = self.payload.take();
+        if previous.is_none() {
             self.message = None;
         }
-        self.payload = None;
+        previous
+    }
+
+    fn restore_after_error(&mut self, previous: Option<P>, error: &DrafterRequestError) {
+        let delivery = classify_request_error(DrafterOperation::Preview, error).delivery;
+        // A rejection proves that this mutation did not run, but explicit
+        // target loss is independent evidence against our previous state.
+        let target_lost = matches!(
+            error,
+            DrafterRequestError::Inner(RequestError::Api(
+                ApiError::MessageToEditNotFound
+                    | ApiError::MessageIdInvalid
+                    | ApiError::ChatNotFound
+            )) | DrafterRequestError::Inner(RequestError::MigrateToChatId(_))
+        );
+        let definite = !target_lost
+            && matches!(delivery, DeliveryCertainty::Rejected | DeliveryCertainty::NotAttempted);
+        if restore_after_rejection(definite, previous.is_some()) {
+            self.payload = previous;
+        } else {
+            self.invalidate();
+        }
     }
 
     fn confirm(&mut self, payload: P, message: Option<Message>) {
@@ -1798,8 +1820,9 @@ impl<P: PartialEq> ConfirmedPreview<P> {
     }
 }
 
-fn terminal_edit_outcome<P: PartialEq + Clone>(
+fn terminal_edit_outcome<P: PartialEq>(
     payload: &P,
+    previous: Option<P>,
     result: Result<Message, DrafterRequestError>,
     confirmed: &mut ConfirmedPreview<P>,
     message_id: NonZeroI32,
@@ -1809,22 +1832,18 @@ fn terminal_edit_outcome<P: PartialEq + Clone>(
             confirmed.invalidate();
             Ok(DrafterTerminalOutcome::Acknowledged(message))
         }
-        Err(error) if is_message_not_modified(&error) => Ok(match confirmed.message.take() {
-            Some(message) => DrafterTerminalOutcome::Acknowledged(message),
-            None => DrafterTerminalOutcome::AcknowledgedWithoutOutput {
-                message_id: MessageId(message_id.get()),
-            },
-        }),
+        Err(error) if is_message_not_modified(&error) => {
+            let receipt = confirmed.message.take();
+            confirmed.invalidate();
+            Ok(match receipt.filter(|_| previous.as_ref() == Some(payload)) {
+                Some(message) => DrafterTerminalOutcome::Acknowledged(message),
+                None => DrafterTerminalOutcome::AcknowledgedWithoutOutput {
+                    message_id: MessageId(message_id.get()),
+                },
+            })
+        }
         Err(error) => {
-            let retry_after =
-                matches!(&error, DrafterRequestError::Inner(RequestError::RetryAfter(_)));
-            if restore_after_rejection(retry_after, confirmed.message.is_some()) {
-                // Only a matching receipt survived begin_terminal_mutation.
-                // Restore eligibility after explicit rejection, never before await.
-                confirmed.payload = Some(payload.clone());
-            } else {
-                confirmed.invalidate();
-            }
+            confirmed.restore_after_error(previous, &error);
             Err(error)
         }
     }
@@ -1964,7 +1983,7 @@ where
             cancel_unused_context(context).await;
             return Ok(self.preview_target.outcome());
         }
-        self.confirmed.invalidate();
+        let previous = self.confirmed.begin_mutation();
         let result = if let Some(message_id) = self.preview_target.addressable() {
             edit_text(
                 &self.bot,
@@ -1999,7 +2018,10 @@ where
                 self.confirmed.confirm(preview, None);
                 Ok(self.preview_target.outcome())
             }
-            Err(error) => Err(error),
+            Err(error) => {
+                self.confirmed.restore_after_error(previous, &error);
+                Err(error)
+            }
         }
     }
 
@@ -2018,7 +2040,7 @@ where
         if self.preview_target.blocks_request(&mut context).await {
             return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
         }
-        self.confirmed.begin_terminal_mutation(final_payload);
+        let previous = self.confirmed.begin_mutation();
         let outcome = if let Some(message_id) = self.preview_target.addressable() {
             let result = edit_text(
                 &self.bot,
@@ -2029,7 +2051,7 @@ where
                 &mut context,
             )
             .await;
-            terminal_edit_outcome(final_payload, result, &mut self.confirmed, message_id)
+            terminal_edit_outcome(final_payload, previous, result, &mut self.confirmed, message_id)
         } else {
             send_text(
                 &self.bot,
@@ -2057,7 +2079,7 @@ where
         if self.preview_target.blocks_request(&mut context).await {
             return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
         }
-        self.confirmed.begin_terminal_mutation(final_payload);
+        let previous = self.confirmed.begin_mutation();
         if let Some(message_id) = self.preview_target.addressable() {
             let result = edit_text(
                 &self.bot,
@@ -2068,7 +2090,7 @@ where
                 &mut context,
             )
             .await;
-            terminal_edit_outcome(final_payload, result, &mut self.confirmed, message_id)
+            terminal_edit_outcome(final_payload, previous, result, &mut self.confirmed, message_id)
         } else {
             send_text(
                 &self.bot,
@@ -2263,7 +2285,7 @@ impl DrafterBackend for RichEditInPlaceBackend {
             cancel_unused_context(context).await;
             return Ok(self.preview_target.outcome());
         }
-        self.confirmed.invalidate();
+        let previous = self.confirmed.begin_mutation();
         let result = if let Some(message_id) = self.preview_target.addressable() {
             edit_rich_text(
                 &self.bot,
@@ -2298,7 +2320,10 @@ impl DrafterBackend for RichEditInPlaceBackend {
                 self.confirmed.confirm(preview, None);
                 Ok(self.preview_target.outcome())
             }
-            Err(error) => Err(error),
+            Err(error) => {
+                self.confirmed.restore_after_error(previous, &error);
+                Err(error)
+            }
         }
     }
 
@@ -2317,7 +2342,7 @@ impl DrafterBackend for RichEditInPlaceBackend {
         if self.preview_target.blocks_request(&mut context).await {
             return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
         }
-        self.confirmed.begin_terminal_mutation(final_payload);
+        let previous = self.confirmed.begin_mutation();
         let outcome = if let Some(message_id) = self.preview_target.addressable() {
             let result = edit_rich_text(
                 &self.bot,
@@ -2328,7 +2353,7 @@ impl DrafterBackend for RichEditInPlaceBackend {
                 &mut context,
             )
             .await;
-            terminal_edit_outcome(final_payload, result, &mut self.confirmed, message_id)
+            terminal_edit_outcome(final_payload, previous, result, &mut self.confirmed, message_id)
         } else {
             send_rich(
                 &self.bot,
@@ -2359,7 +2384,7 @@ impl DrafterBackend for RichEditInPlaceBackend {
         if self.preview_target.blocks_request(&mut context).await {
             return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
         }
-        self.confirmed.begin_terminal_mutation(final_payload);
+        let previous = self.confirmed.begin_mutation();
         if let Some(message_id) = self.preview_target.addressable() {
             let result = edit_rich_text(
                 &self.bot,
@@ -2370,7 +2395,7 @@ impl DrafterBackend for RichEditInPlaceBackend {
                 &mut context,
             )
             .await;
-            terminal_edit_outcome(final_payload, result, &mut self.confirmed, message_id)
+            terminal_edit_outcome(final_payload, previous, result, &mut self.confirmed, message_id)
         } else {
             send_rich(
                 &self.bot,
@@ -3216,6 +3241,23 @@ mod tests {
             let disposition = classify_request_error(operation, &error);
             assert_eq!(disposition.delivery, DeliveryCertainty::Unknown);
             assert_eq!(disposition.class, DrafterErrorClass::Transient { retry_safe: false });
+        }
+    }
+
+    #[test]
+    fn local_non_attempt_restores_both_payload_only_and_full_confirmation() {
+        let error =
+            DrafterRequestError::Acquire(teloxide_core::outbound::OutboundAcquireError::QueueFull);
+        for retained in [false, true] {
+            let receipt = retained.then(|| serde_json::from_value::<Message>(serde_json::json!({"message_id": 7, "date": 1700000000, "chat": {"id": 7, "type": "private"}, "text": "A"})).unwrap());
+            let mut confirmed = ConfirmedPreview::new();
+            confirmed.confirm("A".to_owned(), receipt);
+            let previous = confirmed.begin_mutation();
+            assert!(!confirmed.matches(&"A".to_owned()));
+            confirmed.restore_after_error(previous, &error);
+            assert!(confirmed.matches(&"A".to_owned()));
+            assert!(!confirmed.matches(&"B".to_owned()));
+            assert_eq!(confirmed.message.is_some(), retained);
         }
     }
 

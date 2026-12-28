@@ -8,3 +8,27 @@ All rows are synthetic and contain no real chat data. They were frozen before ru
 - `webhook.tsv`: six exact action sequences (SHA `17fb6c7592290c131bb4b3db4d1758c74607751960bc9ea2fbfe2f186e4f09f2`); purely in-memory Router::oneshot, no sockets, live Telegram, remote registration or credentials. Public runtime observations are checked against independent invariants, not a captured implementation trace.
 
 The full independently frozen corpus and detailed local mutation/qualification results were separately recorded in the maintainer's handoff. These selected public test projections are committed for deterministic native CI; all fixture expectations come from the independent specification or documented public interface, not observations of the current code. Generated cases may exceed the current semantics; any change to these expectations needs a separate independently justified contract revision.
+
+- unicode18-marks.tsv: independent projection of every Unicode 18
+  General_Category Mn/Mc/Me scalar (2,580, of which 1,390 Alphabetic).
+  NFKC singleton destinations come from UAX #15 NormalizationTest (all
+  remain marks; none change under lowercase; base q cannot compose).
+  Inputs and expected attached output are independent of Telorite and
+  the dependency under test. Regenerate with
+  python3 scripts/generate_unicode18_mark_fixture.py DerivedGeneralCategory.txt DerivedCoreProperties.txt NormalizationTest.txt.
+  Source URLs:
+  <https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedGeneralCategory.txt>,
+  <https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt>,
+  <https://www.unicode.org/Public/18.0.0/ucd/NormalizationTest.txt>.
+  The generator enforces their exact SHA-256 digests and row counts; projection
+  SHA-256 50a445f50f3b45659706dbd8c411d1cc4fe63f064ade424ff57ffb070abbe4e6. Distributed under
+  accompanying UNICODE-LICENSE.txt. Same public runtime test runs on
+  the workspace lock and isolated consumer pinned to the dependency floor.
+
+- Unicode 18 unassigned scalar ranges: independently extracted from the same
+  pinned DerivedGeneralCategory.txt (Cn, 801,723 scalars), fixture
+  SHA-256 50d12d3a8cdf8dd3dd24e0a682bca43d0bfea44617010da45d66be8a81e041e8. Future Rust-only
+  Alphabetic classifications are rejected when the normalization version
+  still regards the scalar as unassigned. This is a versioned boundary,
+  not a claim that different compilers have identical text mappings.
+  Regenerate with the same generator and the --unassigned flag.

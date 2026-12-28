@@ -1283,3 +1283,201 @@ async fn independent_lease_heartbeat_scheduling_matrix() {
     writeln!(std::io::stdout().lock(), "independent lease heartbeat scheduling traces: {count}")
         .unwrap();
 }
+
+// Independent contract: a locally confirmed lease permits polls only before
+// its expiry; an in-flight renewal is not yet confirmation. A successful,
+// fresh acknowledgement resumes the *same* local executor future; no reply
+// does not. These probes only record a synthetic timestamp, never I/O.
+struct ExecutorProgressProbe {
+    ready_after: Duration,
+    progress: Arc<Mutex<Vec<tokio::time::Instant>>>,
+}
+
+impl OutboxExecutor for ExecutorProgressProbe {
+    fn execute(
+        &self,
+        _request: ClaimedOutboxRequest,
+    ) -> BoxFuture<'_, Result<(), OutboxExecutionError>> {
+        Box::pin(async move {
+            tokio::time::sleep(self.ready_after).await;
+            self.progress.lock().unwrap().push(tokio::time::Instant::now());
+            Ok(())
+        })
+    }
+}
+
+async fn check_executor_poll_contract(fault: Scenario, ready_at: u64, completion_at: Option<u64>) {
+    let _clock = PausedOutboxWallClock::start();
+    let inner = InMemoryOutboxStore::new();
+    let OutboxEnqueueResult::Inserted(id) =
+        inner.enqueue(request("executor-progress-contract")).await.unwrap()
+    else {
+        unreachable!()
+    };
+    let progress = Arc::new(Mutex::new(Vec::new()));
+    let worker = OutboundOutbox::new(
+        TestStore::new(inner.clone(), fault),
+        ExecutorProgressProbe {
+            ready_after: Duration::from_secs(ready_at),
+            progress: progress.clone(),
+        },
+        limited_queue(),
+        OutboxWorkerSettings { lease_for: Duration::from_secs(30), ..Default::default() },
+    );
+    let started = tokio::time::Instant::now();
+    let result = tokio::time::timeout(Duration::from_secs(60), worker.run_once()).await.unwrap();
+    let observed = progress.lock().unwrap();
+    if let Some(expected) = completion_at {
+        assert_eq!(result.unwrap(), 1);
+        assert_eq!(observed.len(), 1);
+        let elapsed = observed[0].duration_since(started);
+        assert!(elapsed >= Duration::from_secs(expected), "progress too early: {elapsed:?}");
+        assert!(
+            elapsed < Duration::from_secs(expected + 1),
+            "progress unexpectedly delayed: {elapsed:?}"
+        );
+        assert_eq!(inner.get(id).unwrap().unwrap().status, OutboxStatus::Completed);
+    } else {
+        assert!(matches!(result, Err(OutboxWorkerError::InvalidLeaseDuration)));
+        assert!(observed.is_empty(), "progress without locally confirmed lease");
+        assert_ne!(inner.get(id).unwrap().unwrap().status, OutboxStatus::Completed);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn executor_poll_waits_for_fresh_lease_ack() {
+    // The first renewal is requested at 10 and acknowledged at 32.
+    // The prior confirmation expires at 30. Readiness before 30 is
+    // unaffected; equality and subsequent readiness must await the ACK.
+    for (ready, expected) in [(29, 29), (30, 32), (31, 32), (32, 32), (33, 33)] {
+        check_executor_poll_contract(Scenario::AckLag(22), ready, Some(expected)).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn executor_poll_stays_paused_without_renewal_ack() {
+    for ready in [30, 31, 39] {
+        check_executor_poll_contract(Scenario::RenewAck, ready, None).await;
+    }
+    // Before expiry the same in-flight renewal need not stall progress.
+    check_executor_poll_contract(Scenario::RenewAck, 29, Some(29)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn executor_poll_with_timely_renewal_preserves_progress() {
+    for ready in [29, 30, 31] {
+        check_executor_poll_contract(Scenario::AckLag(2), ready, Some(ready)).await;
+    }
+}
+
+// Retain the registered waker so the wall rollback case delivers a second
+// genuine wake even though the executor's earlier eligible wake was refused.
+// Otherwise FuturesUnordered could leave the test silently unpolled.
+struct ExecutorWakeProbe {
+    ready: Arc<std::sync::atomic::AtomicBool>,
+    waker: Arc<Mutex<Option<std::task::Waker>>>,
+    progress: Arc<Mutex<Vec<tokio::time::Instant>>>,
+}
+
+impl OutboxExecutor for ExecutorWakeProbe {
+    fn execute(
+        &self,
+        _request: ClaimedOutboxRequest,
+    ) -> BoxFuture<'_, Result<(), OutboxExecutionError>> {
+        Box::pin(std::future::poll_fn(|cx| {
+            *self.waker.lock().unwrap() = Some(cx.waker().clone());
+            if self.ready.load(std::sync::atomic::Ordering::SeqCst) {
+                self.progress.lock().unwrap().push(tokio::time::Instant::now());
+                std::task::Poll::Ready(Ok(()))
+            } else {
+                std::task::Poll::Pending
+            }
+        }))
+    }
+}
+
+fn wake_executor_probe(waker: &Mutex<Option<std::task::Waker>>) {
+    let wake = waker.lock().unwrap().clone().expect("executor never registered a waker");
+    wake.wake();
+}
+
+// The two clocks are independent inputs to the contract. Deliberately
+// advance only one to expiry; a live reading of the other is insufficient.
+async fn check_executor_poll_independent_clocks(wall_only: bool) {
+    let _clock = PausedOutboxWallClock::start();
+    let inner = InMemoryOutboxStore::new();
+    let OutboxEnqueueResult::Inserted(id) =
+        inner.enqueue(request("executor-progress-clock-contract")).await.unwrap()
+    else {
+        unreachable!()
+    };
+    let progress = Arc::new(Mutex::new(Vec::new()));
+    let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let waker = Arc::new(Mutex::new(None));
+    let worker = OutboundOutbox::new(
+        TestStore::new(inner.clone(), Scenario::RenewAck),
+        ExecutorWakeProbe {
+            ready: ready.clone(),
+            waker: waker.clone(),
+            progress: progress.clone(),
+        },
+        limited_queue(),
+        OutboxWorkerSettings { lease_for: Duration::from_secs(30), ..Default::default() },
+    );
+    let (result, ()) =
+        tokio::join!(tokio::time::timeout(Duration::from_secs(60), worker.run_once()), async {
+            if wall_only {
+                tokio::time::sleep(Duration::from_secs(12)).await;
+                // Wall expiry is observed while elapsed time remains live.
+                PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+                    clock.set(Some((
+                        SystemTime::UNIX_EPOCH + Duration::from_secs(131),
+                        tokio::time::Instant::now(),
+                    )));
+                });
+                ready.store(true, std::sync::atomic::Ordering::SeqCst);
+                wake_executor_probe(&waker);
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                assert!(progress.lock().unwrap().is_empty(), "wall expiry allowed progress");
+                // A rollback is not an acknowledgement; poll eligibility
+                // remains closed even while both clock samples appear live.
+                PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+                    clock.set(Some((
+                        SystemTime::UNIX_EPOCH + Duration::from_secs(110),
+                        tokio::time::Instant::now(),
+                    )));
+                });
+                wake_executor_probe(&waker);
+                tokio::task::yield_now().await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                assert!(progress.lock().unwrap().is_empty(), "rollback reopened executor");
+            } else {
+                tokio::time::sleep(Duration::from_secs(29)).await;
+                // Wall remains live while local elapsed time reaches expiry.
+                PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+                    clock.set(Some((
+                        SystemTime::UNIX_EPOCH + Duration::from_secs(100),
+                        tokio::time::Instant::now(),
+                    )));
+                });
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                ready.store(true, std::sync::atomic::Ordering::SeqCst);
+                wake_executor_probe(&waker);
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                assert!(progress.lock().unwrap().is_empty(), "elapsed expiry allowed progress");
+            }
+        },);
+    assert!(matches!(result, Ok(Err(OutboxWorkerError::InvalidLeaseDuration))));
+    assert!(progress.lock().unwrap().is_empty());
+    assert_ne!(inner.get(id).unwrap().unwrap().status, OutboxStatus::Completed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn executor_poll_wall_expiry_and_rollback_need_fresh_ack() {
+    check_executor_poll_independent_clocks(true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn executor_poll_elapsed_expiry_with_live_wall_needs_fresh_ack() {
+    check_executor_poll_independent_clocks(false).await;
+}

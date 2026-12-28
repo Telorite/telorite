@@ -1,0 +1,6 @@
+'ExecutorPolling.livePollRequiresAll' does not depend on any axioms
+'ExecutorPolling.closedStaysClosedUnlessRenewed' does not depend on any axioms
+'ExecutorPolling.closedTraceStaysClosed' depends on axioms: [propext]
+'ExecutorPolling.afterObservedWallExpiryRollbackDoesNotResume' depends on axioms: [propext]
+'ExecutorPolling.afterObservedElapsedExpiryDoesNotResume' depends on axioms: [propext]
+'ExecutorPolling.freshRenewalRestoresOnlyLivePoll' does not depend on any axioms

@@ -967,6 +967,15 @@ where
                 );
             }
         }
+        // The backend can deliberately return Ok for a best-effort cleanup.
+        // Consume its separate failure once, before dropping the backend.
+        if result.is_ok() {
+            if let Some(failure) =
+                self.backend.as_mut().expect("backend exists after abort").take_cleanup_failure()
+            {
+                self.observe_cleanup_failure(failure);
+            }
+        }
         self.backend.take();
         let _ = reply.send(result.map_err(DraftAbortError::Backend));
         false

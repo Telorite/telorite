@@ -40,4 +40,31 @@ theorem no_restore_without_receipt (rejected : Bool) :
 theorem matching_receipt_survives_rejection :
     restoreOnRejection true true = true := rfl
 
+/-- A confirmed deletion clears the local target and receipt. A definite
+refusal which preserves target identity may restore a prior receipt. All
+other completed delete outcomes forget the receipt without inventing a send.
+The pending/cancellation boundary is specified by the independent abort model. -/
+def abortDeleteCode (acknowledged refused retained : Bool) : Nat :=
+  match acknowledged, refused, retained with
+  | true, _, _ => 0
+  | false, true, true => 1
+  | false, _, _ => 2
+
+@[utf16_audit]
+theorem abort_delete_ack_clears (refused retained : Bool) :
+    abortDeleteCode true refused retained = 0 := by
+  cases refused <;> cases retained <;> rfl
+
+@[utf16_audit]
+theorem abort_delete_refusal_restores :
+    abortDeleteCode false true true = 1 := rfl
+
+@[utf16_audit]
+theorem abort_delete_unknown_forgets (retained : Bool) :
+    abortDeleteCode false false retained = 2 := by cases retained <;> rfl
+
+@[utf16_audit]
+theorem abort_delete_no_prior_receipt (refused : Bool) :
+    abortDeleteCode false refused false = 2 := by cases refused <;> rfl
+
 end Teloxide.DrafterConfirmation

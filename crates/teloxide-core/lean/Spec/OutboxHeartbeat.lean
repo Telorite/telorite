@@ -30,4 +30,25 @@ theorem executor_admission_requires_fresh_fence (sameFence wallUnexpired localUn
   cases sameFence <;> cases wallUnexpired <;> cases localUnexpired <;>
     intro h <;> first | exact ⟨rfl, rfl, rfl⟩ | cases h
 
+/-- A poll sample can preserve a confirmed interval only when the interval
+    is already open and neither deadline has reached expiry. No sample,
+    including an apparent wall-clock recovery, can reopen a closed interval.
+    A valid renewal starts a new interval at the separate runtime boundary. -/
+def executorPollRetained (previouslyOpen wallUnexpired localUnexpired : Bool) : Bool :=
+  if previouslyOpen then
+    match wallUnexpired, localUnexpired with
+    | true, true => true
+    | _, _ => false
+  else false
+
+@[utf16_audit]
+theorem executor_poll_retained_iff (previouslyOpen wallUnexpired localUnexpired : Bool) :
+    executorPollRetained previouslyOpen wallUnexpired localUnexpired = true ↔
+      previouslyOpen = true ∧ wallUnexpired = true ∧ localUnexpired = true := by
+  cases previouslyOpen <;> cases wallUnexpired <;> cases localUnexpired <;> decide
+
+@[utf16_audit]
+theorem executor_poll_closed_interval_is_sticky (wallUnexpired localUnexpired : Bool) :
+    executorPollRetained false wallUnexpired localUnexpired = false := by rfl
+
 end Teloxide.OutboxHeartbeat

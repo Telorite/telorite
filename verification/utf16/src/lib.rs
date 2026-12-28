@@ -887,6 +887,16 @@ lean_rust::lean! {
 
     def capacityFits (capacity maximum : Usize) : Bool :=
       decide (¬ maximum.val < capacity.val)
+
+    def livePromotedWeight (parked inHeap canStart exactIdentity : Bool)
+        (weight : U32) : Option U32 :=
+      Teloxide.OutboundScheduler.livePromotedWeight parked inHeap canStart exactIdentity weight
+
+    def retireReservation (stale queued : Usize) (ownerMissing : Bool) : Bool :=
+      Teloxide.OutboundScheduler.reservationRetirable stale.val queued.val ownerMissing
+
+    def reservationWeight (promoted parkedHead : Option U32) : Option U32 :=
+      Teloxide.OutboundScheduler.reservationWeight promoted parkedHead
     "#
 }
 
@@ -913,6 +923,36 @@ pub fn model_outbound_reuse_ticket(delayed: bool, same_priority: bool) -> bool {
 #[lean_rust::model(refines = outbound_scheduler_spec::capacity_fits)]
 pub fn model_outbound_capacity_fits(capacity: usize, maximum: usize) -> bool {
     outbound_scheduler_policy::capacity_fits(capacity, maximum)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::live_promoted_weight)]
+pub fn model_outbound_live_promoted_weight(
+    parked: bool,
+    in_heap: bool,
+    can_start: bool,
+    exact_identity: bool,
+    weight: u32,
+) -> Option<u32> {
+    outbound_scheduler_policy::live_promoted_weight(
+        parked,
+        in_heap,
+        can_start,
+        exact_identity,
+        weight,
+    )
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::retire_reservation)]
+pub fn model_outbound_retire_reservation(stale: usize, queued: usize, owner_missing: bool) -> bool {
+    outbound_scheduler_policy::retire_reservation(stale, queued, owner_missing)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::reservation_weight)]
+pub fn model_outbound_reservation_weight(
+    promoted: Option<u32>,
+    parked_head: Option<u32>,
+) -> Option<u32> {
+    outbound_scheduler_policy::reservation_weight(promoted, parked_head)
 }
 
 #[path = "drafter_preview_address_policy.rs"]
@@ -1041,6 +1081,9 @@ lean_rust::lean! {
 
     def executorAdmitted (sameFence wallUnexpired localUnexpired : Bool) : Bool :=
       Teloxide.OutboxHeartbeat.executorAdmitted sameFence wallUnexpired localUnexpired
+
+    def executorPollRetained (previouslyOpen wallUnexpired localUnexpired : Bool) : Bool :=
+      Teloxide.OutboxHeartbeat.executorPollRetained previouslyOpen wallUnexpired localUnexpired
     "#
 }
 
@@ -1064,6 +1107,21 @@ pub fn model_outbox_executor_admission(
     local_unexpired: bool,
 ) -> bool {
     outbox_heartbeat_policy::admit_executor_lease(same_fence, wall_unexpired, local_unexpired)
+}
+
+/// Pure continuation decision using the last acknowledged interval and
+/// fresh observations sampled immediately before polling the executor.
+#[lean_rust::model(refines = outbox_heartbeat_spec::executor_poll_retained)]
+pub fn model_outbox_executor_poll_retained(
+    previously_open: bool,
+    wall_unexpired: bool,
+    local_unexpired: bool,
+) -> bool {
+    outbox_heartbeat_policy::retain_executor_poll_permission(
+        previously_open,
+        wall_unexpired,
+        local_unexpired,
+    )
 }
 
 #[path = "drafter_timer_deadline_policy.rs"]
@@ -1353,6 +1411,11 @@ lean_rust::lean! {
       | _ => 2#u8
     def restoreOnRejection (rejected retained : Bool) : Bool :=
       Teloxide.DrafterConfirmation.restoreOnRejection rejected retained
+    def abortDeleteCode (acknowledged refused retained : Bool) : U8 :=
+      match Teloxide.DrafterConfirmation.abortDeleteCode acknowledged refused retained with
+      | 0 => 0#u8
+      | 1 => 1#u8
+      | _ => 2#u8
     "#
 }
 
@@ -1369,6 +1432,16 @@ pub fn model_drafter_confirmation(matching: bool, retained: bool) -> u8 {
 #[lean_rust::model(refines = drafter_confirmation_spec::restore_on_rejection)]
 pub fn model_drafter_restore_on_rejection(rejected: bool, retained: bool) -> bool {
     drafter_confirmation_policy::restore_after_rejection(rejected, retained)
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::abort_delete_code)]
+pub fn model_drafter_abort_delete(acknowledged: bool, refused: bool, retained: bool) -> u8 {
+    use drafter_confirmation_policy::{classify_abort_delete, AbortDeleteTransition};
+    match classify_abort_delete(acknowledged, refused, retained) {
+        AbortDeleteTransition::ClearAddressAndReceipt => 0,
+        AbortDeleteTransition::RestoreReceipt => 1,
+        AbortDeleteTransition::ForgetReceipt => 2,
+    }
 }
 
 #[path = "drafter_preview_failure_policy.rs"]

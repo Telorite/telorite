@@ -25,3 +25,31 @@ pub(super) fn reuse_ticket(delayed: bool, same_priority: bool) -> bool {
 pub(crate) fn capacity_fits(capacity: usize, maximum: usize) -> bool {
     capacity <= maximum
 }
+
+/// Eligibility of the exact promoted ticket from state-owner observations.
+pub(super) fn live_promoted_weight(
+    parked: bool,
+    in_heap: bool,
+    can_start: bool,
+    exact_identity: bool,
+    weight: u32,
+) -> Option<u32> {
+    if !parked && in_heap && can_start && exact_identity {
+        Some(weight)
+    } else {
+        None
+    }
+}
+
+/// A promoted ticket is not a waiting owner or a parked queue entry.
+pub(super) fn retire_reservation(stale: usize, queued: usize, owner_missing: bool) -> bool {
+    stale == queued && owner_missing
+}
+
+/// The live promoted ticket precedes the remaining parked queue.
+pub(super) fn reservation_weight(promoted: Option<u32>, parked_head: Option<u32>) -> Option<u32> {
+    match promoted {
+        Some(weight) => Some(weight),
+        None => parked_head,
+    }
+}

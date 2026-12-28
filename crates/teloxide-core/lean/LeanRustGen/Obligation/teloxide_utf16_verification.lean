@@ -234,6 +234,18 @@ def teloxide_utf16_verification.model_outbound_reuse_ticket.obligation.refines :
 def teloxide_utf16_verification.model_outbound_capacity_fits.obligation.refines : Prop :=
   ∀ capacity maximum, teloxide_utf16_verification.model_outbound_capacity_fits capacity maximum = ok (_root_.outbound_scheduler_spec.capacityFits capacity maximum)
 
+/-- `refines` of `crate::model_outbound_live_promoted_weight`. -/
+def teloxide_utf16_verification.model_outbound_live_promoted_weight.obligation.refines : Prop :=
+  ∀ parked in_heap can_start exact_identity weight, teloxide_utf16_verification.model_outbound_live_promoted_weight parked in_heap can_start exact_identity weight = ok (_root_.outbound_scheduler_spec.livePromotedWeight parked in_heap can_start exact_identity weight)
+
+/-- `refines` of `crate::model_outbound_retire_reservation`. -/
+def teloxide_utf16_verification.model_outbound_retire_reservation.obligation.refines : Prop :=
+  ∀ stale queued owner_missing, teloxide_utf16_verification.model_outbound_retire_reservation stale queued owner_missing = ok (_root_.outbound_scheduler_spec.retireReservation stale queued owner_missing)
+
+/-- `refines` of `crate::model_outbound_reservation_weight`. -/
+def teloxide_utf16_verification.model_outbound_reservation_weight.obligation.refines : Prop :=
+  ∀ promoted parked_head, teloxide_utf16_verification.model_outbound_reservation_weight promoted parked_head = ok (_root_.outbound_scheduler_spec.reservationWeight promoted parked_head)
+
 /-- `refines` of `crate::model_drafter_preview_address`. -/
 def teloxide_utf16_verification.model_drafter_preview_address.obligation.refines : Prop :=
   ∀ business modern receiver callback, teloxide_utf16_verification.model_drafter_preview_address business modern receiver callback = ok (_root_.drafter_preview_address_spec.routeCode business modern receiver callback)
@@ -257,6 +269,10 @@ def teloxide_utf16_verification.model_outbox_terminal_outcome.obligation.refines
 /-- `refines` of `crate::model_outbox_executor_admission`. -/
 def teloxide_utf16_verification.model_outbox_executor_admission.obligation.refines : Prop :=
   ∀ same_fence wall_unexpired local_unexpired, teloxide_utf16_verification.model_outbox_executor_admission same_fence wall_unexpired local_unexpired = ok (_root_.outbox_heartbeat_spec.executorAdmitted same_fence wall_unexpired local_unexpired)
+
+/-- `refines` of `crate::model_outbox_executor_poll_retained`. -/
+def teloxide_utf16_verification.model_outbox_executor_poll_retained.obligation.refines : Prop :=
+  ∀ previously_open wall_unexpired local_unexpired, teloxide_utf16_verification.model_outbox_executor_poll_retained previously_open wall_unexpired local_unexpired = ok (_root_.outbox_heartbeat_spec.executorPollRetained previously_open wall_unexpired local_unexpired)
 
 /-- `refines` of `crate::model_drafter_timer_deadline`. -/
 def teloxide_utf16_verification.model_drafter_timer_deadline.obligation.refines : Prop :=
@@ -333,6 +349,10 @@ def teloxide_utf16_verification.model_drafter_confirmation.obligation.refines : 
 /-- `refines` of `crate::model_drafter_restore_on_rejection`. -/
 def teloxide_utf16_verification.model_drafter_restore_on_rejection.obligation.refines : Prop :=
   ∀ rejected retained, teloxide_utf16_verification.model_drafter_restore_on_rejection rejected retained = ok (_root_.drafter_confirmation_spec.restoreOnRejection rejected retained)
+
+/-- `refines` of `crate::model_drafter_abort_delete`. -/
+def teloxide_utf16_verification.model_drafter_abort_delete.obligation.refines : Prop :=
+  ∀ acknowledged refused retained, teloxide_utf16_verification.model_drafter_abort_delete acknowledged refused retained = ok (_root_.drafter_confirmation_spec.abortDeleteCode acknowledged refused retained)
 
 /-- `refines` of `crate::model_drafter_preview_failure_count`. -/
 def teloxide_utf16_verification.model_drafter_preview_failure_count.obligation.refines : Prop :=

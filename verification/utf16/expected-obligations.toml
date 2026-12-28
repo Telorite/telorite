@@ -672,12 +672,45 @@ label = "refines"
 spec = "outbound_scheduler_spec.capacityFits"
 axioms = ["Quot.sound", "propext"]
 
+# Scheduler source-link PROPOSAL: refinement axiom rows provisional until actual extraction/kernel audit.
+[[obligation]]
+rust_model = "crate::model_outbound_live_promoted_weight"
+lean_model = "teloxide_utf16_verification.model_outbound_live_promoted_weight"
+items = ["crate::model_outbound_live_promoted_weight", "crate::outbound_scheduler_policy::live_promoted_weight"]
+label = "refines"
+spec = "outbound_scheduler_spec.livePromotedWeight"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbound_retire_reservation"
+lean_model = "teloxide_utf16_verification.model_outbound_retire_reservation"
+items = ["crate::model_outbound_retire_reservation", "crate::outbound_scheduler_policy::retire_reservation"]
+label = "refines"
+spec = "outbound_scheduler_spec.retireReservation"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbound_reservation_weight"
+lean_model = "teloxide_utf16_verification.model_outbound_reservation_weight"
+items = ["crate::model_outbound_reservation_weight", "crate::outbound_scheduler_policy::reservation_weight"]
+label = "refines"
+spec = "outbound_scheduler_spec.reservationWeight"
+axioms = ["Quot.sound", "propext"]
+
 [[obligation]]
 rust_model = "crate::model_outbox_executor_admission"
 lean_model = "teloxide_utf16_verification.model_outbox_executor_admission"
 items = ["crate::model_outbox_executor_admission", "crate::outbox_heartbeat_policy::admit_executor_lease"]
 label = "refines"
 spec = "outbox_heartbeat_spec.executorAdmitted"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbox_executor_poll_retained"
+lean_model = "teloxide_utf16_verification.model_outbox_executor_poll_retained"
+items = ["crate::model_outbox_executor_poll_retained", "crate::outbox_heartbeat_policy::retain_executor_poll_permission"]
+label = "refines"
+spec = "outbox_heartbeat_spec.executorPollRetained"
 axioms = ["Quot.sound", "propext"]
 
 [[obligation]]
@@ -695,6 +728,14 @@ items = ["crate::drafter_confirmation_policy::restore_after_rejection", "crate::
 label = "refines"
 spec = "drafter_confirmation_spec.restoreOnRejection"
 axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_abort_delete"
+lean_model = "teloxide_utf16_verification.model_drafter_abort_delete"
+items = ["crate::drafter_confirmation_policy::AbortDeleteTransition", "crate::drafter_confirmation_policy::classify_abort_delete", "crate::drafter_confirmation_policy::restore_after_rejection", "crate::model_drafter_abort_delete"]
+label = "refines"
+spec = "drafter_confirmation_spec.abortDeleteCode"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[obligation]]
 rust_model = "crate::model_drafter_preview_failure_count"

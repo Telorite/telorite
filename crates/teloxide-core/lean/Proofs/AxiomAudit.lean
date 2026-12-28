@@ -110,6 +110,11 @@ narrow coverage.
 #print axioms Teloxide.DrafterConfirmation.no_restore_without_receipt
 #print axioms Teloxide.DrafterConfirmation.matching_receipt_survives_rejection
 #print axioms teloxide_utf16_verification.model_drafter_restore_on_rejection.proof.refines
+#print axioms Teloxide.DrafterConfirmation.abort_delete_ack_clears
+#print axioms Teloxide.DrafterConfirmation.abort_delete_refusal_restores
+#print axioms Teloxide.DrafterConfirmation.abort_delete_unknown_forgets
+#print axioms Teloxide.DrafterConfirmation.abort_delete_no_prior_receipt
+#print axioms teloxide_utf16_verification.model_drafter_abort_delete.proof.refines
 #print axioms Teloxide.DrafterPreviewAddress.ordinary_iff_unaddressed
 #print axioms Teloxide.DrafterPreviewAddress.business_diagnostic_wins
 #print axioms Teloxide.DrafterPreviewAddress.legacy_and_modern_rejected_without_business
@@ -323,6 +328,9 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_outbox_terminal_outcome.proof.refines
 #print axioms teloxide_utf16_verification.model_outbox_executor_admission.proof.refines
 #print axioms Teloxide.OutboxHeartbeat.executor_admission_requires_fresh_fence
+#print axioms teloxide_utf16_verification.model_outbox_executor_poll_retained.proof.refines
+#print axioms Teloxide.OutboxHeartbeat.executor_poll_retained_iff
+#print axioms Teloxide.OutboxHeartbeat.executor_poll_closed_interval_is_sticky
 #print axioms Teloxide.MultipartOccurrence.keeps_iff_capacity_and_new
 #print axioms Teloxide.MultipartOccurrence.collision_rebinds
 #print axioms Teloxide.MultipartOccurrence.overflow_rebinds
@@ -356,6 +364,17 @@ run_cmd do
 #print axioms Teloxide.OutboundScheduler.scoped_wait_preserves_release
 #print axioms teloxide_utf16_verification.model_outbound_reuse_ticket.proof.refines
 #print axioms teloxide_utf16_verification.model_outbound_capacity_fits.proof.refines
+#print axioms Teloxide.OutboundScheduler.livePromotedWeight_exact_identity
+#print axioms Teloxide.OutboundScheduler.livePromotedWeight_parked
+#print axioms Teloxide.OutboundScheduler.livePromotedWeight_ready
+#print axioms Teloxide.OutboundScheduler.reservationRetirable_live_tail
+#print axioms Teloxide.OutboundScheduler.reservationRetirable_dead_owner_empty
+#print axioms Teloxide.OutboundScheduler.reservationRetirable_waiting_owner
+#print axioms Teloxide.OutboundScheduler.reservationWeight_live_front
+#print axioms Teloxide.OutboundScheduler.reservationWeight_absent_front
+#print axioms teloxide_utf16_verification.model_outbound_live_promoted_weight.proof.refines
+#print axioms teloxide_utf16_verification.model_outbound_retire_reservation.proof.refines
+#print axioms teloxide_utf16_verification.model_outbound_reservation_weight.proof.refines
 
 #print axioms Teloxide.DrafterFailureStreak.confirmation_independent_of_origin
 #print axioms Teloxide.DrafterFailureStreak.reset_after_arbitrary_prefix

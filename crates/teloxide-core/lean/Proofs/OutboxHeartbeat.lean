@@ -30,4 +30,15 @@ theorem model_outbox_executor_admission.proof.refines :
       outbox_heartbeat_spec.executorAdmitted, Teloxide.OutboxHeartbeat.executorAdmitted,
       Bind.bind, Aeneas.Std.bind_ok]
 
+unseal Result in
+@[utf16_audit]
+theorem model_outbox_executor_poll_retained.proof.refines :
+    model_outbox_executor_poll_retained.obligation.refines := by
+  intro previouslyOpen wallUnexpired localUnexpired
+  cases previouslyOpen <;> cases wallUnexpired <;> cases localUnexpired <;>
+    simp [model_outbox_executor_poll_retained,
+      outbox_heartbeat_policy.retain_executor_poll_permission,
+      outbox_heartbeat_spec.executorPollRetained, Teloxide.OutboxHeartbeat.executorPollRetained,
+      Bind.bind, Aeneas.Std.bind_ok]
+
 end teloxide_utf16_verification

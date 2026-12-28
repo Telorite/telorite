@@ -543,13 +543,54 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
     where
         F: Future<Output = T>,
     {
+        self.drive_with_executor_gate(future, false).await
+    }
+
+    async fn drive_executor<F, T>(&mut self, future: F) -> Result<T, OutboxWorkerError<S::Error>>
+    where
+        F: Future<Output = T>,
+    {
+        self.drive_with_executor_gate(future, true).await
+    }
+
+    async fn drive_with_executor_gate<F, T>(
+        &mut self,
+        future: F,
+        gate_executor: bool,
+    ) -> Result<T, OutboxWorkerError<S::Error>>
+    where
+        F: Future<Output = T>,
+    {
         tokio::pin!(future);
         loop {
-            // The operation may hold the very connection renewal needs.
-            // Keep polling both, even after the timer has fired.
+            // Capture the last acknowledged lease, not a pending renewal.
+            // Once this polling interval observes expiry, only successful
+            // renewal may open another interval (even if wall time rolls back).
+            let lease = self.lease;
+            let lease_started_at = self.lease_started_at;
+            let lease_for = self.lease_for;
+            let mut can_poll = true;
+            let operation = std::future::poll_fn(|cx| {
+                if gate_executor {
+                    can_poll = heartbeat_policy::retain_executor_poll_permission(
+                        can_poll,
+                        lease.until > outbox_wall_now(),
+                        lease_started_at.elapsed() < lease_for,
+                    );
+                    if !can_poll {
+                        // Renewal's timer/request registers the wakeup. Do
+                        // not drop or re-create the original executor future.
+                        return std::task::Poll::Pending;
+                    }
+                }
+                future.as_mut().poll(cx)
+            });
+            // Fenced store operations may hold the connection renewal
+            // needs. Keep polling them throughout; executor polls alone
+            // require a locally live, acknowledged lease.
             tokio::select! {
                 biased;
-                result = &mut future => return Ok(result),
+                result = operation => return Ok(result),
                 renewed = async {
                     self.timer.as_mut().await;
                     self.renew().await
@@ -841,7 +882,7 @@ where
         // This is intentionally immediately adjacent to executor invocation:
         // the scheduler's OrderedStart lane is released only at this boundary.
         permit.start();
-        let execution = heartbeat.drive(executor.execute(request)).await?;
+        let execution = heartbeat.drive_executor(executor.execute(request)).await?;
         match execution {
             Ok(()) => {
                 heartbeat.drive(permit.complete_and_await(OutboundCompletion::Success)).await?;

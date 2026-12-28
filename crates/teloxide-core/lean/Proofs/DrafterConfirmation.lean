@@ -25,4 +25,15 @@ theorem model_drafter_restore_on_rejection.proof.refines :
       drafter_confirmation_spec.restoreOnRejection, Teloxide.DrafterConfirmation.restoreOnRejection,
       Aeneas.Std.bind_ok]
 
+unseal Result in
+@[utf16_audit]
+theorem model_drafter_abort_delete.proof.refines :
+    model_drafter_abort_delete.obligation.refines := by
+  intro acknowledged refused retained
+  cases acknowledged <;> cases refused <;> cases retained <;>
+    simp [model_drafter_abort_delete, drafter_confirmation_policy.classify_abort_delete,
+      drafter_confirmation_policy.restore_after_rejection,
+      drafter_confirmation_spec.abortDeleteCode, Teloxide.DrafterConfirmation.abortDeleteCode,
+      Aeneas.Std.bind_ok]
+
 end teloxide_utf16_verification

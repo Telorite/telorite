@@ -29,3 +29,15 @@ pub(crate) fn admit_executor_lease(
 ) -> bool {
     same_fence && wall_unexpired && local_unexpired
 }
+
+/// Retain an executor polling interval only if it was open and both local
+/// deadline observations still permit execution. Once an observation closes
+/// the interval, only the runtime's successful same-fence renewal may start
+/// a new interval. This pure transition does not model renewal or effects.
+pub(crate) fn retain_executor_poll_permission(
+    previously_open: bool,
+    wall_unexpired: bool,
+    local_unexpired: bool,
+) -> bool {
+    previously_open && wall_unexpired && local_unexpired
+}

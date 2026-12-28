@@ -31,6 +31,85 @@ async fn queue_successes(handle: &OutboundQueueHandle) {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn finite_lifecycle_prefix_is_complete_and_excludes_later_commands() {
+    // Abstract admission-cut contract: all commands in the captured prefix
+    // are handled, even at boundaries, but later arrivals do not extend it.
+    for count in [0, 1, 63, 64, 65, 257] {
+        let (_handle, mut actor) =
+            OutboundQueueHandle::new_with_class_limits(settings(), OutboundClassLimits::default())
+                .unwrap();
+        let mut captured = Vec::new();
+        for _ in 0..count {
+            let (response, receive) = oneshot::channel();
+            assert!(actor.lifecycle_tx.send(OutboundCommand::GetLimits { response }).is_ok());
+            captured.push(receive);
+        }
+        let count = actor.lifecycle.len();
+        let (response, mut later) = oneshot::channel();
+        assert!(actor.lifecycle_tx.send(OutboundCommand::GetLimits { response }).is_ok());
+        assert!(actor.drain_lifecycle_prefix(count).await);
+        for mut receive in captured {
+            assert!(receive.try_recv().is_ok());
+        }
+        assert!(matches!(later.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+        assert_eq!(actor.lifecycle.len(), 1);
+        assert!(actor.drain_lifecycle_prefix(1).await);
+        assert!(later.try_recv().is_ok());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn admission_cut_applies_captured_penalties_to_already_accepted_work() {
+    // All waiting work is covered, independent of how the penalty was
+    // reported. Only synthetic queue commands and the virtual clock are used.
+    for count in [0, 1, 65, 257] {
+        for from_completion in [false, true] {
+            let (handle, mut actor) = OutboundQueueHandle::new_with_class_limits(
+                settings(),
+                OutboundClassLimits::default(),
+            )
+            .unwrap();
+            let first = handle.acquire(metadata(OutboundPriority::NORMAL));
+            let command = actor.enqueue.recv().await.unwrap();
+            actor.handle_command(command);
+            assert!(actor.run_admission().await.is_some());
+            let first = first.await.unwrap();
+            let waiting = handle.acquire(metadata(OutboundPriority::NORMAL));
+            let command = actor.enqueue.recv().await.unwrap();
+            actor.handle_command(command);
+            let mut controls = Vec::new();
+            for _ in 0..count {
+                let (response, receive) = oneshot::channel();
+                assert!(actor.lifecycle_tx.send(OutboundCommand::GetLimits { response }).is_ok());
+                controls.push(receive);
+            }
+            let duration = Duration::from_secs(3);
+            if from_completion {
+                first.complete(OutboundCompletion::RetryAfter {
+                    scope: OutboundScope::Global,
+                    duration,
+                });
+            } else {
+                first.complete(OutboundCompletion::Success);
+                handle.penalize(OutboundScope::Global, duration);
+            }
+            assert!(actor.run_admission().await.is_some());
+            for mut receive in controls {
+                assert!(receive.try_recv().is_ok());
+            }
+            assert_eq!(actor.waiters.len(), 1);
+            tokio::time::advance(duration - Duration::from_millis(1)).await;
+            assert!(actor.run_admission().await.is_some());
+            assert_eq!(actor.waiters.len(), 1);
+            tokio::time::advance(Duration::from_millis(1)).await;
+            assert!(actor.run_admission().await.is_some());
+            assert!(actor.waiters.is_empty());
+            waiting.await.unwrap().complete(OutboundCompletion::Success);
+        }
+    }
+}
+
 #[test]
 fn oversized_capacity_returns_a_configuration_error() {
     let mut cfg = settings();

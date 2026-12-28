@@ -145,6 +145,13 @@ jobs:
             rustc --version
 
             cd "$GITHUB_WORKSPACE/verification/utf16"
+            # Extraction result state does not guarantee embedded generated
+            # sources are current. Only the pinned Lake dependency cache may
+            # be restored; require a fresh extraction cache in this job.
+            if [[ -e .lean-rust/cache || -L .lean-rust/cache ]]; then
+              echo "Unexpected restored lean-rust extraction cache; require fresh generation" >&2
+              exit 1
+            fi
             cargo lean-rust extract
             cargo lean-rust check
             python3 "$GITHUB_WORKSPACE/scripts/normalize_utf16_lean_generated.py"
@@ -185,6 +192,8 @@ jobs:
             test -x "$lean_bin"
             cd "$GITHUB_WORKSPACE"
             LEAN="$lean_bin" bash scripts/check_cleanroom_lean.sh
+            # This inventory gate is structural only; open cells block separate release admission.
+            python3 scripts/check_semantic_coverage.py --candidate-sha "$(git rev-parse HEAD)" --self-test
           '
       - name: Prove the compiled configuration admission rules
         if: steps.formal-inputs.outputs.skip != 'true'

@@ -22,3 +22,28 @@ pub(super) fn classify_confirmation(matching: bool, retained: bool) -> Confirmat
 pub(super) fn restore_after_rejection(definite_rejection: bool, retained: bool) -> bool {
     definite_rejection && retained
 }
+
+/// Local receipt transition after a completed abort deletion.
+/// The adapter must supply typed acknowledgement or a definite refusal
+/// that does not contradict the prior target identity; unknown delivery
+/// cannot restore a previous receipt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AbortDeleteTransition {
+    ClearAddressAndReceipt,
+    RestoreReceipt,
+    ForgetReceipt,
+}
+
+pub(super) fn classify_abort_delete(
+    acknowledged: bool,
+    definite_refusal: bool,
+    retained: bool,
+) -> AbortDeleteTransition {
+    if acknowledged {
+        AbortDeleteTransition::ClearAddressAndReceipt
+    } else if restore_after_rejection(definite_refusal, retained) {
+        AbortDeleteTransition::RestoreReceipt
+    } else {
+        AbortDeleteTransition::ForgetReceipt
+    }
+}

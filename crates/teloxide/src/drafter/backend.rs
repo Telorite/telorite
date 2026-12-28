@@ -238,10 +238,11 @@ pub trait DrafterBackend: Send + 'static {
     ) -> DrafterErrorDisposition;
 
     /// Takes a best-effort cleanup failure observed after a successful
-    /// delivery.
+    /// delivery or a best-effort abort.
     ///
     /// Cleanup must not turn an already confirmed final delivery into a retry,
-    /// but schedulers can still expose the failure through observability.
+    /// or change a best-effort abort into a public error. Schedulers can still
+    /// observe this failure and apply request-specific retry guidance.
     fn take_cleanup_failure(&mut self) -> Option<CleanupFailure<Self::Error>> {
         None
     }

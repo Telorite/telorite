@@ -306,6 +306,24 @@ def teloxide_utf16_verification.model_outbound_capacity_fits.impl : type_of% @ou
 
 @[csimp] theorem teloxide_utf16_verification.model_outbound_capacity_fits.csimp : @outbound_scheduler_spec.capacityFits = @teloxide_utf16_verification.model_outbound_capacity_fits.impl := rfl
 
+/-- `outbound_scheduler_spec.livePromotedWeight` runs the Rust function `crate::model_outbound_live_promoted_weight`: `teloxide_utf16_verification.model_outbound_live_promoted_weight.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbound_live_promoted_weight(_,_,_,_,_)"]
+def teloxide_utf16_verification.model_outbound_live_promoted_weight.impl : type_of% @outbound_scheduler_spec.livePromotedWeight := @outbound_scheduler_spec.livePromotedWeight
+
+@[csimp] theorem teloxide_utf16_verification.model_outbound_live_promoted_weight.csimp : @outbound_scheduler_spec.livePromotedWeight = @teloxide_utf16_verification.model_outbound_live_promoted_weight.impl := rfl
+
+/-- `outbound_scheduler_spec.retireReservation` runs the Rust function `crate::model_outbound_retire_reservation`: `teloxide_utf16_verification.model_outbound_retire_reservation.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbound_retire_reservation(_,_,_)"]
+def teloxide_utf16_verification.model_outbound_retire_reservation.impl : type_of% @outbound_scheduler_spec.retireReservation := @outbound_scheduler_spec.retireReservation
+
+@[csimp] theorem teloxide_utf16_verification.model_outbound_retire_reservation.csimp : @outbound_scheduler_spec.retireReservation = @teloxide_utf16_verification.model_outbound_retire_reservation.impl := rfl
+
+/-- `outbound_scheduler_spec.reservationWeight` runs the Rust function `crate::model_outbound_reservation_weight`: `teloxide_utf16_verification.model_outbound_reservation_weight.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbound_reservation_weight(_,_)"]
+def teloxide_utf16_verification.model_outbound_reservation_weight.impl : type_of% @outbound_scheduler_spec.reservationWeight := @outbound_scheduler_spec.reservationWeight
+
+@[csimp] theorem teloxide_utf16_verification.model_outbound_reservation_weight.csimp : @outbound_scheduler_spec.reservationWeight = @teloxide_utf16_verification.model_outbound_reservation_weight.impl := rfl
+
 /-- `drafter_preview_address_spec.routeCode` runs the Rust function `crate::model_drafter_preview_address`: `teloxide_utf16_verification.model_drafter_preview_address.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_drafter_preview_address(_,_,_,_)"]
 def teloxide_utf16_verification.model_drafter_preview_address.impl : type_of% @drafter_preview_address_spec.routeCode := @drafter_preview_address_spec.routeCode
@@ -341,6 +359,12 @@ def teloxide_utf16_verification.model_outbox_terminal_outcome.impl : type_of% @o
 def teloxide_utf16_verification.model_outbox_executor_admission.impl : type_of% @outbox_heartbeat_spec.executorAdmitted := @outbox_heartbeat_spec.executorAdmitted
 
 @[csimp] theorem teloxide_utf16_verification.model_outbox_executor_admission.csimp : @outbox_heartbeat_spec.executorAdmitted = @teloxide_utf16_verification.model_outbox_executor_admission.impl := rfl
+
+/-- `outbox_heartbeat_spec.executorPollRetained` runs the Rust function `crate::model_outbox_executor_poll_retained`: `teloxide_utf16_verification.model_outbox_executor_poll_retained.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbox_executor_poll_retained(_,_,_)"]
+def teloxide_utf16_verification.model_outbox_executor_poll_retained.impl : type_of% @outbox_heartbeat_spec.executorPollRetained := @outbox_heartbeat_spec.executorPollRetained
+
+@[csimp] theorem teloxide_utf16_verification.model_outbox_executor_poll_retained.csimp : @outbox_heartbeat_spec.executorPollRetained = @teloxide_utf16_verification.model_outbox_executor_poll_retained.impl := rfl
 
 /-- `drafter_timer_deadline_spec.choose` runs the Rust function `crate::model_drafter_timer_deadline`: `teloxide_utf16_verification.model_drafter_timer_deadline.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_drafter_timer_deadline(_,_,_)"]
@@ -449,6 +473,12 @@ def teloxide_utf16_verification.model_drafter_confirmation.impl : type_of% @draf
 def teloxide_utf16_verification.model_drafter_restore_on_rejection.impl : type_of% @drafter_confirmation_spec.restoreOnRejection := @drafter_confirmation_spec.restoreOnRejection
 
 @[csimp] theorem teloxide_utf16_verification.model_drafter_restore_on_rejection.csimp : @drafter_confirmation_spec.restoreOnRejection = @teloxide_utf16_verification.model_drafter_restore_on_rejection.impl := rfl
+
+/-- `drafter_confirmation_spec.abortDeleteCode` runs the Rust function `crate::model_drafter_abort_delete`: `teloxide_utf16_verification.model_drafter_abort_delete.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_drafter_abort_delete(_,_,_)"]
+def teloxide_utf16_verification.model_drafter_abort_delete.impl : type_of% @drafter_confirmation_spec.abortDeleteCode := @drafter_confirmation_spec.abortDeleteCode
+
+@[csimp] theorem teloxide_utf16_verification.model_drafter_abort_delete.csimp : @drafter_confirmation_spec.abortDeleteCode = @teloxide_utf16_verification.model_drafter_abort_delete.impl := rfl
 
 /-- `drafter_preview_failure_spec.countAfter` runs the Rust function `crate::model_drafter_preview_failure_count`: `teloxide_utf16_verification.model_drafter_preview_failure_count.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_drafter_preview_failure_count(_,_)"]

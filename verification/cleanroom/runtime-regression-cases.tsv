@@ -70,6 +70,8 @@ crates/teloxide/tests/polling_allowed_updates.rs	review_ordinary_empty_subscript
 crates/teloxide/tests/polling_allowed_updates.rs	review_ordinary_inferred_subscription_with_dispatcher
 crates/teloxide/tests/polling_allowed_updates.rs	review_ordinary_subscription_with_dispatcher
 crates/teloxide/tests/polling_allowed_updates.rs	stopping_before_acknowledgement_preserves_the_pending_selection
+crates/teloxide/tests/review_drafter_followup.rs	independent_drafter_abort_lifecycle
+crates/teloxide/tests/review_drafter_followup.rs	abort_typed_retry_guidance_single_owner
 crates/teloxide/tests/review_drafter_followup.rs	native_rich_true_preview_then_permanent_commit
 crates/teloxide/tests/review_drafter_followup.rs	native_rich_true_preview_then_permanent_commit_outbound
 crates/teloxide/tests/review_drafter_followup.rs	preview_cancelled_never_restores_stale_receipt
@@ -146,3 +148,8 @@ crates/teloxide/tests/formal_webhook_transition_traces.rs	independent_webhook_co
 crates/teloxide/tests/review_drafter_followup.rs	independent_drafter_desired_interleavings
 crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs	outbound::outbox::tests::lease_progress::independent_lease_ack_boundary_scale_matrix
 crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs	outbound::outbox::tests::lease_progress::independent_lease_heartbeat_scheduling_matrix
+crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs	outbound::outbox::tests::lease_progress::executor_poll_waits_for_fresh_lease_ack
+crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs	outbound::outbox::tests::lease_progress::executor_poll_stays_paused_without_renewal_ack
+crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs	outbound::outbox::tests::lease_progress::executor_poll_with_timely_renewal_preserves_progress
+crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs	outbound::outbox::tests::lease_progress::executor_poll_wall_expiry_and_rollback_need_fresh_ack
+crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs	outbound::outbox::tests::lease_progress::executor_poll_elapsed_expiry_with_live_wall_needs_fresh_ack

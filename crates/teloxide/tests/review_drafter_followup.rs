@@ -1404,3 +1404,427 @@ async fn independent_drafter_desired_interleavings() {
     assert_eq!(count, 32);
     println!("independent drafter desired-transition traces: {count}");
 }
+
+// Independent abort contract: deletion acknowledgement invalidates both
+// address and payload receipt. A refused operation preserves receipt only
+// when it proves no mutation/target loss. Uncertain delivery must not
+// authorize a local no-op or a replacement send; an explicit subsequent
+// update after confirmed deletion may start a new message.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AbortCase {
+    Deleted,
+    Rejected,
+    Missing,
+    Unknown,
+    Cancelled,
+    Keep,
+    NoTarget,
+}
+
+async fn abort_contract<P, B>(
+    make: impl FnOnce(Bot, EditAbortPolicy) -> B,
+    payload: impl Fn(&str) -> P,
+    rich: bool,
+    case: AbortCase,
+) where
+    P: Send + 'static,
+    B: DrafterBackend<Preview = P, Error = DrafterRequestError>,
+{
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let history = Arc::new(Mutex::new(Vec::new()));
+    let remote = history.clone();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let observed = entered.clone();
+    let send_method = if rich { "sendrichmessage" } else { "sendmessage" };
+    let router = Router::new().route(
+        "/bot123:offline/{method}",
+        post(move |axum::extract::Path(method): axum::extract::Path<String>, body: String| {
+            let remote = remote.clone();
+            let observed = observed.clone();
+            async move {
+                let method = method.to_ascii_lowercase();
+                assert_eq!(wire_field(&body, "chat_id"), "7");
+                let n = {
+                    let mut calls = remote.lock().unwrap();
+                    calls.push(method.clone());
+                    calls.len()
+                };
+                if method == "deletemessage" {
+                    assert_eq!(n, 2);
+                    assert_eq!(wire_field(&body, "message_id"), "7");
+                    observed.notify_one();
+                    return match case {
+                        AbortCase::Deleted => Json(json!({"ok":true,"result":true})),
+                        AbortCase::Rejected => Json(json!({"ok":false,"error_code":400,
+                                "description":"Bad Request: message can't be deleted"})),
+                        AbortCase::Missing => Json(json!({"ok":false,"error_code":400,
+                                "description":"Bad Request: message to delete not found"})),
+                        AbortCase::Unknown => Json(json!({"ok":false,"error_code":500,
+                                "description":"Internal Server Error"})),
+                        AbortCase::Cancelled => std::future::pending().await,
+                        _ => panic!("a no-request cleanup sent delete"),
+                    };
+                }
+                assert_eq!(method, send_method);
+                assert!(n == 1 || (case == AbortCase::Deleted && n == 3));
+                let text = if rich {
+                    serde_json::from_str::<Value>(&wire_field(&body, "rich_message")).unwrap()
+                        ["html"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned()
+                } else {
+                    wire_field(&body, "text")
+                };
+                assert_eq!(text, "A");
+                receipt(rich, if n == 1 { 7 } else { 8 }, "A")
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
+    let bot =
+        Bot::with_client("123:offline", reqwest::Client::builder().no_proxy().build().unwrap())
+            .set_api_url(format!("http://{addr}").parse().unwrap());
+    let policy = if case == AbortCase::Keep {
+        EditAbortPolicy::KeepPreview
+    } else {
+        EditAbortPolicy::DeletePreviewBestEffort
+    };
+    let mut backend = make(bot, policy);
+    if case != AbortCase::NoTarget {
+        timeout(Duration::from_secs(3), backend.update_outcome(payload("A")))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(backend.preview_message_id(), Some(MessageId(7)));
+        assert!(backend.preview_is_noop(&payload("A")));
+    }
+    if case == AbortCase::Cancelled {
+        let abort = backend.abort();
+        tokio::pin!(abort);
+        timeout(Duration::from_secs(3), async {
+            tokio::select! {
+                _ = entered.notified() => {}
+                _ = &mut abort => panic!("pending delete completed"),
+            }
+        })
+        .await
+        .unwrap();
+        // Drop in the pending operation scope.
+    } else {
+        timeout(Duration::from_secs(3), backend.abort()).await.unwrap().unwrap();
+    }
+    match case {
+        AbortCase::Deleted | AbortCase::NoTarget => {
+            assert_eq!(backend.preview_message_id(), None);
+            assert!(!backend.preview_is_noop(&payload("A")));
+        }
+        AbortCase::Keep | AbortCase::Rejected => {
+            assert_eq!(backend.preview_message_id(), Some(MessageId(7)));
+            assert!(backend.preview_is_noop(&payload("A")));
+        }
+        AbortCase::Missing | AbortCase::Unknown | AbortCase::Cancelled => {
+            assert_eq!(backend.preview_message_id(), Some(MessageId(7)));
+            assert!(!backend.preview_is_noop(&payload("A")));
+        }
+    }
+    let observed_address =
+        backend.preview_message_id().map_or_else(|| "-".to_owned(), |id| id.0.to_string());
+    let observed_noop = u8::from(backend.preview_is_noop(&payload("A")));
+    let observed_cleanup_calls = history.lock().unwrap().len();
+    let failure = backend.take_cleanup_failure();
+    let observed_failure = u8::from(failure.is_some());
+    if matches!(case, AbortCase::Rejected | AbortCase::Missing | AbortCase::Unknown) {
+        assert_eq!(failure.unwrap().message_id, MessageId(7));
+    } else {
+        assert!(failure.is_none());
+    }
+    assert!(backend.take_cleanup_failure().is_none());
+    let mut observed_replacement = "-".to_owned();
+    if case == AbortCase::Deleted {
+        timeout(Duration::from_secs(3), backend.update_outcome(payload("A")))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(backend.preview_message_id(), Some(MessageId(8)));
+        assert!(backend.preview_is_noop(&payload("A")));
+        observed_replacement = backend.preview_message_id().unwrap().0.to_string();
+    }
+    {
+        let calls = history.lock().unwrap();
+        let expected = match case {
+            AbortCase::NoTarget => vec![],
+            AbortCase::Keep => vec![send_method],
+            AbortCase::Deleted => vec![send_method, "deletemessage", send_method],
+            _ => vec![send_method, "deletemessage"],
+        };
+        assert_eq!(calls.iter().map(String::as_str).collect::<Vec<_>>(), expected);
+    }
+    // Keep libtest capture for the ordinary named-regression inventory.
+    // The independent trace stage deliberately runs with --nocapture.
+    println!(
+        concat!("DRAFTER_ABORT_TRACE {}\t{:?}\t{}\t{}", "\t{}\t{}\t{}"),
+        if rich { "rich" } else { "text" },
+        case,
+        observed_address,
+        observed_noop,
+        observed_failure,
+        observed_cleanup_calls,
+        observed_replacement,
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn independent_drafter_abort_lifecycle() {
+    for case in [
+        AbortCase::Deleted,
+        AbortCase::Rejected,
+        AbortCase::Missing,
+        AbortCase::Unknown,
+        AbortCase::Cancelled,
+        AbortCase::Keep,
+        AbortCase::NoTarget,
+    ] {
+        abort_contract(
+            |bot, policy| EditInPlaceBackend::new(bot, ChatId(7)).abort_policy(policy),
+            str::to_owned,
+            false,
+            case,
+        )
+        .await;
+        abort_contract(
+            |bot, policy| RichEditInPlaceBackend::new(bot, ChatId(7)).abort_policy(policy),
+            |text| InputRichMessage::html(text),
+            true,
+            case,
+        )
+        .await;
+    }
+}
+
+// Observe the worker's direct feedback separately from per-request queue
+// completion; forward all ordinary limiter operations unchanged.
+struct AbortFeedbackLimiter<L> {
+    inner: L,
+    observed: Arc<Mutex<Vec<(telorite::drafter::DrafterRateLimitScope, Duration)>>>,
+}
+
+impl<L: telorite::drafter::DrafterRateLimiter> telorite::drafter::DrafterRateLimiter
+    for AbortFeedbackLimiter<L>
+{
+    async fn acquire(
+        &self,
+        key: telorite::drafter::DrafterRateLimitKey,
+        priority: telorite::drafter::DrafterPriority,
+        class: telorite::drafter::DrafterRequestClass,
+    ) -> Result<telorite::drafter::DrafterPermit, telorite::drafter::DrafterAcquireError> {
+        self.inner.acquire(key, priority, class).await
+    }
+
+    fn penalize(&self, scope: telorite::drafter::DrafterRateLimitScope, delay: Duration) {
+        self.observed.lock().unwrap().push((scope, delay));
+        self.inner.penalize(scope, delay);
+    }
+
+    fn completion_handles_retry_after(&self) -> bool {
+        self.inner.completion_handles_retry_after()
+    }
+
+    fn request_context(
+        &self,
+        permit: telorite::drafter::DrafterPermit,
+        key: telorite::drafter::DrafterRateLimitKey,
+        priority: telorite::drafter::DrafterPriority,
+    ) -> Result<telorite::drafter::DrafterRequestContext, telorite::drafter::DrafterPermit> {
+        self.inner.request_context(permit, key, priority)
+    }
+
+    fn uses_request_scheduler(&self) -> bool {
+        self.inner.uses_request_scheduler()
+    }
+}
+
+struct AbortFeedbackObserver(tokio::sync::mpsc::UnboundedSender<telorite::outbound::OutboundEvent>);
+
+impl telorite::outbound::OutboundObserver for AbortFeedbackObserver {
+    fn observe(&self, event: telorite::outbound::OutboundEvent) {
+        let _ = self.0.send(event);
+    }
+}
+
+// A typed refusal from a synthetic cleanup request is feedback even when
+// the public best-effort abort succeeds. Inspect only feedback ownership
+// and completed operations; no subsequent request is attempted during it.
+async fn abort_typed_feedback<P, B, L>(
+    make: impl FnOnce(Bot) -> B,
+    payload: impl Fn(&str) -> P,
+    rich: bool,
+    limiter: L,
+    worker_owns_feedback: bool,
+) where
+    P: Clone + Send + Sync + 'static,
+    B: DrafterBackend<Preview = P, Final = P, Error = DrafterRequestError>,
+    L: telorite::drafter::DrafterRateLimiter,
+{
+    use telorite::drafter::{DrafterMetricsCollector, DrafterRateLimitScope};
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let history = Arc::new(Mutex::new(Vec::new()));
+    let remote = history.clone();
+    let send_method = if rich { "sendrichmessage" } else { "sendmessage" };
+    let router = Router::new().route(
+        "/bot123:offline/{method}",
+        post(move |axum::extract::Path(method): axum::extract::Path<String>, body: String| {
+            let remote = remote.clone();
+            async move {
+                assert_eq!(wire_field(&body, "chat_id"), "7");
+                let method = method.to_ascii_lowercase();
+                let n = {
+                    let mut calls = remote.lock().unwrap();
+                    calls.push(method.clone());
+                    calls.len()
+                };
+                if n == 1 {
+                    assert_eq!(method, send_method);
+                    receipt(rich, 7, "A")
+                } else {
+                    assert_eq!(n, 2);
+                    assert_eq!(method, "deletemessage");
+                    assert_eq!(wire_field(&body, "message_id"), "7");
+                    Json(json!({"ok":false,"error_code":429,
+                            "description":"Too Many Requests: retry after 1",
+                            "parameters":{"retry_after":1}}))
+                }
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
+    let bot =
+        Bot::with_client("123:offline", reqwest::Client::builder().no_proxy().build().unwrap())
+            .set_api_url(format!("http://{addr}").parse().unwrap());
+    let direct = Arc::new(Mutex::new(Vec::new()));
+    let metrics = Arc::new(DrafterMetricsCollector::default());
+    let limiter = AbortFeedbackLimiter { inner: limiter, observed: direct.clone() };
+    let config = DraftConfig {
+        min_update_interval: Duration::from_millis(10),
+        coalesce_window: Duration::from_millis(10),
+        request_timeout: Duration::from_secs(2),
+        ..DraftConfig::default()
+    };
+    let (owner, sink) =
+        Drafter::snapshots_with_observer(make(bot), limiter, config, metrics.clone()).unwrap();
+    sink.push(payload("A")).unwrap();
+    timeout(Duration::from_secs(3), owner.flush()).await.unwrap().unwrap();
+    // Best-effort keeps the public abort result while observing typed feedback.
+    timeout(Duration::from_secs(3), owner.abort()).await.unwrap().unwrap();
+    let snapshot = metrics.snapshot();
+    assert_eq!(snapshot.rate_limit_count, 1);
+    assert_eq!(snapshot.cleanup_failures, 1);
+    assert_eq!(snapshot.final_failures, 0);
+    {
+        let direct = direct.lock().unwrap();
+        if worker_owns_feedback {
+            assert_eq!(
+                direct.as_slice(),
+                &[(DrafterRateLimitScope::Global, Duration::from_secs(1))]
+            );
+        } else {
+            assert!(direct.is_empty(), "the completion owner already handled feedback");
+        }
+    }
+    {
+        let calls = history.lock().unwrap();
+        assert_eq!(
+            calls.iter().map(String::as_str).collect::<Vec<_>>(),
+            [send_method, "deletemessage"]
+        );
+    }
+    server.abort();
+    let _ = server.await;
+}
+
+async fn abort_feedback_case<L: telorite::drafter::DrafterRateLimiter>(
+    rich: bool,
+    limiter: L,
+    worker_owns_feedback: bool,
+) {
+    if rich {
+        abort_typed_feedback(
+            |bot| {
+                RichEditInPlaceBackend::new(bot, ChatId(7))
+                    .abort_policy(EditAbortPolicy::DeletePreviewBestEffort)
+            },
+            |text| InputRichMessage::html(text),
+            true,
+            limiter,
+            worker_owns_feedback,
+        )
+        .await;
+    } else {
+        abort_typed_feedback(
+            |bot| {
+                EditInPlaceBackend::new(bot, ChatId(7))
+                    .abort_policy(EditAbortPolicy::DeletePreviewBestEffort)
+            },
+            str::to_owned,
+            false,
+            limiter,
+            worker_owns_feedback,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn abort_typed_retry_guidance_single_owner() {
+    use telorite::outbound::{
+        AgingPolicy, OutboundCompletion, OutboundEventKind, OutboundLimits, OutboundQueue,
+        OutboundScope, OutboundSettings,
+    };
+    for rich in [false, true] {
+        abort_feedback_case(rich, InProcessRateLimiter::new(Duration::ZERO, Duration::ZERO), true)
+            .await;
+
+        let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let queue = OutboundQueue::new_spawn(OutboundSettings {
+            limits: OutboundLimits { global: Vec::new(), chat: Vec::new() },
+            queue_capacity: 16,
+            aging: AgingPolicy { quantum: Duration::from_secs(1), max_boost: u8::MAX },
+        })
+        .unwrap()
+        .with_observer(Arc::new(AbortFeedbackObserver(sender)));
+        // Synchronize observer admission before issuing fixture operations.
+        let _ = queue.handle().snapshot().await.unwrap();
+        let limiter = telorite::drafter::DrafterOutboundLimiter::new(queue.clone());
+        abort_feedback_case(rich, limiter, false).await;
+        // The per-request completion owner must observe the typed response,
+        // not simply suppress a second direct callback. No new acquisition.
+        let outcomes = timeout(Duration::from_secs(3), async {
+            let mut outcomes = Vec::new();
+            while outcomes.len() < 2 {
+                let event = events.recv().await.unwrap();
+                if let OutboundEventKind::Completed { outcome } = event.kind {
+                    outcomes.push(outcome);
+                }
+            }
+            outcomes
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            outcomes,
+            [
+                OutboundCompletion::Success,
+                OutboundCompletion::RetryAfter {
+                    scope: OutboundScope::Global,
+                    duration: Duration::from_secs(1),
+                },
+            ]
+        );
+        let snapshot = queue.handle().snapshot().await.unwrap();
+        assert_eq!(snapshot.pending, 0);
+        assert_eq!(snapshot.in_flight, 0);
+    }
+}

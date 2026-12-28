@@ -13,4 +13,7 @@ def terminalOutcome (reply : Option U64) (renewalFailure : U64) : U64 :=
 def executorAdmitted (sameFence wallUnexpired localUnexpired : Bool) : Bool :=
   Teloxide.OutboxHeartbeat.executorAdmitted sameFence wallUnexpired localUnexpired
 
+def executorPollRetained (previouslyOpen wallUnexpired localUnexpired : Bool) : Bool :=
+  Teloxide.OutboxHeartbeat.executorPollRetained previouslyOpen wallUnexpired localUnexpired
+
 end outbox_heartbeat_spec

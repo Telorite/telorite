@@ -1,0 +1,16 @@
+'LeaseContinuation.timeMonotone' depends on axioms: [propext, Quot.sound]
+'LeaseContinuation.pollsEqualAtExpiry' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeaseContinuation.expiredIntervalNoPoll' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeaseContinuation.initOK' depends on axioms: [propext, Quot.sound]
+'LeaseContinuation.preserves' depends on axioms: [propext, Quot.sound]
+'LeaseContinuation.reachableInvariant' depends on axioms: [propext, Quot.sound]
+'LeaseContinuation.pollRequiresConfirmation' depends on axioms: [propext]
+'LeaseContinuation.reachablePollOwnsRemoteLease' depends on axioms: [propext, Quot.sound]
+'LeaseContinuation.expiryBlocksPoll' depends on axioms: [propext, Quot.sound]
+'LeaseContinuation.terminalBlocksPoll' depends on axioms: [propext]
+'LeaseContinuation.terminalSticky' depends on axioms: [propext]
+'LeaseContinuation.renewalMutationDoesNotGrantLocalTime' does not depend on any axioms
+'LeaseContinuation.lossDoesNotGrantLocalTime' does not depend on any axioms
+'LeaseContinuation.timeDoesNotGrantLocalTime' does not depend on any axioms
+'LeaseContinuation.staleOwnerCannotPoll' depends on axioms: [propext, Quot.sound]
+'LeaseContinuation.confirmationIncreaseRequiresReceipt' depends on axioms: [propext]

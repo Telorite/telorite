@@ -19,7 +19,10 @@ use teloxide_core::{
 };
 
 use super::{
-    confirmation_policy::{classify_confirmation, restore_after_rejection, Confirmation},
+    confirmation_policy::{
+        classify_abort_delete, classify_confirmation, restore_after_rejection,
+        AbortDeleteTransition, Confirmation,
+    },
     preview_address_policy::{classify_preview_address, PreviewAddress},
     CleanupFailure, DeliveryCertainty, DraftConfig, DraftId, DraftSink, DraftStartError, Drafter,
     DrafterBackend, DrafterCapabilities, DrafterErrorClass, DrafterErrorDisposition, DrafterMode,
@@ -1794,20 +1797,10 @@ impl<P: PartialEq> ConfirmedPreview<P> {
     }
 
     fn restore_after_error(&mut self, previous: Option<P>, error: &DrafterRequestError) {
-        let delivery = classify_request_error(DrafterOperation::Preview, error).delivery;
-        // A rejection proves that this mutation did not run, but explicit
-        // target loss is independent evidence against our previous state.
-        let target_lost = matches!(
-            error,
-            DrafterRequestError::Inner(RequestError::Api(
-                ApiError::MessageToEditNotFound
-                    | ApiError::MessageIdInvalid
-                    | ApiError::ChatNotFound
-            )) | DrafterRequestError::Inner(RequestError::MigrateToChatId(_))
-        );
-        let definite = !target_lost
-            && matches!(delivery, DeliveryCertainty::Rejected | DeliveryCertainty::NotAttempted);
-        if restore_after_rejection(definite, previous.is_some()) {
+        if restore_after_rejection(
+            definite_rejection_preserves_confirmation(error),
+            previous.is_some(),
+        ) {
             self.payload = previous;
         } else {
             self.invalidate();
@@ -1818,6 +1811,20 @@ impl<P: PartialEq> ConfirmedPreview<P> {
         self.payload = Some(payload);
         self.message = message;
     }
+}
+
+fn definite_rejection_preserves_confirmation(error: &DrafterRequestError) -> bool {
+    let delivery = classify_request_error(DrafterOperation::Preview, error).delivery;
+    // A definite refusal proves no mutation, but explicit target loss is
+    // independent evidence against our previous receipt.
+    let target_lost = matches!(
+        error,
+        DrafterRequestError::Inner(RequestError::Api(
+            ApiError::MessageToEditNotFound | ApiError::MessageIdInvalid | ApiError::ChatNotFound
+        )) | DrafterRequestError::Inner(RequestError::MigrateToChatId(_))
+    );
+    !target_lost
+        && matches!(delivery, DeliveryCertainty::Rejected | DeliveryCertainty::NotAttempted)
 }
 
 fn terminal_edit_outcome<P: PartialEq>(
@@ -1849,6 +1856,57 @@ fn terminal_edit_outcome<P: PartialEq>(
     }
 }
 
+/// A best-effort abort must preserve the public result without suppressing
+/// cleanup feedback or letting a deleted preview remain a confirmed receipt.
+async fn abort_edit_preview<R, P>(
+    bot: &R,
+    chat_id: ChatId,
+    policy: EditAbortPolicy,
+    target: &mut PreviewTarget,
+    confirmed: &mut ConfirmedPreview<P>,
+    failure: &mut Option<CleanupFailure<DrafterRequestError>>,
+    mut context: Option<DrafterRequestContext>,
+) where
+    R: Requester<Err = RequestError>,
+    R::DeleteMessage: Send,
+    P: PartialEq,
+{
+    *failure = None;
+    if policy != EditAbortPolicy::DeletePreviewBestEffort {
+        cancel_unused_context(context).await;
+        return;
+    }
+    let Some(message_id) = target.addressable() else {
+        cancel_unused_context(context).await;
+        return;
+    };
+
+    // The operation may be cancelled while the server is deleting the
+    // message. Invalidate receipt eligibility before the first await.
+    let previous = confirmed.begin_mutation();
+    let result = delete_message(bot, chat_id, message_id, &mut context).await;
+    let definite_refusal = result.as_ref().err().is_some_and(|error| {
+        // A missing delete target is not evidence of its continued existence.
+        !matches!(
+            error,
+            DrafterRequestError::Inner(RequestError::Api(ApiError::MessageToDeleteNotFound))
+        ) && definite_rejection_preserves_confirmation(error)
+    });
+    match classify_abort_delete(result.is_ok(), definite_refusal, previous.is_some()) {
+        AbortDeleteTransition::ClearAddressAndReceipt => {
+            *target = PreviewTarget::NotSent;
+            confirmed.invalidate();
+        }
+        AbortDeleteTransition::RestoreReceipt => confirmed.payload = previous,
+        // Keep the known address on error so uncertain deletion cannot cause
+        // an automatic replacement message.
+        AbortDeleteTransition::ForgetReceipt => confirmed.invalidate(),
+    }
+    if let Err(error) = result {
+        *failure = Some(CleanupFailure { message_id: MessageId(message_id.get()), error });
+    }
+}
+
 /// Edit-in-place backend for plain text preview and plain final text.
 pub struct EditInPlaceBackend<R> {
     bot: R,
@@ -1858,6 +1916,7 @@ pub struct EditInPlaceBackend<R> {
     send_options: TelegramSendOptions,
     edit_options: TelegramEditOptions,
     abort_policy: EditAbortPolicy,
+    abort_failure: Option<CleanupFailure<DrafterRequestError>>,
     request_context: Option<DrafterRequestContext>,
 }
 
@@ -1879,6 +1938,7 @@ impl<R> EditInPlaceBackend<R> {
             send_options: TelegramSendOptions::default(),
             edit_options: TelegramEditOptions::default(),
             abort_policy: EditAbortPolicy::KeepPreview,
+            abort_failure: None,
             request_context: None,
         }
     }
@@ -1975,6 +2035,7 @@ where
         &mut self,
         preview: String,
     ) -> Result<PreviewOutcome, DrafterRequestError> {
+        self.abort_failure = None;
         let mut context = self.request_context.take();
         if self.preview_target.blocks_request(&mut context).await {
             return Ok(PreviewOutcome::AcceptedWithoutId);
@@ -2036,6 +2097,7 @@ where
         &mut self,
         final_payload: &String,
     ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
+        self.abort_failure = None;
         let mut context = self.request_context.take();
         if self.preview_target.blocks_request(&mut context).await {
             return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
@@ -2075,6 +2137,7 @@ where
         &mut self,
         final_payload: &String,
     ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
+        self.abort_failure = None;
         let mut context = self.request_context.take();
         if self.preview_target.blocks_request(&mut context).await {
             return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
@@ -2105,17 +2168,21 @@ where
     }
 
     async fn abort(&mut self) -> Result<(), DrafterRequestError> {
-        let mut context = self.request_context.take();
-        if self.abort_policy != EditAbortPolicy::DeletePreviewBestEffort {
-            cancel_unused_context(context).await;
-            return Ok(());
-        }
-        let Some(message_id) = self.preview_target.addressable() else {
-            cancel_unused_context(context).await;
-            return Ok(());
-        };
-        let _ = delete_message(&self.bot, self.chat_id, message_id, &mut context).await;
+        abort_edit_preview(
+            &self.bot,
+            self.chat_id,
+            self.abort_policy,
+            &mut self.preview_target,
+            &mut self.confirmed,
+            &mut self.abort_failure,
+            self.request_context.take(),
+        )
+        .await;
         Ok(())
+    }
+
+    fn take_cleanup_failure(&mut self) -> Option<CleanupFailure<Self::Error>> {
+        self.abort_failure.take()
     }
 
     fn abort_request_possible(&self) -> bool {
@@ -2170,6 +2237,7 @@ pub struct RichEditInPlaceBackend {
     send_options: TelegramSendOptions,
     edit_options: TelegramEditOptions,
     abort_policy: EditAbortPolicy,
+    abort_failure: Option<CleanupFailure<DrafterRequestError>>,
     request_context: Option<DrafterRequestContext>,
 }
 
@@ -2184,6 +2252,7 @@ impl RichEditInPlaceBackend {
             send_options: TelegramSendOptions::default(),
             edit_options: TelegramEditOptions::default(),
             abort_policy: EditAbortPolicy::KeepPreview,
+            abort_failure: None,
             request_context: None,
         }
     }
@@ -2277,6 +2346,7 @@ impl DrafterBackend for RichEditInPlaceBackend {
         &mut self,
         preview: InputRichMessage,
     ) -> Result<PreviewOutcome, DrafterRequestError> {
+        self.abort_failure = None;
         let mut context = self.request_context.take();
         if self.preview_target.blocks_request(&mut context).await {
             return Ok(PreviewOutcome::AcceptedWithoutId);
@@ -2338,6 +2408,7 @@ impl DrafterBackend for RichEditInPlaceBackend {
         &mut self,
         final_payload: &InputRichMessage,
     ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
+        self.abort_failure = None;
         let mut context = self.request_context.take();
         if self.preview_target.blocks_request(&mut context).await {
             return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
@@ -2380,6 +2451,7 @@ impl DrafterBackend for RichEditInPlaceBackend {
         &mut self,
         final_payload: &InputRichMessage,
     ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
+        self.abort_failure = None;
         let mut context = self.request_context.take();
         if self.preview_target.blocks_request(&mut context).await {
             return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
@@ -2410,17 +2482,21 @@ impl DrafterBackend for RichEditInPlaceBackend {
     }
 
     async fn abort(&mut self) -> Result<(), DrafterRequestError> {
-        let mut context = self.request_context.take();
-        if self.abort_policy != EditAbortPolicy::DeletePreviewBestEffort {
-            cancel_unused_context(context).await;
-            return Ok(());
-        }
-        let Some(message_id) = self.preview_target.addressable() else {
-            cancel_unused_context(context).await;
-            return Ok(());
-        };
-        let _ = delete_message(&self.bot, self.chat_id, message_id, &mut context).await;
+        abort_edit_preview(
+            &self.bot,
+            self.chat_id,
+            self.abort_policy,
+            &mut self.preview_target,
+            &mut self.confirmed,
+            &mut self.abort_failure,
+            self.request_context.take(),
+        )
+        .await;
         Ok(())
+    }
+
+    fn take_cleanup_failure(&mut self) -> Option<CleanupFailure<Self::Error>> {
+        self.abort_failure.take()
     }
 
     fn abort_request_possible(&self) -> bool {

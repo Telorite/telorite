@@ -1,0 +1,277 @@
+{
+  "schema": 1,
+  "registry_sha256": "167184aa1428e7cf78ee7bdcf795c05c927bd1de399f7f78e26703ac7d9dc29c",
+  "candidate_sha": null,
+  "cells": [
+    {
+      "id": "O01",
+      "state": "partial",
+      "reason": "Independent identity/status transition traces across supported implementations",
+      "evidence": []
+    },
+    {
+      "id": "O02",
+      "state": "partial",
+      "reason": "Trace claim request, commit, receipt, cancellation and ownership changes",
+      "evidence": []
+    },
+    {
+      "id": "O03",
+      "state": "conditional",
+      "reason": "Refine request/receipt state and observe confirmed grant independently",
+      "evidence": []
+    },
+    {
+      "id": "O04",
+      "state": "conditional",
+      "reason": "Trace grant receipt/cancel/executor first poll plus authoritative attempt state",
+      "evidence": []
+    },
+    {
+      "id": "O05",
+      "state": "gap",
+      "reason": "Independent temporal trace model; source-linked guard; real synthetic worker observation; mutation rejection",
+      "evidence": []
+    },
+    {
+      "id": "O06",
+      "state": "gap",
+      "reason": "Trace pause/renewal outcomes independent of operation readiness, classify every observation",
+      "evidence": []
+    },
+    {
+      "id": "O07",
+      "state": "partial",
+      "reason": "Independent effect-start/commit/receipt model plus observed accounting",
+      "evidence": []
+    },
+    {
+      "id": "O08",
+      "state": "partial",
+      "reason": "Owned tasks and cancellation phases in one transition inventory",
+      "evidence": []
+    },
+    {
+      "id": "S01",
+      "state": "partial",
+      "reason": "Independent accepted/withdrawn/granted inventory",
+      "evidence": []
+    },
+    {
+      "id": "S02",
+      "state": "partial",
+      "reason": "Observe permit phases and resource ledger cross-scope",
+      "evidence": []
+    },
+    {
+      "id": "S03",
+      "state": "partial",
+      "reason": "Independent posted/applied/observed order and exact barrier callbacks",
+      "evidence": []
+    },
+    {
+      "id": "S04",
+      "state": "gap",
+      "reason": "Explicit approved ordering policy plus temporal bounded-progress tests",
+      "evidence": []
+    },
+    {
+      "id": "S05",
+      "state": "gap",
+      "reason": "Independent candidate-selection relation and reservation identity",
+      "evidence": []
+    },
+    {
+      "id": "S06",
+      "state": "gap",
+      "reason": "Conditional bounded-progress theorem and scheduler observer",
+      "evidence": []
+    },
+    {
+      "id": "S07",
+      "state": "partial",
+      "reason": "Independent scope/capacity/expiry projection and conservation",
+      "evidence": []
+    },
+    {
+      "id": "S08",
+      "state": "partial",
+      "reason": "Transition matrix pending/reserved/started/terminal",
+      "evidence": []
+    },
+    {
+      "id": "S09",
+      "state": "partial",
+      "reason": "Independent event contract if public guarantee exists; explicit unsupported guarantees",
+      "evidence": []
+    },
+    {
+      "id": "D01",
+      "state": "partial",
+      "reason": "Independent revision graph and callback outcome map",
+      "evidence": []
+    },
+    {
+      "id": "D02",
+      "state": "conditional",
+      "reason": "Observe target identity + existence + response and delivery classification",
+      "evidence": []
+    },
+    {
+      "id": "D03",
+      "state": "gap",
+      "reason": "Explicit local removal/unknown existence state; guard and backend observer",
+      "evidence": []
+    },
+    {
+      "id": "D04",
+      "state": "gap",
+      "reason": "Independent deletion outcomes and receipt/noop transition proof/test",
+      "evidence": []
+    },
+    {
+      "id": "D05",
+      "state": "gap",
+      "reason": "Time/penalty observation separate from operation success; equivalent limiter adapters",
+      "evidence": []
+    },
+    {
+      "id": "D06",
+      "state": "conditional",
+      "reason": "Extend authority model with deletion and direct backend reuse; test all terminal options",
+      "evidence": []
+    },
+    {
+      "id": "D07",
+      "state": "partial",
+      "reason": "Independent queue/ticket/segment disposition trace",
+      "evidence": []
+    },
+    {
+      "id": "D08",
+      "state": "partial",
+      "reason": "Typed outcomes across text/rich backend and limiter parity",
+      "evidence": []
+    },
+    {
+      "id": "D09",
+      "state": "partial",
+      "reason": "Generation identity and stop/abort direct backend observer",
+      "evidence": []
+    },
+    {
+      "id": "D10",
+      "state": "conditional",
+      "reason": "Retain class matrix, add explicit observations for all abort and terminal paths",
+      "evidence": []
+    },
+    {
+      "id": "P01",
+      "state": "conditional",
+      "reason": "Keep all ordinary/durable/default/explicit/empty adapter observations",
+      "evidence": []
+    },
+    {
+      "id": "P02",
+      "state": "conditional",
+      "reason": "Independent permutations and stream generation/drop boundaries",
+      "evidence": []
+    },
+    {
+      "id": "P03",
+      "state": "conditional",
+      "reason": "Real adapter commit and ACK trace; unknown storage outcome/restart",
+      "evidence": []
+    },
+    {
+      "id": "P04",
+      "state": "partial",
+      "reason": "Persistent owner receipt + actual offset trace",
+      "evidence": []
+    },
+    {
+      "id": "P05",
+      "state": "conditional",
+      "reason": "Explicit epoch decision and reset contract",
+      "evidence": []
+    },
+    {
+      "id": "P06",
+      "state": "partial",
+      "reason": "Outcome-class × stream-recreation observations",
+      "evidence": []
+    },
+    {
+      "id": "V01",
+      "state": "conditional",
+      "reason": "Retain exact oracle and explicit wrapper boundary",
+      "evidence": []
+    },
+    {
+      "id": "V02",
+      "state": "partial",
+      "reason": "Schema/operation matrix with conflict and ambiguous response semantics",
+      "evidence": []
+    },
+    {
+      "id": "V03",
+      "state": "conditional",
+      "reason": "Observe actual versions/transactions and rejection/no change in each backend",
+      "evidence": []
+    },
+    {
+      "id": "V04",
+      "state": "partial",
+      "reason": "Backend-specific commit/receipt timing and consistent boundary",
+      "evidence": []
+    },
+    {
+      "id": "V05",
+      "state": "conditional",
+      "reason": "Independent native/Workerd model parity per capability and invalid range",
+      "evidence": []
+    },
+    {
+      "id": "V06",
+      "state": "partial",
+      "reason": "Shared normalized lease event and observed authoritative post-state",
+      "evidence": []
+    },
+    {
+      "id": "V07",
+      "state": "partial",
+      "reason": "Independent transaction lifecycle relation incl cancellation, backend capability matrix",
+      "evidence": []
+    },
+    {
+      "id": "V08",
+      "state": "gap",
+      "reason": "Document requirements; isolated ordinary authorized profile conformance, no weakening",
+      "evidence": []
+    },
+    {
+      "id": "W01",
+      "state": "conditional",
+      "reason": "Keep explicit single-owner guarantee and verify stop/restart observations",
+      "evidence": []
+    },
+    {
+      "id": "W02",
+      "state": "partial",
+      "reason": "Transition map router owners/listener termination/cancellation",
+      "evidence": []
+    },
+    {
+      "id": "E01",
+      "state": "conditional",
+      "reason": "Supported-kind/role finite matrix and explicit unsupported types",
+      "evidence": []
+    },
+    {
+      "id": "E02",
+      "state": "gap",
+      "reason": "Official versioned data across relevant resolution/toolchain profiles, not source-derived",
+      "evidence": []
+    }
+  ]
+}

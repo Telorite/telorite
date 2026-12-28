@@ -3916,36 +3916,61 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn abort_cleanup_retry_after_penalizes_shared_limiter() {
-        let penalties = Arc::new(Mutex::new(Vec::new()));
-        let limiter = RecordingLimiter { penalties: Arc::clone(&penalties) };
-        let backend = ClassifiedBackend {
-            previews: Arc::new(Mutex::new(Vec::new())),
-            update_calls: 0,
-            fail_updates_at: &[],
-            final_attempts: Arc::new(Mutex::new(0)),
-            retry_final_once: false,
-            rejected_final: false,
-            ambiguous_final: false,
-            commit_attempts: Arc::new(Mutex::new(0)),
-            retry_commit_once: false,
-            invalid_commit_once: false,
-            cleanup_retry_once: false,
-            abort_cleanup_retry_once: true,
-            abort_calls: Arc::new(Mutex::new(0)),
-            preview_message_id: Some(teloxide_core::types::MessageId(88)),
-            expires_without_refresh: false,
-        };
-        let (drafter, _sink) =
-            Drafter::snapshots(backend, limiter, DraftConfig::default()).unwrap();
+        for best_effort in [false, true] {
+            let penalties = Arc::new(Mutex::new(Vec::new()));
+            let calls = Arc::new(Mutex::new(0));
+            let limiter = RecordingLimiter { penalties: Arc::clone(&penalties) };
+            let backend = ClassifiedBackend {
+                previews: Arc::new(Mutex::new(Vec::new())),
+                update_calls: 0,
+                fail_updates_at: &[],
+                final_attempts: Arc::new(Mutex::new(0)),
+                retry_final_once: false,
+                rejected_final: false,
+                ambiguous_final: false,
+                commit_attempts: Arc::new(Mutex::new(0)),
+                retry_commit_once: false,
+                invalid_commit_once: false,
+                cleanup_retry_once: best_effort,
+                abort_cleanup_retry_once: !best_effort,
+                abort_calls: Arc::clone(&calls),
+                preview_message_id: Some(teloxide_core::types::MessageId(88)),
+                expires_without_refresh: false,
+            };
+            let observer = RecordingObserver::default();
+            let (drafter, _sink) = Drafter::snapshots_with_observer(
+                backend,
+                limiter,
+                DraftConfig::default(),
+                Arc::new(observer.clone()) as Arc<dyn DrafterObserver>,
+            )
+            .unwrap();
 
-        assert!(matches!(
-            drafter.abort().await,
-            Err(DraftAbortError::Backend(TestError::RetryAfter))
-        ));
-        assert_eq!(
-            penalties.lock().unwrap().as_slice(),
-            &[(DrafterRateLimitScope::Global, Duration::from_millis(20))]
-        );
+            let result = drafter.abort().await;
+            if best_effort {
+                assert!(result.is_ok());
+            } else {
+                assert!(matches!(result, Err(DraftAbortError::Backend(TestError::RetryAfter))));
+            }
+            assert_eq!(*calls.lock().unwrap(), 1);
+            assert_eq!(
+                penalties.lock().unwrap().as_slice(),
+                &[(DrafterRateLimitScope::Global, Duration::from_millis(20))]
+            );
+            let events = observer.events.lock().unwrap();
+            assert_eq!(
+                events.iter().filter(|event| event.kind == DrafterEventKind::RetryAfter).count(),
+                1
+            );
+            assert_eq!(
+                events.iter().filter(|event| event.kind == DrafterEventKind::CleanupError).count(),
+                1
+            );
+            assert_eq!(
+                events.iter().any(|event| event.kind == DrafterEventKind::AbortError),
+                !best_effort
+            );
+        }
     }
 
     #[tokio::test(start_paused = true)]

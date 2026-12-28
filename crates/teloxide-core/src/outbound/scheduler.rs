@@ -1603,8 +1603,8 @@ impl SchedulerState {
     /// front of its queue if it is re-parked by a Reserved verdict in
     /// the same pass (#373 succession); pass-local state cannot leak
     /// into later ticks or match unrelated candidates of the same lane.
-    fn promote_reservations(&mut self, now: Instant) -> Vec<(WindowRef, CandidateRef, JobId)> {
-        let mut promoted = Vec::new();
+    fn promote_reservations(&mut self, now: Instant) -> HashMap<WindowRef, (CandidateRef, JobId)> {
+        let mut promoted = HashMap::new();
         let expired: Vec<WindowRef> = self
             .reservations
             .iter()
@@ -1619,7 +1619,7 @@ impl SchedulerState {
                 };
                 if let Some(reference) = self.take_parked_job(&window, id) {
                     self.push_reference(reference, now);
-                    promoted.push((window, reference, id));
+                    promoted.insert(window, (reference, id));
                     break;
                 }
                 let reservation = self.reservations.get_mut(&window).expect("reservation exists");
@@ -1658,27 +1658,87 @@ impl SchedulerState {
         }
     }
 
+    /// A promoted ticket still competes before the parked tail. A lane
+    /// identity alone is insufficient: the pending head must be the exact
+    /// ticket promoted in this pass.
+    fn promoted_weight(
+        &self,
+        window: &WindowRef,
+        promoted: &HashMap<WindowRef, (CandidateRef, JobId)>,
+    ) -> Option<u32> {
+        let &(reference, id) = promoted.get(window)?;
+        let job = self.jobs.get(&id)?;
+        let parked = job.parked_in.is_some();
+        let (in_heap, can_start, exact_identity) = if parked {
+            (false, false, false)
+        } else {
+            match reference {
+                CandidateRef::Job(job_id) => (job.in_candidate_heap, true, job_id == id),
+                CandidateRef::Lane(lane) => {
+                    self.lanes.get(&lane).map_or((false, false, false), |state| {
+                        let in_heap = state.in_candidate_heap;
+                        // Preserve the short-circuit lookup of the live lane head.
+                        let can_start = in_heap && state.has_capacity();
+                        let exact_identity = can_start
+                            && state
+                                .pending
+                                .iter()
+                                .find(|(_, head)| self.jobs.contains_key(head))
+                                .is_some_and(|(_, head)| *head == id);
+                        (in_heap, can_start, exact_identity)
+                    })
+                }
+            }
+        };
+        policy::live_promoted_weight(
+            parked,
+            in_heap,
+            can_start,
+            exact_identity,
+            job.meta.weight.get(),
+        )
+    }
+
     /// After a grant consumed a window, extends the window's hold (if any)
     /// (or recomputes it after a refund) to when the next parked candidate
     /// fits, so the parked queue paces itself instead of being re-pushed.
-    fn rearm_reservations(&mut self, windows: &[WindowRef], now: Instant) {
+    fn rearm_reservations(
+        &mut self,
+        windows: &[WindowRef],
+        now: Instant,
+        promoted: &HashMap<WindowRef, (CandidateRef, JobId)>,
+    ) {
         for window in windows {
             let window = window.clone();
+            let promoted_weight = self.promoted_weight(&window, promoted);
             let until = {
                 let Some(reservation) = self.reservations.get(&window) else { continue };
                 // A foreign refund can let the selected owner leave before
                 // the old hold expires. If nobody remains to protect, retire
                 // the hold rather than trapping the next new arrival.
-                if reservation.stale == reservation.queue.len()
-                    && reservation.owner_job.is_none_or(|id| !self.jobs.contains_key(&id))
-                {
+                // Promotion is only a rearm input for a reservation that
+                // independently remains live. An empty hold with no waiting
+                // owner must retire, so the promoted candidate rechecks
+                // every constraint rather than parking behind a dead owner.
+                let queued = reservation.queue.len();
+                // Preserve the old owner's lazy lookup for an empty queue.
+                let owner_missing = reservation.stale == queued
+                    && reservation.owner_job.is_none_or(|id| !self.jobs.contains_key(&id));
+                if policy::retire_reservation(reservation.stale, queued, owner_missing) {
                     self.reservations.remove(&window);
                     continue;
                 }
-                let Some(weight) = reservation.queue.iter().find_map(|id| {
-                    let job = self.jobs.get(id)?;
-                    (job.parked_in.as_ref() == Some(&window)).then_some(job.meta.weight.get())
-                }) else {
+                // Do not scan the parked queue while a live promotion wins.
+                let parked_weight = if promoted_weight.is_none() {
+                    reservation.queue.iter().find_map(|id| {
+                        let job = self.jobs.get(id)?;
+                        (job.parked_in.as_ref() == Some(&window)).then_some(job.meta.weight.get())
+                    })
+                } else {
+                    None
+                };
+                let Some(weight) = policy::reservation_weight(promoted_weight, parked_weight)
+                else {
                     continue; // stale entries are accounted for on promotion or
                               // compaction
                 };
@@ -1863,7 +1923,7 @@ impl SchedulerState {
                     let job = candidate.job;
                     let correlation_id = self.jobs.get(&job).and_then(|job| job.correlation_id);
                     self.grant(candidate, now);
-                    self.rearm_reservations(&windows, now);
+                    self.rearm_reservations(&windows, now, &promoted);
                     grants.push(Grant { job, correlation_id });
                 }
                 Admission::Blocked { until, reserve } => {
@@ -1899,9 +1959,7 @@ impl SchedulerState {
                 Admission::Reserved => {
                     let window = self.reservation_window(&candidate, now);
                     let reference = self.reference_of(&candidate);
-                    let was_promoted = promoted.iter().any(|(w, r, job)| {
-                        *w == window && *r == reference && *job == candidate.job
-                    });
+                    let was_promoted = promoted.get(&window) == Some(&(reference, candidate.job));
                     if let Some(reservation) = self.reservations.get_mut(&window) {
                         if self.jobs[&candidate.job].parked_in.is_some() {
                             continue;
@@ -2385,7 +2443,7 @@ impl SchedulerState {
                 if self.reservations.get(&window).is_some_and(|reservation| {
                     reservation.owner_job.is_none_or(|id| !self.jobs.contains_key(&id))
                 }) {
-                    self.rearm_reservations(std::slice::from_ref(&window), now);
+                    self.rearm_reservations(std::slice::from_ref(&window), now, &HashMap::new());
                 }
             }
         }
@@ -6788,6 +6846,143 @@ mod tests {
         assert_eq!(jobs(&s.grant_ready(t2)), vec![ids[2]]);
         let t3 = t2 + Duration::from_secs(1);
         assert_eq!(jobs(&s.grant_ready(t3)), vec![ids[3]]);
+    }
+
+    #[test]
+    fn same_priority_earlier_ready_tickets_do_not_depend_on_later_weights() {
+        // Independent contract: FIFO within equal priority and rolling-window
+        // debit. Where the next window can fit the earlier two tickets, the
+        // weight of a later ticket cannot delay either of them.
+        for capacity in 2..=4 {
+            for tail_weight in 1..=capacity {
+                let mut s = scheduler(limits(capacity), aging());
+                let t0 = base();
+                let mut debit = global(OutboundPriority::NORMAL);
+                debit.weight = NonZeroU32::new(capacity).unwrap();
+                let debit = fifo(&mut s, debit, t0);
+                assert_eq!(jobs(&s.grant_ready(t0)), vec![debit]);
+                let first = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+                assert!(s.grant_ready(t0).is_empty());
+                let second = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+                assert!(s.grant_ready(t0).is_empty());
+                let mut tail = global(OutboundPriority::NORMAL);
+                tail.weight = NonZeroU32::new(tail_weight).unwrap();
+                fifo(&mut s, tail, t0);
+                assert!(s.grant_ready(t0).is_empty());
+                let t1 = t0 + Duration::from_secs(1);
+                let actual = jobs(&s.grant_ready(t1));
+                assert!(
+                    actual.starts_with(&[first, second]),
+                    "capacity={capacity}, tail={tail_weight}: {actual:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn retired_owner_and_live_parked_queue_refill_matrix() {
+        // Independent expected trace from the documented reservation contract:
+        // if no parked tail survives a retired owner, the promoted head
+        // re-enters ordinary arbitration. Otherwise the surviving FIFO
+        // promotes one head per immediate pass, preserving the existing hold.
+        // Freeze aging across these short windows so a higher base priority
+        // is genuinely higher, rather than silently tied by saturation.
+        for capacity in [3, 4] {
+            for full_debit in [false, true] {
+                for parked_tail in [false, true] {
+                    for fresh_priority in [OutboundPriority::NORMAL, OutboundPriority::CRITICAL] {
+                        for chat_only in [false, true] {
+                            let duration = Duration::from_secs(1);
+                            let window = WindowLimit::new(capacity, duration);
+                            let (limits, scope) = if chat_only {
+                                (
+                                    OutboundLimits { global: Vec::new(), chat: vec![window] },
+                                    OutboundScope::Chat(OutboundChatKey::id(1)),
+                                )
+                            } else {
+                                (
+                                    OutboundLimits { global: vec![window], chat: Vec::new() },
+                                    OutboundScope::Global,
+                                )
+                            };
+                            let mut s = scheduler(
+                                limits,
+                                AgingPolicy {
+                                    quantum: Duration::from_secs(3600),
+                                    max_boost: u8::MAX,
+                                },
+                            );
+                            let t0 = base();
+                            let weighted = |priority, weight| OutboundMeta {
+                                weight: NonZeroU32::new(weight).unwrap(),
+                                ..meta(scope.clone(), None, priority)
+                            };
+                            let exhausted =
+                                fifo(&mut s, weighted(OutboundPriority::NORMAL, capacity), t0);
+                            assert_eq!(jobs(&s.grant_ready(t0)), vec![exhausted]);
+                            let owner_weight = if full_debit { capacity } else { capacity - 1 };
+                            let owner =
+                                fifo(&mut s, weighted(OutboundPriority::NORMAL, owner_weight), t0);
+                            assert!(s.grant_ready(t0).is_empty());
+                            let head = fifo(&mut s, weighted(OutboundPriority::NORMAL, 1), t0);
+                            assert!(s.grant_ready(t0).is_empty());
+                            let tail = parked_tail.then(|| {
+                                let id = fifo(&mut s, weighted(OutboundPriority::NORMAL, 1), t0);
+                                assert!(s.grant_ready(t0).is_empty());
+                                id
+                            });
+
+                            // All older tickets have equal priority/FIFO order.
+                            // The owner's fresh debit either leaves no slot,
+                            // or leaves exactly one for its promoted head.
+                            let t1 = t0 + duration;
+                            let first_refill =
+                                if full_debit { vec![owner] } else { vec![owner, head] };
+                            assert_eq!(jobs(&s.grant_ready(t1)), first_refill);
+                            let fresh = fifo(&mut s, weighted(fresh_priority, 1), t1);
+                            assert!(s.grant_ready(t1).is_empty());
+
+                            let t2 = t1 + duration;
+                            if let Some(tail) = tail {
+                                // A surviving parked queue preserves its
+                                // ticket order. All remaining unit jobs fit in
+                                // this window; no later clock may be required.
+                                let expected = if full_debit {
+                                    vec![head, tail, fresh]
+                                } else {
+                                    vec![tail, fresh]
+                                };
+                                let mut actual = Vec::new();
+                                for i in 0..expected.len() {
+                                    if i != 0 {
+                                        assert_eq!(s.next_deadline(t2), SchedulerWakeup::Immediate);
+                                    }
+                                    actual.extend(jobs(&s.grant_ready(t2)));
+                                    if actual.len() == expected.len() {
+                                        break;
+                                    }
+                                }
+                                assert_eq!(actual, expected);
+                            } else {
+                                // No parked tail survives. The live owner
+                                // (if any) and the newly promoted ticket
+                                // compete by effective priority, then FIFO.
+                                // They both fit at once after the refill.
+                                let expected = if !full_debit {
+                                    vec![fresh]
+                                } else if fresh_priority == OutboundPriority::CRITICAL {
+                                    vec![fresh, head]
+                                } else {
+                                    vec![head, fresh]
+                                };
+                                assert_eq!(jobs(&s.grant_ready(t2)), expected);
+                            }
+                            assert!(s.grant_ready(t2).is_empty());
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

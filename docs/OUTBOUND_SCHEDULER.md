@@ -33,8 +33,15 @@ heartbeat from the initial scheduler acquire through `begin_attempt`, the
 executor future, permit completion and the final store mutation. Every store
 mutation is checked against the current lease liveness using the same fence
 token, so renewal cannot invalidate an operation already in flight.
-The worker polls the operation and renewal concurrently, including when both need the same connection. If
-the operation finishes first, the pending renewal can be dropped. A store
+The worker polls fenced store operations and renewal concurrently, including
+when both need the same connection. It also polls an executor concurrently
+while the last acknowledged lease is locally live. Once an executor poll
+observes expiry by either wall or monotonic time, further polls of that same
+future wait for a fresh, valid same-fence renewal acknowledgement. A failed
+or missing acknowledgement does not reopen the polling interval. The worker
+cannot interrupt a poll already running or recall an external action already
+started, and this policy does not provide exactly-once delivery.
+If an eligible operation finishes first, the pending renewal can be dropped. A store
 must tolerate cancellation and enforce monotonic expiry under the same fence. Heartbeat deadlines
 are anchored at the start of the corresponding claim or renewal request,
 not at acknowledgement time; an overdue timer is polled immediately.
@@ -549,12 +556,15 @@ Key restrictions of the slice:
   `MESSAGE_MUTATION`, `CHAT_ACTION`, `OTHER`); the taxonomy will be
   refined during the `Throttle` migration.
 
-The actor drains up to 64 lifecycle commands before admission of waiting
-jobs. When it receives an enqueue, it snapshots the number of outstanding
-lifecycle commands and processes that finite prefix before accepting the
-enqueue. This includes a completion sent before the acquire even when it
-was deeper than one batch. Later producers cannot extend this prefix.
-Processing it costs time proportional to the backlog at receipt.
+Before each admission pass, including admission of already-waiting jobs,
+the actor snapshots the number of outstanding lifecycle commands and
+processes that finite FIFO prefix. It also does this at enqueue receipt,
+before accepting the enqueue. An applicable completion or penalty in either
+captured prefix is applied before admission; commands submitted after a
+capture do not extend that drain. The work per drain is proportional to the
+backlog at its capture, not to subsequent producer activity. Permits already
+granted are not revoked. Penalty deadlines remain anchored to the caller's
+observation time.
 
 The adaptor also uses `OutboundPermit::complete_and_await` to acknowledge
 the outcome before returning the request result. A plain `complete` does

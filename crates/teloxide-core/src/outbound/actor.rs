@@ -1082,10 +1082,6 @@ pub(crate) struct OutboundActor {
     started_at: tokio::time::Instant,
 }
 
-/// Maximum background drain before the next admission pass. The finite
-/// lifecycle prefix processed for a newly received enqueue is separate.
-const LIFECYCLE_DRAIN_BATCH: usize = 64;
-
 impl OutboundActor {
     fn now(&self) -> Instant {
         self.base + (tokio::time::Instant::now() - self.started_at)
@@ -1356,12 +1352,32 @@ impl OutboundActor {
         }
     }
 
-    /// Runs one admission pass and returns the next scheduler deadline.
-    fn run_admission(&mut self) -> SchedulerWakeup {
+    /// Applies a finite FIFO prefix captured by the caller. Commands arriving
+    /// after that capture cannot extend this pass. Returns false on shutdown.
+    async fn drain_lifecycle_prefix(&mut self, count: usize) -> bool {
+        for _ in 0..count {
+            match self.lifecycle.recv().await {
+                Some(OutboundCommand::Shutdown) | None => {
+                    self.shutdown_waiters();
+                    return false;
+                }
+                Some(command) => self.handle_command(command),
+            }
+        }
+        true
+    }
+
+    /// Runs one admission pass after applying its captured lifecycle prefix.
+    /// Returns None on shutdown.
+    async fn run_admission(&mut self) -> Option<SchedulerWakeup> {
+        let count = self.lifecycle.len();
+        if !self.drain_lifecycle_prefix(count).await {
+            return None;
+        }
         let now = self.now();
         let grants = self.scheduler.grant_ready(now);
         self.deliver_grants(grants);
-        self.scheduler.next_deadline(now)
+        Some(self.scheduler.next_deadline(now))
     }
 
     fn timer_deadline(&self, wakeup: SchedulerWakeup) -> tokio::time::Instant {
@@ -1395,27 +1411,6 @@ impl OutboundActor {
             let timer = tokio::time::sleep(Duration::from_secs(0));
             tokio::pin!(timer);
             loop {
-                // Bounded lifecycle drain. Lifecycle commands ride their
-                // own unbounded channel so that completions, cancellations
-                // and shutdown can never be blocked by a saturated enqueue
-                // ingress. This batch only bounds work before admission
-                // of existing jobs. Ordering for a newly received enqueue
-                // is established at the receive boundary below.
-                let mut drained = 0;
-                while drained < LIFECYCLE_DRAIN_BATCH {
-                    match self.lifecycle.try_recv() {
-                        Ok(OutboundCommand::Shutdown) => {
-                            self.shutdown_waiters();
-                            return;
-                        }
-                        Ok(command) => {
-                            self.handle_command(command);
-                            drained += 1;
-                        }
-                        Err(_) => break,
-                    }
-                }
-
                 // Admission AFTER the drain and BEFORE waiting for the
                 // next event: drained commands change scheduler state
                 // (a completion frees its lane, a cancel wakes the next
@@ -1427,7 +1422,7 @@ impl OutboundActor {
                 // first is handled by the `select!`, the second by the
                 // drain, and the second lane's tail would never be granted
                 // until some unrelated event woke the actor.
-                let wakeup = self.run_admission();
+                let Some(wakeup) = self.run_admission().await else { return };
                 timer.as_mut().reset(self.timer_deadline(wakeup));
 
                 tokio::select! {
@@ -1454,14 +1449,9 @@ impl OutboundActor {
                                 // deeper than one drain batch. Observe the finite
                                 // prefix already queued at receipt. Later producers
                                 // cannot extend this wait. recv cooperates with Tokio.
-                                for _ in 0..self.lifecycle.len() {
-                                    match self.lifecycle.recv().await {
-                                        Some(OutboundCommand::Shutdown) | None => {
-                                            self.shutdown_waiters();
-                                            return;
-                                        }
-                                        Some(prior) => self.handle_command(prior),
-                                    }
+                                let count = self.lifecycle.len();
+                                if !self.drain_lifecycle_prefix(count).await {
+                                    return;
                                 }
                                 self.handle_command(command);
                             }

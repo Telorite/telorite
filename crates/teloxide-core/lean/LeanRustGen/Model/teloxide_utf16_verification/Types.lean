@@ -54,6 +54,14 @@ inductive drafter_confirmation_policy.Confirmation where
 | PayloadOnly : drafter_confirmation_policy.Confirmation
 | WithOutput : drafter_confirmation_policy.Confirmation
 
+/-- [teloxide_utf16_verification::drafter_confirmation_policy::AbortDeleteTransition]
+    Source: 'src/drafter_confirmation_policy.rs', lines 31:0-35:1 -/
+@[discriminant isize]
+inductive drafter_confirmation_policy.AbortDeleteTransition where
+| ClearAddressAndReceipt : drafter_confirmation_policy.AbortDeleteTransition
+| RestoreReceipt : drafter_confirmation_policy.AbortDeleteTransition
+| ForgetReceipt : drafter_confirmation_policy.AbortDeleteTransition
+
 /-- [teloxide_utf16_verification::drafter_preview_address_policy::PreviewAddress]
     Source: 'src/drafter_preview_address_policy.rs', lines 3:0-7:1 -/
 @[discriminant isize]

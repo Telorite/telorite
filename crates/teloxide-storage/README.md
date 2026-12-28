@@ -39,6 +39,15 @@ On a transaction conflict, restart the entire transaction. Do not retry
 just the failed statement. Persistent backends and serializers remain
 explicit choices; no portable consumer needs the native drivers by default.
 
+### Redis V2 lease upgrades
+
+Storage V2 lease acquisition and renewal use Redis server time inside the
+atomic scripts in storage 0.1.2. A restricted Redis account must be able
+to invoke the `TIME` command from these scripts. Review this requirement
+with the Redis administrator before upgrading an ACL-restricted deployment;
+keep the existing key scopes and other least-privilege restrictions. An
+ACL refusal is a backend operation failure, not a confirmed lease.
+
 ### Native transaction lifetime
 
 Call and await either commit or rollback to finish a transaction. Dropping

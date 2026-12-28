@@ -4,7 +4,7 @@ repo=$(cd -- "$(dirname -- "$0")/.." && pwd)
 source="$repo/verification/cleanroom"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-cp -- "$source"/{TelegramIdentity,GeneratedWitnesses,UnicodeContract,Scheduler,Lifecycle,PresenceModel,BotApi105Presence}.lean "$work/"
+cp -- "$source"/{TelegramIdentity,GeneratedWitnesses,UnicodeContract,Scheduler,Lifecycle,PresenceModel,BotApi105Presence,AdmissionCut,ReservationFairness}.lean "$work/"
 cp -- "$source"/{AsyncProtocols,TraceManifest}.lean "$work/"
 cd "$work"
 "${LEAN:-lean}" -DwarningAsError=true -o TelegramIdentity.olean TelegramIdentity.lean
@@ -12,8 +12,30 @@ LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true
 for name in UnicodeContract Scheduler Lifecycle PresenceModel BotApi105Presence; do
   "${LEAN:-lean}" -DwarningAsError=true "$name.lean"
 done
+# Independent scheduler cutoff/order proofs: check exact audited reports.
+"${LEAN:-lean}" -DwarningAsError=true AdmissionCut.lean > scheduler-proofs.log
+"${LEAN:-lean}" -DwarningAsError=true ReservationFairness.lean >> scheduler-proofs.log
+diff -u - scheduler-proofs.log <<'EXPECTED_SCHEDULER_PROOFS'
+'AdmissionCut.retained' depends on axioms: [propext]
+'AdmissionCut.capturedDeadline' depends on axioms: [propext]
+'AdmissionCut.prefixIndependentOfSuffix' depends on axioms: [propext]
+'AdmissionCut.grantOnlyAfterCapturedDeadline' depends on axioms: [propext]
+'ReservationFairness.liveTicketIgnoresTail' depends on axioms: [propext]
+'ReservationFairness.liveTicketWeightIsProtected' depends on axioms: [propext]
+'ReservationFairness.wrongIdentityHasNoOldPlace' depends on axioms: [propext]
+'ReservationFairness.twoEarlierFittingTickets' depends on axioms: [propext]
+EXPECTED_SCHEDULER_PROOFS
+cat scheduler-proofs.log
 LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true -o AsyncProtocols.olean AsyncProtocols.lean > async-proofs.log
 LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true --run TraceManifest.lean > async-manifest.log
 python3 "$repo/scripts/check_async_protocol_contract.py" --formal async-proofs.log async-manifest.log
+# Additional independently specified executor continuation and abort lifecycle proofs.
+for name in ExecutorPollingContract LeaseContinuation; do
+  cp -- "$source/$name.lean" "$work/"
+  "${LEAN:-lean}" -DwarningAsError=true "$name.lean" > "$name.log"
+  diff -u "$source/$name.axioms.txt" "$name.log"
+  cat "$name.log"
+done
+python3 "$repo/scripts/check_drafter_abort_contract.py" --formal --lean "${LEAN:-lean}"
 cd "$source"
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_extract

@@ -399,6 +399,11 @@ jobs:
               "ordinary_polling_stale_batch_preserves_preexisting_watermark",
               "ordinary_polling_initial_drop_uses_highest_received_id",
               "drafter::machine::tests::empty_snapshot_does_not_reset_consecutive_failures_in_process_or_outbound",
+              "drafter::machine::tests::abort_cleanup_retry_after_penalizes_shared_limiter",
+              "outbound::actor::tests::ordering::finite_lifecycle_prefix_is_complete_and_excludes_later_commands",
+              "outbound::actor::tests::ordering::admission_cut_applies_captured_penalties_to_already_accepted_work",
+              "outbound::scheduler::tests::same_priority_earlier_ready_tickets_do_not_depend_on_later_weights",
+              "outbound::scheduler::tests::retired_owner_and_live_parked_queue_refill_matrix",
           )
           for name in required:
               if lines[f"test {name} ... ok"] != 1:
@@ -415,6 +420,8 @@ jobs:
           python3 scripts/check_async_protocol_contract.py --self-test
           cargo +${{ matrix.toolchain }} test --locked --tests ${{ matrix.features }} independent_ -- --nocapture --test-threads=1 | tee "$report"
           python3 scripts/check_async_protocol_contract.py --runtime "$report"
+          python3 scripts/check_drafter_abort_contract.py --self-test
+          python3 scripts/check_drafter_abort_contract.py --runtime "$report"
 
       - name: Native Storage V2 conformance
         if: ${{ matrix.rust == 'stable' }}
@@ -529,8 +536,56 @@ jobs:
           grep -Fx "test cleanroom_telegram_identity_matrix ... ok" "$log"
           grep -Fx "test cleanroom_unicode_metamorphic_matrix ... ok" "$log"
           cargo "+$EVENT_OPS_TOOLCHAIN" test --locked -p telorite \
+            "${features[@]}" --test review_event_ops_unicode18 -- --format pretty | tee "$log"
+          grep -Fx "test cleanroom_unicode18_all_marks ... ok" "$log"
+          grep -Fx "test cleanroom_unicode18_forward_assignment_boundary ... ok" "$log"
+          cargo "+$EVENT_OPS_TOOLCHAIN" test --locked -p telorite \
             "${features[@]}" --test review_cleanroom_outbound -- --format pretty | tee "$log"
           grep -Fx "test cleanroom_outbound_runtime_matrix ... ok" "$log"
+
+      - name: Test event operations with the minimum Unicode dependency
+        if: ${{ matrix.rust == 'stable' || matrix.rust == 'msrv' }}
+        shell: bash
+        env:
+          EVENT_OPS_TOOLCHAIN: ${{ matrix.toolchain }}
+        run: |
+          set -euo pipefail
+          # A standalone consumer explicitly selects the supported floor. Copying
+          # the workspace lock seeds the remaining resolution without mutating it.
+          probe=$(mktemp -d)
+          trap 'rm -rf -- "$probe"' EXIT
+          cp Cargo.lock "$probe/Cargo.lock"
+          cat > "$probe/Cargo.toml" <<EOF
+          [package]
+          name = "event-ops-unicode-minimum"
+          version = "0.0.0"
+          edition = "2024"
+          publish = false
+          [workspace]
+          [features]
+          event-ops = []
+          [dependencies]
+          telorite = { path = "$GITHUB_WORKSPACE/crates/teloxide", default-features = false, features = ["event-ops"] }
+          unicode-normalization = "=0.1.26"
+          [[test]]
+          name = "review_event_ops_unicode18"
+          path = "$GITHUB_WORKSPACE/crates/teloxide/tests/review_event_ops_unicode18.rs"
+          EOF
+          # Do not let a future change accidentally lower the declared floor.
+          python3 -c 'import tomllib; d=tomllib.load(open("crates/teloxide/Cargo.toml","rb")); assert d["dependencies"]["unicode-normalization"]["version"] == "0.1.26"'
+          cargo "+$EVENT_OPS_TOOLCHAIN" metadata --format-version 1 \
+            --manifest-path "$probe/Cargo.toml" > "$probe/metadata.json"
+          python3 - "$probe/metadata.json" <<'PY'
+          import json, sys
+          packages = json.load(open(sys.argv[1]))["packages"]
+          versions = [p["version"] for p in packages if p["name"] == "unicode-normalization"]
+          assert versions == ["0.1.26"], versions
+          PY
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo "+$EVENT_OPS_TOOLCHAIN" \
+            test --locked --manifest-path "$probe/Cargo.toml" --features event-ops \
+            --test review_event_ops_unicode18 -- --format pretty | tee "$probe/report"
+          grep -Fx "test cleanroom_unicode18_all_marks ... ok" "$probe/report"
+          grep -Fx "test cleanroom_unicode18_forward_assignment_boundary ... ok" "$probe/report"
 
       - name: Test opt-in atomic dialogue storage
         if: ${{ matrix.rust == 'stable' }}

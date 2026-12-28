@@ -23,4 +23,14 @@ def reuseTicket (delayed samePriority : Bool) : Bool :=
 def capacityFits (capacity maximum : Usize) : Bool :=
   decide (¬ maximum.val < capacity.val)
 
+def livePromotedWeight (parked inHeap canStart exactIdentity : Bool)
+    (weight : U32) : Option U32 :=
+  Teloxide.OutboundScheduler.livePromotedWeight parked inHeap canStart exactIdentity weight
+
+def retireReservation (stale queued : Usize) (ownerMissing : Bool) : Bool :=
+  Teloxide.OutboundScheduler.reservationRetirable stale.val queued.val ownerMissing
+
+def reservationWeight (promoted parkedHead : Option U32) : Option U32 :=
+  Teloxide.OutboundScheduler.reservationWeight promoted parkedHead
+
 end outbound_scheduler_spec

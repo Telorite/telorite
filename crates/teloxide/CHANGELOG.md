@@ -45,7 +45,11 @@ public-contract breaks use minor releases.
   message when the server does not return a current object.
 - Reset the consecutive preview failure streak on both confirmed no-request paths, without changing request admission, cadence or the failure limit.
 - Preserve the prior confirmed Drafter receipt when a preview edit is definitely rejected; never reuse it after ambiguous delivery, cancellation or loss of the target.
-- Refund an internal Outbox grant dropped before the worker receives or uses it; retain ordinary public permit cancellation behavior. Reject lease renewal acknowledgements at or beyond the prior wall-clock or monotonic deadline.
+- Refund an internal Outbox grant dropped before the worker receives or uses it; retain ordinary public permit cancellation behavior. Reject lease renewal acknowledgements when the returned lease is already expired or the elapsed-time budget, measured from the renewal request, is exhausted.
+- Pause cooperative Outbox executor polling past the last confirmed lease interval until a valid renewal is confirmed; storage operations remain independently driven. This does not revoke already-started external effects.
+- Apply a finite captured lifecycle prefix before admission of waiting work, and preserve the live promoted reservation head without retaining a retired reservation.
+- Propagate cleanup retry guidance through the existing single completion owner and invalidate deleted or uncertain Drafter preview receipts.
+- Align the event-ops normalization minimum with Unicode 18 and reject classification of characters unassigned in the selected normalization data.
 - Keep lease deadlines consistent across Redis, SQLite and Turso storage;
   use the backend's admitted transaction or server clock and retain conservative
   acknowledgement bounds. The facade requires storage ^0.1.2.

@@ -24,7 +24,10 @@
 
 use super::event_ops_policy::{self, FoldClass, MemberTransition, MessageActor, ReactionActor};
 use crate::types::{ChatMemberKind, Message, Update, UpdateKind};
-use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+use unicode_normalization::{
+    char::{is_combining_mark, is_public_assigned},
+    UnicodeNormalization,
+};
 
 /// One normalized Telegram event. See module docs for field semantics;
 /// `None` always means "not observable in this update", never a guess.
@@ -274,6 +277,8 @@ impl std::error::Error for OpError {}
 /// Folds text for comparison: NFKC, lowercase, then letters and combining
 /// marks adjacent to a letter (including chains of marks). Digits, spaces,
 /// punctuation and emoji vanish and break the mark's base adjacency.
+/// Scalars not publicly assigned by the selected normalization data also
+/// break adjacency, even on a compiler with newer Unicode tables.
 /// The filtered result is normalized again, so newly adjacent characters
 /// can compose and a prepared needle stays stable on a second fold.
 /// For example, `"п р и! В3ет"` folds to `"привет"`. This is a comparison
@@ -288,10 +293,17 @@ pub fn fold_text(text: &str) -> String {
     // decisions are the pure `event_ops_policy` fold functions.
     let mut have_base = false;
     for ch in text.nfkc() {
+        // A newer standard library can recognize characters that the selected
+        // normalization tables do not know yet. Do not let those characters
+        // establish a base, including via a lowercase mapping.
+        if !is_public_assigned(ch) {
+            have_base = event_ops_policy::fold_base_after(have_base, FoldClass::Other);
+            continue;
+        }
         for lowered in ch.to_lowercase() {
             let class = if is_combining_mark(lowered) {
                 FoldClass::Mark
-            } else if lowered.is_alphabetic() {
+            } else if lowered.is_alphabetic() && is_public_assigned(lowered) {
                 FoldClass::Letter
             } else {
                 FoldClass::Other

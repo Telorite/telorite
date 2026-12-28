@@ -401,6 +401,8 @@ jobs:
               "drafter::machine::tests::empty_snapshot_does_not_reset_consecutive_failures_in_process_or_outbound",
               "drafter::machine::tests::abort_cleanup_retry_after_penalizes_shared_limiter",
               "drafter::outbound::tests::cleanup_feedback_receipts_are_scoped_and_one_shot",
+              "drafter::outbound::tests::cleanup_feedback_receipts_match_multiset_across_operations",
+              "drafter::outbound::tests::cleanup_feedback_collector_tracks_actual_completion_and_isolates_operations",
               "outbound::actor::tests::ordering::finite_lifecycle_prefix_is_complete_and_excludes_later_commands",
               "outbound::actor::tests::ordering::admission_cut_applies_captured_penalties_to_already_accepted_work",
               "outbound::scheduler::tests::same_priority_earlier_ready_tickets_do_not_depend_on_later_weights",

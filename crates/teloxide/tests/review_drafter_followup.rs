@@ -1654,6 +1654,31 @@ impl telorite::outbound::OutboundObserver for AbortFeedbackObserver {
     }
 }
 
+// The actor completion ACK and snapshot do not acknowledge observer delivery:
+// callbacks execute on a separate OS thread. After all fixture operations
+// complete, remove that observer, synchronize actor removal, and read through
+// EOF. Dropping the actor's sender drains every buffered callback before the
+// dedicated observer's final sender drops. Timeout or actor loss is a failure,
+// not evidence of zero observed completions.
+async fn drain_cleanup_completions(
+    queue: &telorite::outbound::OutboundQueue,
+    mut events: tokio::sync::mpsc::UnboundedReceiver<telorite::outbound::OutboundEvent>,
+) -> Vec<telorite::outbound::OutboundCompletion> {
+    timeout(Duration::from_secs(3), async {
+        queue.handle().clear_observer();
+        assert!(queue.handle().snapshot().await.is_some(), "observer removal actor unavailable");
+        let mut outcomes = Vec::new();
+        while let Some(event) = events.recv().await {
+            if let telorite::outbound::OutboundEventKind::Completed { outcome } = event.kind {
+                outcomes.push(outcome);
+            }
+        }
+        outcomes
+    })
+    .await
+    .expect("observer did not drain to EOF")
+}
+
 // A typed refusal from a synthetic cleanup request is feedback even when
 // the public best-effort abort succeeds. Inspect only feedback ownership
 // and completed operations; no subsequent request is attempted during it.
@@ -1780,14 +1805,14 @@ async fn abort_feedback_case<L: telorite::drafter::DrafterRateLimiter>(
 #[tokio::test]
 async fn abort_typed_retry_guidance_single_owner() {
     use telorite::outbound::{
-        AgingPolicy, OutboundCompletion, OutboundEventKind, OutboundLimits, OutboundQueue,
-        OutboundScope, OutboundSettings,
+        AgingPolicy, OutboundCompletion, OutboundLimits, OutboundQueue, OutboundScope,
+        OutboundSettings,
     };
     for rich in [false, true] {
         abort_feedback_case(rich, InProcessRateLimiter::new(Duration::ZERO, Duration::ZERO), true)
             .await;
 
-        let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let (sender, events) = tokio::sync::mpsc::unbounded_channel();
         let queue = OutboundQueue::new_spawn(OutboundSettings {
             limits: OutboundLimits { global: Vec::new(), chat: Vec::new() },
             queue_capacity: 16,
@@ -1801,18 +1826,7 @@ async fn abort_typed_retry_guidance_single_owner() {
         abort_feedback_case(rich, limiter, false).await;
         // The per-request completion owner must observe the typed response,
         // not simply suppress a second direct callback. No new acquisition.
-        let outcomes = timeout(Duration::from_secs(3), async {
-            let mut outcomes = Vec::new();
-            while outcomes.len() < 2 {
-                let event = events.recv().await.unwrap();
-                if let OutboundEventKind::Completed { outcome } = event.kind {
-                    outcomes.push(outcome);
-                }
-            }
-            outcomes
-        })
-        .await
-        .unwrap();
+        let outcomes = drain_cleanup_completions(&queue, events).await;
         assert_eq!(
             outcomes,
             [
@@ -1859,7 +1873,7 @@ impl CustomCleanupFeedback {
         telorite::RequestError::RetryAfter(telorite::types::Seconds::from_seconds(1))
     }
 
-    async fn terminal(&mut self, payload: &String) -> Result<String, DrafterRequestError> {
+    async fn terminal(&mut self, payload: &str) -> Result<String, DrafterRequestError> {
         let rejected = matches!(
             self.path,
             CleanupOwnerPath::CommitRejected | CleanupOwnerPath::FinishRejected
@@ -1870,7 +1884,7 @@ impl CustomCleanupFeedback {
                     "synthetic refusal".into(),
                 )))
             } else {
-                Ok(payload.clone())
+                Ok(payload.to_owned())
             }
         };
         if let Some(mut context) = self.context.take() {
@@ -2060,7 +2074,7 @@ async fn custom_cleanup_feedback_case<L: telorite::drafter::DrafterRateLimiter>(
 #[tokio::test]
 async fn custom_cleanup_retry_guidance_single_owner_matrix() {
     use telorite::outbound::{
-        AgingPolicy, OutboundCompletion, OutboundEventKind, OutboundLimits, OutboundQueue,
+        AgingPolicy, OutboundCompletion, OutboundLimits, OutboundQueue, OutboundScope,
         OutboundSettings,
     };
     let mut expected = include_str!("fixtures/cleanroom/cleanup-feedback-ownership.tsv")
@@ -2096,7 +2110,7 @@ async fn custom_cleanup_retry_guidance_single_owner_matrix() {
                         .as_str()
                     )
                 );
-                let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+                let (sender, events) = tokio::sync::mpsc::unbounded_channel();
                 let queue = OutboundQueue::new_spawn(OutboundSettings {
                     limits: OutboundLimits { global: Vec::new(), chat: Vec::new() },
                     queue_capacity: 16,
@@ -2117,17 +2131,34 @@ async fn custom_cleanup_retry_guidance_single_owner_matrix() {
                 let snapshot = queue.handle().snapshot().await.unwrap();
                 assert_eq!(snapshot.pending, 0);
                 assert_eq!(snapshot.in_flight, 0);
-                let mut completed_retry = 0;
-                while let Ok(event) = events.try_recv() {
-                    if matches!(
-                        event.kind,
-                        OutboundEventKind::Completed {
-                            outcome: OutboundCompletion::RetryAfter { .. }
-                        }
-                    ) {
-                        completed_retry += 1;
+                let completions = drain_cleanup_completions(&queue, events).await;
+                let mut expected_completions = Vec::new();
+                match path {
+                    CleanupOwnerPath::Abort => {}
+                    CleanupOwnerPath::CommitSuccess | CleanupOwnerPath::FinishSuccess => {
+                        expected_completions.push(OutboundCompletion::Success);
+                    }
+                    CleanupOwnerPath::CommitRejected | CleanupOwnerPath::FinishRejected => {
+                        expected_completions.push(OutboundCompletion::Failed);
                     }
                 }
+                match profile {
+                    CleanupOwnerProfile::Legacy => {}
+                    CleanupOwnerProfile::ContextUnused => {
+                        expected_completions.push(OutboundCompletion::NoRequest)
+                    }
+                    CleanupOwnerProfile::ContextExecuted => {
+                        expected_completions.push(OutboundCompletion::RetryAfter {
+                            scope: OutboundScope::Global,
+                            duration: Duration::from_secs(1),
+                        })
+                    }
+                }
+                assert_eq!(completions, expected_completions, "{profile:?} {path:?} {suppressed}");
+                let completed_retry = completions
+                    .iter()
+                    .filter(|outcome| matches!(outcome, OutboundCompletion::RetryAfter { .. }))
+                    .count();
                 assert_eq!(
                     completed_retry,
                     usize::from(owned),
@@ -2184,19 +2215,27 @@ impl telorite::drafter::DrafterRateLimiter for NonOwningContextLimiter {
 async fn cleanup_context_without_owning_permit_reports_direct_feedback() {
     use telorite::outbound::{AgingPolicy, OutboundLimits, OutboundQueue, OutboundSettings};
     for suppressed in [false, true] {
+        let (sender, events) = tokio::sync::mpsc::unbounded_channel();
         let queue = OutboundQueue::new_spawn(OutboundSettings {
             limits: OutboundLimits { global: Vec::new(), chat: Vec::new() },
             queue_capacity: 16,
             aging: AgingPolicy { quantum: Duration::from_secs(1), max_boost: u8::MAX },
         })
-        .unwrap();
+        .unwrap()
+        .with_observer(Arc::new(AbortFeedbackObserver(sender)));
+        let _ = queue.handle().snapshot().await.unwrap();
         custom_cleanup_feedback_case(
             CleanupOwnerProfile::ContextExecuted,
             CleanupOwnerPath::Abort,
             suppressed,
-            NonOwningContextLimiter(telorite::drafter::DrafterOutboundLimiter::new(queue)),
+            NonOwningContextLimiter(telorite::drafter::DrafterOutboundLimiter::new(queue.clone())),
             true,
         )
         .await;
+        let snapshot = queue.handle().snapshot().await.unwrap();
+        assert_eq!(snapshot.pending, 0);
+        assert_eq!(snapshot.in_flight, 0);
+        let completions = drain_cleanup_completions(&queue, events).await;
+        assert!(completions.is_empty(), "non-owning context produced a queue completion");
     }
 }

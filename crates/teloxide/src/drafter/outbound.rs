@@ -219,7 +219,8 @@ impl DrafterRequestContext {
         let result = match (self.request_timeout, self.enclosing_deadline) {
             (Some(timeout), Some(enclosing_deadline)) => {
                 // A missing later deadline cannot outrun this checked bound.
-                // Keep representable per-request deadlines unchanged, including ties.
+                // Keep representable per-request deadlines unchanged, including
+                // ties.
                 let deadline = super::machine::checked_enclosed_timer_deadline(
                     tokio::time::Instant::now(),
                     timeout,
@@ -375,6 +376,113 @@ mod tests {
         assert!(!feedback.take_matching(DrafterRateLimitScope::Global, Duration::from_secs(2)));
         assert!(feedback.take_matching(DrafterRateLimitScope::Global, delay));
         assert!(!feedback.take_matching(DrafterRateLimitScope::Global, delay));
+    }
+
+    // Independent finite key alphabet: each index describes a distinct
+    // documented scope/duration pair. Reference counts use indices rather
+    // than the production receipt equality or removal implementation.
+    #[test]
+    fn cleanup_feedback_receipts_match_multiset_across_operations() {
+        let delay = Duration::from_secs(1);
+        let keys = [
+            (DrafterRateLimitScope::Global, delay),
+            (DrafterRateLimitScope::Global, Duration::new(1, 1)),
+            (DrafterRateLimitScope::Chat(ChatId(0)), delay),
+            (DrafterRateLimitScope::Chat(ChatId(7)), delay),
+            (DrafterRateLimitScope::Chat(ChatId(-7)), delay),
+            (DrafterRateLimitScope::Chat(ChatId(7)), Duration::ZERO),
+        ];
+        let actions = 4 * keys.len();
+        // All length-three record/consume histories over the alphabet, two
+        // unrelated operation owners, and a final exact-count drain.
+        for trace_id in 0..actions.pow(3) {
+            let operations = [CleanupFeedbackReceipt::default(), CleanupFeedbackReceipt::default()];
+            let shared = [operations[0].clone(), operations[1].clone()];
+            let mut expected = [[0usize; 6]; 2];
+            let mut trace = trace_id;
+            for step in 0..3 {
+                let action = trace % actions;
+                trace /= actions;
+                let operation = action / (2 * keys.len());
+                let kind = (action / keys.len()) % 2;
+                let key = action % keys.len();
+                let (scope, duration) = keys[key];
+                if kind == 0 {
+                    shared[operation].record(scope, duration);
+                    expected[operation][key] += 1;
+                } else {
+                    let present = expected[operation][key] > 0;
+                    assert_eq!(
+                        operations[operation].take_matching(scope, duration),
+                        present,
+                        "trace {trace_id} step {step}"
+                    );
+                    if present {
+                        expected[operation][key] -= 1;
+                    }
+                }
+            }
+            for (operation, receipt) in operations.iter().enumerate() {
+                for (key, &(scope, duration)) in keys.iter().enumerate() {
+                    for _ in 0..expected[operation][key] {
+                        assert!(receipt.take_matching(scope, duration), "trace {trace_id}");
+                    }
+                    assert!(!receipt.take_matching(scope, duration), "trace {trace_id}");
+                }
+            }
+        }
+        let receipt = CleanupFeedbackReceipt::default();
+        receipt.record(DrafterRateLimitScope::Global, Duration::MAX);
+        assert!(receipt.take_matching(DrafterRateLimitScope::Global, Duration::MAX));
+        assert!(!receipt.take_matching(DrafterRateLimitScope::Global, Duration::MAX));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cleanup_feedback_collector_tracks_actual_completion_and_isolates_operations() {
+        let limiter = DrafterOutboundLimiter::new(queue());
+        let key = DrafterRateLimitKey { chat_id: ChatId(1) };
+        let priority = DrafterPriority::Final;
+        let scope = DrafterRateLimitScope::Global;
+        let delay = Duration::from_secs(1);
+        let owned = limiter.acquire(key, priority, DrafterRequestClass::Mutation).await.unwrap();
+        assert!(owned.owns_retry_after_completion());
+        let mut context = DrafterRequestContext::new(limiter.clone(), owned, key, priority);
+        let first = context.track_cleanup_feedback();
+        assert!(!first.take_matching(scope, delay));
+        let result = context
+            .execute(DrafterRequestClass::Mutation, || async {
+                Err::<(), _>(RequestError::RetryAfter(teloxide_core::types::Seconds::from_seconds(
+                    1,
+                )))
+            })
+            .await;
+        assert!(matches!(result, Err(DrafterRequestError::Inner(RequestError::RetryAfter(_)))));
+        let second = context.track_cleanup_feedback();
+        assert!(!second.take_matching(scope, delay));
+        assert!(first.take_matching(scope, delay));
+        assert!(!first.take_matching(scope, delay));
+        assert!(!second.take_matching(scope, delay));
+
+        // No subsequent real acquisition is needed for either control.
+        let mut context =
+            DrafterRequestContext::new(limiter.clone(), DrafterPermit::new(), key, priority);
+        let unowned = context.track_cleanup_feedback();
+        let mut calls = 0usize;
+        let result = context
+            .execute(DrafterRequestClass::Mutation, || {
+                calls += 1;
+                std::future::ready(Err::<(), _>(RequestError::RetryAfter(
+                    teloxide_core::types::Seconds::from_seconds(1),
+                )))
+            })
+            .await;
+        assert_eq!(calls, 1);
+        assert!(matches!(result, Err(DrafterRequestError::Inner(RequestError::RetryAfter(_)))));
+        assert!(!unowned.take_matching(scope, delay));
+        let mut context = DrafterRequestContext::new(limiter, DrafterPermit::new(), key, priority);
+        let unused = context.track_cleanup_feedback();
+        context.cancel_unused().await;
+        assert!(!unused.take_matching(scope, delay));
     }
 
     use super::*;
@@ -537,7 +645,8 @@ mod tests {
 
         let now = tokio::time::Instant::now();
         let mut calls = Vec::new();
-        // Exercise both the transferred initial permit and a newly acquired one.
+        // Exercise both the transferred initial permit and a newly acquired
+        // one.
         for class in [DrafterRequestClass::Send, DrafterRequestClass::Mutation] {
             let result = context
                 .execute(class, || {

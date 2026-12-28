@@ -2137,8 +2137,8 @@ async fn custom_cleanup_retry_guidance_single_owner_matrix() {
                     expected.next(),
                     Some(
                         format!(
-                            "{profile:?}\t{path:?}\t{suppressed}\tOutbound\t{direct}\\
-                             t{completed_retry}\t{public}"
+                            "{profile:?}\t{path:?}\t{suppressed}\tOutbound\t{}\t{}\t{}",
+                            direct, completed_retry, public
                         )
                         .as_str()
                     )

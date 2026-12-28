@@ -50,6 +50,7 @@ where
             checked_timer_deadline(Instant::now(), self.config.terminal_timeout);
         let mut retry_not_before = None;
         let mut retry_count = 0;
+        let mut cleanup_feedback = None;
         let request_class = self
             .backend
             .as_ref()
@@ -152,7 +153,7 @@ where
                         DrafterPermitCompletion::Success,
                     )
                     .await;
-                    self.run_success_cleanup(key).await;
+                    cleanup_feedback = self.run_success_cleanup(key).await;
                     break TerminalOutcome::Success(output);
                 }
                 TerminalCall::Completed(Err(error)) => {
@@ -310,7 +311,8 @@ where
                     )
                     .await
                     {
-                        Ok(Ok(context)) => {
+                        Ok(Ok(mut context)) => {
+                            cleanup_feedback = Some(context.track_cleanup_feedback());
                             let backend =
                                 self.backend.as_mut().expect("backend exists for cleanup");
                             backend.set_request_context(Some(
@@ -364,10 +366,14 @@ where
         let cleanup_failure =
             self.backend.as_mut().expect("backend exists after commit").take_cleanup_failure();
         if let Some((disposition, preview_message_id)) = failed_delivery_cleanup {
-            self.observe_cleanup_disposition(disposition, preview_message_id);
+            self.observe_cleanup_disposition(
+                disposition,
+                preview_message_id,
+                cleanup_feedback.as_ref(),
+            );
         }
         if let Some(failure) = cleanup_failure {
-            self.observe_cleanup_failure(failure);
+            self.observe_cleanup_failure(failure, cleanup_feedback.as_ref());
         }
         match result {
             TerminalOutcome::Success(output) => {
@@ -486,6 +492,7 @@ where
             checked_timer_deadline(Instant::now(), self.config.terminal_timeout);
         let mut retry_not_before = None;
         let mut retry_count = 0;
+        let mut cleanup_feedback = None;
         let request_class = self
             .backend
             .as_ref()
@@ -588,7 +595,7 @@ where
                         DrafterPermitCompletion::Success,
                     )
                     .await;
-                    self.run_success_cleanup(key).await;
+                    cleanup_feedback = self.run_success_cleanup(key).await;
                     break TerminalOutcome::Success(output);
                 }
                 TerminalCall::Completed(Err(error)) => {
@@ -743,7 +750,8 @@ where
                     )
                     .await
                     {
-                        Ok(Ok(context)) => {
+                        Ok(Ok(mut context)) => {
+                            cleanup_feedback = Some(context.track_cleanup_feedback());
                             let backend =
                                 self.backend.as_mut().expect("backend exists for cleanup");
                             backend.set_request_context(Some(
@@ -797,10 +805,14 @@ where
         let cleanup_failure =
             self.backend.as_mut().expect("backend exists after cleanup").take_cleanup_failure();
         if let Some((disposition, preview_message_id)) = failed_delivery_cleanup {
-            self.observe_cleanup_disposition(disposition, preview_message_id);
+            self.observe_cleanup_disposition(
+                disposition,
+                preview_message_id,
+                cleanup_feedback.as_ref(),
+            );
         }
         if let Some(failure) = cleanup_failure {
-            self.observe_cleanup_failure(failure);
+            self.observe_cleanup_failure(failure, cleanup_feedback.as_ref());
         }
         if matches!(&result, TerminalOutcome::Success(_)) {
             self.record(DrafterEventKind::FinalSuccess, None, Some(DrafterOperation::Final));
@@ -862,6 +874,7 @@ where
             self.backend.as_mut().expect("backend exists for abort").set_request_context(None);
         }
         let cleanup_deadline = checked_timer_deadline(Instant::now(), self.config.request_timeout);
+        let mut cleanup_feedback = None;
         let timed_result = if let Some(cleanup_deadline) = cleanup_deadline {
             if request_scheduling {
                 let key = self.backend.as_ref().expect("backend exists for abort").rate_limit_key();
@@ -877,7 +890,8 @@ where
                 )
                 .await
                 {
-                    Ok(Ok(context)) => {
+                    Ok(Ok(mut context)) => {
+                        cleanup_feedback = Some(context.track_cleanup_feedback());
                         let backend = self.backend.as_mut().expect("backend exists for abort");
                         backend.set_request_context(Some(
                             context.with_enclosing_deadline(cleanup_deadline),
@@ -947,9 +961,7 @@ where
                 Some(DrafterOperation::Cleanup),
                 disposition,
             );
-            if !self.limiter.completion_handles_retry_after() {
-                self.limiter.penalize(scope, delay);
-            }
+            self.apply_cleanup_feedback(scope, delay, cleanup_feedback.as_ref());
         }
         if result.is_err() {
             if let Some(disposition) = error_disposition {
@@ -973,7 +985,7 @@ where
             if let Some(failure) =
                 self.backend.as_mut().expect("backend exists after abort").take_cleanup_failure()
             {
-                self.observe_cleanup_failure(failure);
+                self.observe_cleanup_failure(failure, cleanup_feedback.as_ref());
             }
         }
         self.backend.take();

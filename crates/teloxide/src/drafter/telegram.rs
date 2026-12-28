@@ -1897,10 +1897,10 @@ async fn abort_edit_preview<R, P>(
             *target = PreviewTarget::NotSent;
             confirmed.invalidate();
         }
-        AbortDeleteTransition::RestoreReceipt => confirmed.payload = previous,
+        AbortDeleteTransition::RestorePrevious => confirmed.payload = previous,
         // Keep the known address on error so uncertain deletion cannot cause
         // an automatic replacement message.
-        AbortDeleteTransition::ForgetReceipt => confirmed.invalidate(),
+        AbortDeleteTransition::InvalidateConfirmation => confirmed.invalidate(),
     }
     if let Err(error) = result {
         *failure = Some(CleanupFailure { message_id: MessageId(message_id.get()), error });

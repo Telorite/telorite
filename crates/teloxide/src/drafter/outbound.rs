@@ -1,6 +1,14 @@
 //! Outbound-queue backed Drafter rate limiting.
 
-use std::{error::Error, fmt, future::Future, num::NonZeroU32, pin::Pin, time::Duration};
+use std::{
+    error::Error,
+    fmt,
+    future::Future,
+    num::NonZeroU32,
+    pin::Pin,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use teloxide_core::{
     errors::RequestError,
@@ -102,6 +110,27 @@ impl Error for DrafterRequestError {
     }
 }
 
+/// Actual, matching completion feedback for a single cleanup operation.
+/// The worker consumes each receipt once; presence of a context or limiter
+/// capability alone is not a receipt.
+#[derive(Clone, Default)]
+pub(super) struct CleanupFeedbackReceipt(Arc<Mutex<Vec<(DrafterRateLimitScope, Duration)>>>);
+
+impl CleanupFeedbackReceipt {
+    fn record(&self, scope: DrafterRateLimitScope, duration: Duration) {
+        self.0.lock().expect("cleanup receipt lock").push((scope, duration));
+    }
+
+    pub(super) fn take_matching(&self, scope: DrafterRateLimitScope, duration: Duration) -> bool {
+        let mut receipts = self.0.lock().expect("cleanup receipt lock");
+        let Some(index) = receipts.iter().position(|receipt| *receipt == (scope, duration)) else {
+            return false;
+        };
+        receipts.swap_remove(index);
+        true
+    }
+}
+
 /// Per-operation context that transfers the already granted first permit to
 /// the first real Bot API request and acquires additional permits for every
 /// subsequent request in the same backend operation.
@@ -112,6 +141,7 @@ pub struct DrafterRequestContext {
     priority: DrafterPriority,
     request_timeout: Option<Duration>,
     enclosing_deadline: Option<tokio::time::Instant>,
+    cleanup_feedback: Option<CleanupFeedbackReceipt>,
 }
 
 impl DrafterRequestContext {
@@ -128,7 +158,14 @@ impl DrafterRequestContext {
             priority,
             request_timeout: None,
             enclosing_deadline: None,
+            cleanup_feedback: None,
         }
+    }
+
+    pub(super) fn track_cleanup_feedback(&mut self) -> CleanupFeedbackReceipt {
+        let receipt = CleanupFeedbackReceipt::default();
+        self.cleanup_feedback = Some(receipt.clone());
+        receipt
     }
 
     /// Configures the timeout applied only after a request receives a permit.
@@ -216,7 +253,15 @@ impl DrafterRequestContext {
             },
             Err(_) => DrafterPermitCompletion::Failed,
         };
+        let owns_feedback = permit.owns_retry_after_completion();
         permit.complete(completion).await;
+        if owns_feedback {
+            if let (Some(receipt), DrafterPermitCompletion::RetryAfter { scope, duration }) =
+                (&self.cleanup_feedback, completion)
+            {
+                receipt.record(scope, duration);
+            }
+        }
         result.map_err(DrafterRequestError::Inner)
     }
 }
@@ -226,6 +271,10 @@ struct OutboundPermitLease {
 }
 
 impl DrafterPermitLease for OutboundPermitLease {
+    fn owns_retry_after_completion(&self) -> bool {
+        true
+    }
+
     fn complete(
         self: Box<Self>,
         completion: DrafterPermitCompletion,
@@ -313,6 +362,21 @@ fn map_acquire_error(error: OutboundAcquireError) -> DrafterAcquireError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cleanup_feedback_receipts_are_scoped_and_one_shot() {
+        use super::*;
+        let feedback = CleanupFeedbackReceipt::default();
+        let delay = Duration::from_secs(1);
+        assert!(!DrafterPermit::new().owns_retry_after_completion());
+        assert!(!feedback.take_matching(DrafterRateLimitScope::Global, delay));
+        feedback.record(DrafterRateLimitScope::Global, delay);
+        assert!(!feedback
+            .take_matching(DrafterRateLimitScope::Chat(teloxide_core::types::ChatId(7)), delay));
+        assert!(!feedback.take_matching(DrafterRateLimitScope::Global, Duration::from_secs(2)));
+        assert!(feedback.take_matching(DrafterRateLimitScope::Global, delay));
+        assert!(!feedback.take_matching(DrafterRateLimitScope::Global, delay));
+    }
+
     use super::*;
     use std::{
         sync::{

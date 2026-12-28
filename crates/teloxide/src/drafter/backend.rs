@@ -243,6 +243,11 @@ pub trait DrafterBackend: Send + 'static {
     /// Cleanup must not turn an already confirmed final delivery into a retry,
     /// or change a best-effort abort into a public error. Schedulers can still
     /// observe this failure and apply request-specific retry guidance.
+    /// The hook reports a suppressed error, not a second copy of an error
+    /// returned by the same cleanup call. A scheduler-aware backend must
+    /// conduct cleanup requests through its cleanup operation context.
+    /// The worker applies guidance itself if no matching completed-request
+    /// receipt exists for the observed cleanup failure.
     fn take_cleanup_failure(&mut self) -> Option<CleanupFailure<Self::Error>> {
         None
     }

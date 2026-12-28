@@ -1,0 +1,7 @@
+'CleanupFeedbackOwnership.capabilityWithoutCompletionDoesNotSuppress' depends on axioms: [propext, Quot.sound]
+'CleanupFeedbackOwnership.actualCompletionSuppressesMatchingOnly' depends on axioms: [propext, Quot.sound]
+'CleanupFeedbackOwnership.anotherScopeOrDurationCannotSuppress' depends on axioms: [propext, Quot.sound]
+'CleanupFeedbackOwnership.receiptConsumedOnce' depends on axioms: [propext, Quot.sound]
+'CleanupFeedbackOwnership.differentObservationPreservesReceipt' depends on axioms: [propext]
+'CleanupFeedbackOwnership.eachObservationDecrementsOnlyItsOwnReceipt' depends on axioms: [propext]
+'CleanupFeedbackOwnership.exactlyOneObservationalOwner' does not depend on any axioms

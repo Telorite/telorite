@@ -1828,3 +1828,375 @@ async fn abort_typed_retry_guidance_single_owner() {
         assert_eq!(snapshot.in_flight, 0);
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CleanupOwnerProfile {
+    Legacy,
+    ContextUnused,
+    ContextExecuted,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum CleanupOwnerPath {
+    Abort,
+    CommitSuccess,
+    FinishSuccess,
+    CommitRejected,
+    FinishRejected,
+}
+
+struct CustomCleanupFeedback {
+    profile: CleanupOwnerProfile,
+    path: CleanupOwnerPath,
+    suppressed: bool,
+    context: Option<telorite::drafter::DrafterRequestContext>,
+    failure: Option<telorite::drafter::CleanupFailure<DrafterRequestError>>,
+    cleanups: Arc<Mutex<usize>>,
+}
+
+impl CustomCleanupFeedback {
+    fn retry_error() -> telorite::RequestError {
+        telorite::RequestError::RetryAfter(telorite::types::Seconds::from_seconds(1))
+    }
+
+    async fn terminal(&mut self, payload: &String) -> Result<String, DrafterRequestError> {
+        let rejected = matches!(
+            self.path,
+            CleanupOwnerPath::CommitRejected | CleanupOwnerPath::FinishRejected
+        );
+        let result = || {
+            if rejected {
+                Err(telorite::RequestError::Api(telorite::ApiError::Unknown(
+                    "synthetic refusal".into(),
+                )))
+            } else {
+                Ok(payload.clone())
+            }
+        };
+        if let Some(mut context) = self.context.take() {
+            context
+                .execute(telorite::drafter::DrafterRequestClass::Send, || async { result() })
+                .await
+        } else {
+            result().map_err(DrafterRequestError::Inner)
+        }
+    }
+
+    async fn cleanup(&mut self) -> Result<(), DrafterRequestError> {
+        *self.cleanups.lock().unwrap() += 1;
+        let error = if let Some(mut context) = self.context.take() {
+            if self.profile == CleanupOwnerProfile::ContextExecuted {
+                context
+                    .execute(telorite::drafter::DrafterRequestClass::Mutation, || async {
+                        Err::<(), _>(Self::retry_error())
+                    })
+                    .await
+                    .unwrap_err()
+            } else {
+                context.cancel_unused().await;
+                DrafterRequestError::Inner(Self::retry_error())
+            }
+        } else {
+            DrafterRequestError::Inner(Self::retry_error())
+        };
+        if self.suppressed {
+            self.failure =
+                Some(telorite::drafter::CleanupFailure { message_id: MessageId(7), error });
+            Ok(())
+        } else {
+            Err(error)
+        }
+    }
+}
+
+impl DrafterBackend for CustomCleanupFeedback {
+    type Preview = String;
+    type Final = String;
+    type SegmentOutput = String;
+    type Output = String;
+    type Error = DrafterRequestError;
+
+    fn capabilities(&self) -> telorite::drafter::DrafterCapabilities {
+        telorite::drafter::DrafterCapabilities {
+            mode: telorite::drafter::DrafterMode::StatusEditThenSendFinal,
+            expires_without_refresh: false,
+            supports_draft_thinking: false,
+            supports_rich_preview: false,
+        }
+    }
+    fn supports_request_scheduler(&self) -> bool {
+        self.profile != CleanupOwnerProfile::Legacy
+    }
+    fn set_request_context(&mut self, context: Option<telorite::drafter::DrafterRequestContext>) {
+        self.context = context;
+    }
+    fn cleanup_after_delivery_possible(&self) -> bool {
+        true
+    }
+    fn abort_request_possible(&self) -> bool {
+        true
+    }
+    fn preview_message_id(&self) -> Option<MessageId> {
+        Some(MessageId(7))
+    }
+    async fn update(&mut self, _: String) -> Result<telorite::drafter::PreviewAck, Self::Error> {
+        if let Some(context) = self.context.take() {
+            context.cancel_unused().await;
+        }
+        Ok(telorite::drafter::PreviewAck)
+    }
+    async fn commit_segment(&mut self, payload: &String) -> Result<String, Self::Error> {
+        self.terminal(payload).await
+    }
+    async fn finish(&mut self, payload: &String) -> Result<String, Self::Error> {
+        self.terminal(payload).await
+    }
+    async fn cleanup_after_delivery(&mut self) -> Result<(), Self::Error> {
+        self.cleanup().await
+    }
+    async fn abort(&mut self) -> Result<(), Self::Error> {
+        self.cleanup().await
+    }
+    fn take_cleanup_failure(&mut self) -> Option<telorite::drafter::CleanupFailure<Self::Error>> {
+        self.failure.take()
+    }
+    fn classify_error(
+        &self,
+        _: telorite::drafter::DrafterOperation,
+        error: &Self::Error,
+    ) -> telorite::drafter::DrafterErrorDisposition {
+        let class = match error {
+            DrafterRequestError::Inner(telorite::RequestError::RetryAfter(_)) => {
+                telorite::drafter::DrafterErrorClass::RetryAfter {
+                    delay: Duration::from_secs(1),
+                    scope: telorite::drafter::DrafterRateLimitScope::Global,
+                }
+            }
+            _ => telorite::drafter::DrafterErrorClass::Permanent,
+        };
+        telorite::drafter::DrafterErrorDisposition { class, delivery: DeliveryCertainty::Rejected }
+    }
+}
+
+async fn custom_cleanup_feedback_case<L: telorite::drafter::DrafterRateLimiter>(
+    profile: CleanupOwnerProfile,
+    path: CleanupOwnerPath,
+    suppressed: bool,
+    limiter: L,
+    direct_expected: bool,
+) -> (usize, &'static str) {
+    use telorite::drafter::{DraftAbortError, DrafterMetricsCollector, DrafterRateLimitScope};
+    let direct = Arc::new(Mutex::new(Vec::new()));
+    let cleanups = Arc::new(Mutex::new(0));
+    let metrics = Arc::new(DrafterMetricsCollector::default());
+    let backend = CustomCleanupFeedback {
+        profile,
+        path,
+        suppressed,
+        context: None,
+        failure: None,
+        cleanups: cleanups.clone(),
+    };
+    let limiter = AbortFeedbackLimiter { inner: limiter, observed: direct.clone() };
+    let (mut owner, _sink) =
+        Drafter::snapshots_with_observer(backend, limiter, DraftConfig::default(), metrics.clone())
+            .unwrap();
+    let public = match path {
+        CleanupOwnerPath::Abort => {
+            let result = timeout(Duration::from_secs(3), owner.abort()).await.unwrap();
+            let public = if result.is_ok() { "ok" } else { "error" };
+            if suppressed {
+                assert!(result.is_ok());
+            } else {
+                assert!(matches!(result, Err(DraftAbortError::Backend(_))));
+            }
+            public
+        }
+        CleanupOwnerPath::CommitSuccess => {
+            assert_eq!(
+                timeout(Duration::from_secs(3), owner.commit_segment("B".into()))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                "B"
+            );
+            "ok"
+        }
+        CleanupOwnerPath::FinishSuccess => {
+            assert_eq!(
+                timeout(Duration::from_secs(3), owner.finish("B".into())).await.unwrap().unwrap(),
+                "B"
+            );
+            "ok"
+        }
+        CleanupOwnerPath::CommitRejected => {
+            assert!(matches!(
+                timeout(Duration::from_secs(3), owner.commit_segment("B".into())).await.unwrap(),
+                Err(DraftCommitError::Backend { delivery: DeliveryCertainty::Rejected, .. })
+            ));
+            "error"
+        }
+        CleanupOwnerPath::FinishRejected => {
+            assert!(matches!(
+                timeout(Duration::from_secs(3), owner.finish("B".into())).await.unwrap(),
+                Err(DraftFinishError::Backend { delivery: DeliveryCertainty::Rejected, .. })
+            ));
+            "error"
+        }
+    };
+    assert_eq!(*cleanups.lock().unwrap(), 1, "{profile:?} {path:?} {suppressed}");
+    let result = metrics.snapshot();
+    assert_eq!(result.rate_limit_count, 1);
+    assert_eq!(result.cleanup_failures, 1);
+    let direct = direct.lock().unwrap();
+    if direct_expected {
+        assert_eq!(&*direct, &[(DrafterRateLimitScope::Global, Duration::from_secs(1))]);
+    } else {
+        assert!(direct.is_empty());
+    }
+    (direct.len(), public)
+}
+
+#[tokio::test]
+async fn custom_cleanup_retry_guidance_single_owner_matrix() {
+    use telorite::outbound::{
+        AgingPolicy, OutboundCompletion, OutboundEventKind, OutboundLimits, OutboundQueue,
+        OutboundSettings,
+    };
+    let mut expected = include_str!("fixtures/cleanroom/cleanup-feedback-ownership.tsv")
+        .lines()
+        .filter(|line| !line.starts_with('#'));
+    for profile in [
+        CleanupOwnerProfile::Legacy,
+        CleanupOwnerProfile::ContextUnused,
+        CleanupOwnerProfile::ContextExecuted,
+    ] {
+        for path in [
+            CleanupOwnerPath::Abort,
+            CleanupOwnerPath::CommitSuccess,
+            CleanupOwnerPath::FinishSuccess,
+            CleanupOwnerPath::CommitRejected,
+            CleanupOwnerPath::FinishRejected,
+        ] {
+            for suppressed in [false, true] {
+                let (direct, public) = custom_cleanup_feedback_case(
+                    profile,
+                    path,
+                    suppressed,
+                    InProcessRateLimiter::new(Duration::ZERO, Duration::ZERO),
+                    true,
+                )
+                .await;
+                assert_eq!(
+                    expected.next(),
+                    Some(
+                        format!(
+                            "{profile:?}\t{path:?}\t{suppressed}\tLocal\t{direct}\t0\t{public}"
+                        )
+                        .as_str()
+                    )
+                );
+                let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+                let queue = OutboundQueue::new_spawn(OutboundSettings {
+                    limits: OutboundLimits { global: Vec::new(), chat: Vec::new() },
+                    queue_capacity: 16,
+                    aging: AgingPolicy { quantum: Duration::from_secs(1), max_boost: u8::MAX },
+                })
+                .unwrap()
+                .with_observer(Arc::new(AbortFeedbackObserver(sender)));
+                let _ = queue.handle().snapshot().await.unwrap();
+                let owned = profile == CleanupOwnerProfile::ContextExecuted;
+                let (direct, public) = custom_cleanup_feedback_case(
+                    profile,
+                    path,
+                    suppressed,
+                    telorite::drafter::DrafterOutboundLimiter::new(queue.clone()),
+                    !owned,
+                )
+                .await;
+                let snapshot = queue.handle().snapshot().await.unwrap();
+                assert_eq!(snapshot.pending, 0);
+                assert_eq!(snapshot.in_flight, 0);
+                let mut completed_retry = 0;
+                while let Ok(event) = events.try_recv() {
+                    if matches!(
+                        event.kind,
+                        OutboundEventKind::Completed {
+                            outcome: OutboundCompletion::RetryAfter { .. }
+                        }
+                    ) {
+                        completed_retry += 1;
+                    }
+                }
+                assert_eq!(
+                    completed_retry,
+                    usize::from(owned),
+                    "{profile:?} {path:?} {suppressed}"
+                );
+                assert_eq!(
+                    expected.next(),
+                    Some(
+                        format!(
+                            "{profile:?}\t{path:?}\t{suppressed}\tOutbound\t{direct}\\
+                             t{completed_retry}\t{public}"
+                        )
+                        .as_str()
+                    )
+                );
+            }
+        }
+    }
+    assert_eq!(expected.next(), None);
+}
+
+// A custom limiter may provide a request context carrying a non-owning permit.
+// This distinguishes actual completion ownership from installed context alone.
+struct NonOwningContextLimiter(telorite::drafter::DrafterOutboundLimiter);
+impl telorite::drafter::DrafterRateLimiter for NonOwningContextLimiter {
+    async fn acquire(
+        &self,
+        _: telorite::drafter::DrafterRateLimitKey,
+        _: telorite::drafter::DrafterPriority,
+        _: telorite::drafter::DrafterRequestClass,
+    ) -> Result<telorite::drafter::DrafterPermit, telorite::drafter::DrafterAcquireError> {
+        Ok(telorite::drafter::DrafterPermit::new())
+    }
+    fn penalize(&self, scope: telorite::drafter::DrafterRateLimitScope, delay: Duration) {
+        telorite::drafter::DrafterRateLimiter::penalize(&self.0, scope, delay);
+    }
+    fn completion_handles_retry_after(&self) -> bool {
+        true
+    }
+    fn uses_request_scheduler(&self) -> bool {
+        true
+    }
+    fn request_context(
+        &self,
+        permit: telorite::drafter::DrafterPermit,
+        key: telorite::drafter::DrafterRateLimitKey,
+        priority: telorite::drafter::DrafterPriority,
+    ) -> Result<telorite::drafter::DrafterRequestContext, telorite::drafter::DrafterPermit> {
+        telorite::drafter::DrafterRateLimiter::request_context(&self.0, permit, key, priority)
+    }
+}
+
+#[tokio::test]
+async fn cleanup_context_without_owning_permit_reports_direct_feedback() {
+    use telorite::outbound::{AgingPolicy, OutboundLimits, OutboundQueue, OutboundSettings};
+    for suppressed in [false, true] {
+        let queue = OutboundQueue::new_spawn(OutboundSettings {
+            limits: OutboundLimits { global: Vec::new(), chat: Vec::new() },
+            queue_capacity: 16,
+            aging: AgingPolicy { quantum: Duration::from_secs(1), max_boost: u8::MAX },
+        })
+        .unwrap();
+        custom_cleanup_feedback_case(
+            CleanupOwnerProfile::ContextExecuted,
+            CleanupOwnerPath::Abort,
+            suppressed,
+            NonOwningContextLimiter(telorite::drafter::DrafterOutboundLimiter::new(queue)),
+            true,
+        )
+        .await;
+    }
+}

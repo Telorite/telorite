@@ -32,3 +32,7 @@ The full independently frozen corpus and detailed local mutation/qualification r
   still regards the scalar as unassigned. This is a versioned boundary,
   not a claim that different compilers have identical text mappings.
   Regenerate with the same generator and the --unassigned flag.
+
+`cleanup-feedback-ownership.tsv` is the independently specified 60-row cleanup
+feedback owner and public result matrix. Every row is checked against synthetic
+custom-backend runtime observations; no external service is contacted.

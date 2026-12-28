@@ -59,8 +59,8 @@ inductive drafter_confirmation_policy.Confirmation where
 @[discriminant isize]
 inductive drafter_confirmation_policy.AbortDeleteTransition where
 | ClearAddressAndReceipt : drafter_confirmation_policy.AbortDeleteTransition
-| RestoreReceipt : drafter_confirmation_policy.AbortDeleteTransition
-| ForgetReceipt : drafter_confirmation_policy.AbortDeleteTransition
+| RestorePrevious : drafter_confirmation_policy.AbortDeleteTransition
+| InvalidateConfirmation : drafter_confirmation_policy.AbortDeleteTransition
 
 /-- [teloxide_utf16_verification::drafter_preview_address_policy::PreviewAddress]
     Source: 'src/drafter_preview_address_policy.rs', lines 3:0-7:1 -/

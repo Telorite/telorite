@@ -20,6 +20,7 @@ use tracing::Instrument;
 
 use super::{
     observer::{next_instance_id, DrafterErrorEvent},
+    outbound::CleanupFeedbackReceipt,
     preview_failure_policy::{count_after_observation, limit_reached},
     AccumulatorSource, CleanupFailure, DeliveryCertainty, DraftAbortError, DraftCommitError,
     DraftConfig, DraftFinishError, DraftFlushError, DraftPushError, DraftRevision, DraftStartError,
@@ -1118,12 +1119,16 @@ where
             .first_request_class(DrafterOperation::Cleanup)
     }
 
-    async fn run_success_cleanup(&mut self, key: DrafterRateLimitKey) {
+    async fn run_success_cleanup(
+        &mut self,
+        key: DrafterRateLimitKey,
+    ) -> Option<CleanupFeedbackReceipt> {
+        let mut feedback = None;
         let request_scheduling = request_scheduler_enabled(&self.limiter, self.backend.as_ref());
         let cleanup_possible =
             self.backend.as_mut().is_some_and(DrafterBackend::prepare_cleanup_after_delivery);
         if !cleanup_possible {
-            return;
+            return None;
         }
         let cleanup_request_class = self.cleanup_request_class();
         if !request_scheduling {
@@ -1137,7 +1142,7 @@ where
             checked_timer_deadline(Instant::now(), self.config.request_timeout)
         else {
             self.record_cleanup_timeout();
-            return;
+            return None;
         };
         if request_scheduling {
             match tokio::time::timeout_at(
@@ -1152,7 +1157,8 @@ where
             )
             .await
             {
-                Ok(Ok(context)) => {
+                Ok(Ok(mut context)) => {
+                    feedback = Some(context.track_cleanup_feedback());
                     self.backend
                         .as_mut()
                         .expect("backend exists for successful cleanup")
@@ -1169,7 +1175,7 @@ where
                         .as_mut()
                         .expect("backend exists after successful cleanup")
                         .set_request_context(None);
-                    self.observe_success_cleanup_result(result);
+                    self.observe_success_cleanup_result(result, feedback.as_ref());
                 }
                 Ok(Err(_error)) => {
                     self.record(
@@ -1187,13 +1193,15 @@ where
                 let backend = self.backend.as_mut().expect("backend exists for cleanup");
                 tokio::time::timeout_at(cleanup_deadline, backend.cleanup_after_delivery()).await
             };
-            self.observe_success_cleanup_result(result);
+            self.observe_success_cleanup_result(result, feedback.as_ref());
         }
+        feedback
     }
 
     fn observe_success_cleanup_result(
         &mut self,
         result: Result<Result<(), B::Error>, tokio::time::error::Elapsed>,
+        feedback: Option<&CleanupFeedbackReceipt>,
     ) {
         match result {
             Ok(Ok(())) => {}
@@ -1205,7 +1213,7 @@ where
                         backend.preview_message_id(),
                     )
                 };
-                self.observe_cleanup_disposition(disposition, preview_message_id);
+                self.observe_cleanup_disposition(disposition, preview_message_id, feedback);
             }
             Err(_) => self.record_cleanup_timeout(),
         }
@@ -1240,19 +1248,35 @@ where
         self.preview_state = WorkerPreviewState::Enabled;
     }
 
-    fn observe_cleanup_failure(&mut self, failure: CleanupFailure<B::Error>) {
+    fn observe_cleanup_failure(
+        &mut self,
+        failure: CleanupFailure<B::Error>,
+        feedback: Option<&CleanupFeedbackReceipt>,
+    ) {
         let disposition = self
             .backend
             .as_ref()
             .expect("backend exists while observing cleanup")
             .classify_error(DrafterOperation::Cleanup, &failure.error);
-        self.observe_cleanup_disposition(disposition, Some(failure.message_id));
+        self.observe_cleanup_disposition(disposition, Some(failure.message_id), feedback);
+    }
+
+    fn apply_cleanup_feedback(
+        &self,
+        scope: super::DrafterRateLimitScope,
+        delay: Duration,
+        feedback: Option<&CleanupFeedbackReceipt>,
+    ) {
+        if !feedback.is_some_and(|receipt| receipt.take_matching(scope, delay)) {
+            self.limiter.penalize(scope, delay);
+        }
     }
 
     fn observe_cleanup_disposition(
         &self,
         disposition: DrafterErrorDisposition,
         preview_message_id: Option<teloxide_core::types::MessageId>,
+        feedback: Option<&CleanupFeedbackReceipt>,
     ) {
         if let DrafterErrorClass::RetryAfter { delay, scope } = disposition.class {
             self.record_error_with_preview_message_id(
@@ -1262,9 +1286,7 @@ where
                 preview_message_id,
                 disposition,
             );
-            if !self.limiter.completion_handles_retry_after() {
-                self.limiter.penalize(scope, delay);
-            }
+            self.apply_cleanup_feedback(scope, delay, feedback);
         }
         self.record_error_with_preview_message_id(
             DrafterEventKind::CleanupError,

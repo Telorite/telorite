@@ -1405,10 +1405,10 @@ proof = "lean/Proofs/DrafterConfirmation.lean:19"
 rust = "crate::model_drafter_abort_delete"
 lean = "teloxide_utf16_verification.model_drafter_abort_delete"
 items = [
-  { rust = "crate::drafter_confirmation_policy::AbortDeleteTransition", hash = "sha256:4b94c79b22f04e0a84f4e7d964e4c65ddeb4f7001809d46854583f3ff81f227e" },
-  { rust = "crate::drafter_confirmation_policy::classify_abort_delete", hash = "sha256:d243d06b1291d32442909af2f6109313ef74ec8b6dcb2327ec956f66b4e62e39" },
+  { rust = "crate::drafter_confirmation_policy::AbortDeleteTransition", hash = "sha256:90afef6680cdcfa8a6b741c87f967d20b7c30bbdae113e5db842bc201b93646a" },
+  { rust = "crate::drafter_confirmation_policy::classify_abort_delete", hash = "sha256:201036d8c7e7416ac4e4bbba61f841c3c7894ef75be6adf81c5541ae45e19726" },
   { rust = "crate::drafter_confirmation_policy::restore_after_rejection", hash = "sha256:b95c40b77b2aff8d336169e5436a51fb994013095f3eae27f145b8fb5a379a75" },
-  { rust = "crate::model_drafter_abort_delete", hash = "sha256:8dc2ad6789d070400960cb74a4942eb50af4cb591d0a559790e3ef003c09e95f" },
+  { rust = "crate::model_drafter_abort_delete", hash = "sha256:ac71ba9953a89cc79793045526725f13aafad8a7e53520d10d692abb85ab2d6f" },
 ]
 
 [[model.obligation]]

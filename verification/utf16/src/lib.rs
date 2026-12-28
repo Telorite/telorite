@@ -1439,8 +1439,8 @@ pub fn model_drafter_abort_delete(acknowledged: bool, refused: bool, retained: b
     use drafter_confirmation_policy::{classify_abort_delete, AbortDeleteTransition};
     match classify_abort_delete(acknowledged, refused, retained) {
         AbortDeleteTransition::ClearAddressAndReceipt => 0,
-        AbortDeleteTransition::RestoreReceipt => 1,
-        AbortDeleteTransition::ForgetReceipt => 2,
+        AbortDeleteTransition::RestorePrevious => 1,
+        AbortDeleteTransition::InvalidateConfirmation => 2,
     }
 }
 

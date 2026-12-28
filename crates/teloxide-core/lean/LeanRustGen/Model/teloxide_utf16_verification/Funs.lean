@@ -164,8 +164,10 @@ def drafter_confirmation_policy.classify_abort_delete
       drafter_confirmation_policy.restore_after_rejection definite_refusal
         retained
     if b
-    then ok drafter_confirmation_policy.AbortDeleteTransition.RestoreReceipt
-    else ok drafter_confirmation_policy.AbortDeleteTransition.ForgetReceipt
+    then ok drafter_confirmation_policy.AbortDeleteTransition.RestorePrevious
+    else
+      ok
+        drafter_confirmation_policy.AbortDeleteTransition.InvalidateConfirmation
 
 /-- [teloxide_utf16_verification::drafter_preview_address_policy::classify_preview_address]:
     Source: 'src/drafter_preview_address_policy.rs', lines 9:0-22:1 -/
@@ -3060,8 +3062,10 @@ def model_drafter_abort_delete
   match adt with
   | drafter_confirmation_policy.AbortDeleteTransition.ClearAddressAndReceipt =>
     ok 0#u8
-  | drafter_confirmation_policy.AbortDeleteTransition.RestoreReceipt => ok 1#u8
-  | drafter_confirmation_policy.AbortDeleteTransition.ForgetReceipt => ok 2#u8
+  | drafter_confirmation_policy.AbortDeleteTransition.RestorePrevious =>
+    ok 1#u8
+  | drafter_confirmation_policy.AbortDeleteTransition.InvalidateConfirmation =>
+    ok 2#u8
 
 /-- [teloxide_utf16_verification::model_drafter_preview_failure_count]:
     Source: 'src/lib.rs', lines 1466:0-1468:1

@@ -90,6 +90,10 @@ pub enum DrafterPermitCompletion {
 }
 
 pub(crate) trait DrafterPermitLease: Send {
+    fn owns_retry_after_completion(&self) -> bool {
+        false
+    }
+
     fn complete(
         self: Box<Self>,
         completion: DrafterPermitCompletion,
@@ -129,6 +133,10 @@ impl DrafterPermit {
 
     pub(crate) fn from_lease(lease: impl DrafterPermitLease + 'static) -> Self {
         Self { lease: Some(Box::new(lease)) }
+    }
+
+    pub(super) fn owns_retry_after_completion(&self) -> bool {
+        self.lease.as_ref().is_some_and(|lease| lease.owns_retry_after_completion())
     }
 
     pub async fn complete(mut self, completion: DrafterPermitCompletion) {

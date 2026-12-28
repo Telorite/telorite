@@ -30,8 +30,8 @@ pub(super) fn restore_after_rejection(definite_rejection: bool, retained: bool) 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AbortDeleteTransition {
     ClearAddressAndReceipt,
-    RestoreReceipt,
-    ForgetReceipt,
+    RestorePrevious,
+    InvalidateConfirmation,
 }
 
 pub(super) fn classify_abort_delete(
@@ -42,8 +42,8 @@ pub(super) fn classify_abort_delete(
     if acknowledged {
         AbortDeleteTransition::ClearAddressAndReceipt
     } else if restore_after_rejection(definite_refusal, retained) {
-        AbortDeleteTransition::RestoreReceipt
+        AbortDeleteTransition::RestorePrevious
     } else {
-        AbortDeleteTransition::ForgetReceipt
+        AbortDeleteTransition::InvalidateConfirmation
     }
 }

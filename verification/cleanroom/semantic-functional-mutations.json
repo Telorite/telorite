@@ -3,6 +3,60 @@
   "registry_sha256": "167184aa1428e7cf78ee7bdcf795c05c927bd1de399f7f78e26703ac7d9dc29c",
   "cases": [
     {
+      "id": "O05-local-expiry",
+      "cell": "O05",
+      "patch_sha256": "b44c32bd031875a87abb04171a3b429046a885c31547be5de068a6d193a96c0e",
+      "paths": [
+        "crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "poll-entry-contract",
+          "name": "outbound::outbox::tests::lease_progress::executor_every_poll_requires_live_confirmation_including_pending",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: elapsed-only exact expiry: actual Pending/Ready poll on demanded wake violated contract"
+        }
+      ]
+    },
+    {
+      "id": "O06-closed-interval",
+      "cell": "O06",
+      "patch_sha256": "e18d363bf5438774f6e84e58d12f195f6a0a3a297f4de70d0e6973f5baa09bf9",
+      "paths": [
+        "crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "poll-entry-contract",
+          "name": "outbound::outbox::tests::lease_progress::executor_every_poll_stays_closed_until_fresh_ack_and_terminal_is_absorbing",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: wall rollback without receipt: actual Pending/Ready poll on demanded wake violated contract"
+        }
+      ]
+    },
+    {
       "id": "E01-edit-interaction",
       "cell": "E01",
       "patch_sha256": "0c35b789d5b6939e93195ca8bf90ead86bf6eda2a7cc568e38d4ddcbb8248a93",

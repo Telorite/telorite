@@ -1,7 +1,7 @@
 # Functional mutation receipts: initial reviewed subset
 
-The first lane contains seven deliberately incorrect local functional variants
-for E01, E02, S04, S05 and S06, with source-independent named synthetic
+The first lane contains nine deliberately incorrect local functional variants
+for O05, O06, E01, E02, S04, S05 and S06, with source-independent named synthetic
 observers. This is a rollout of sensitivity checks, **not an admission
 mapping** or the complete 45-cell registry. No external service, live chat or
 private data is used. Each case must compile; a compile failure, timed-out
@@ -22,14 +22,26 @@ disabled, and the producer removes only its owned scratch.
 The structural verifier's synthetic controls are not product results. An
 authenticated finalizer must compare the exact manifest, workflow, completed
 run/current attempt/job/step, and immutable artifact digest against GitHub
-before any mutation receipt can be considered for semantic admission.
+before any mutation receipt can be considered for semantic admission. The
+reviewed read-only finalizer is `scripts/finalize_semantic_mutation_receipts.py`;
+run it against the exact clean checked-out candidate and the completed run ID.
+A missing official artifact digest, wrong attempt or unsafe archive is a
+blocking result, not a local fallback.
 Independent per-cell semantic adequacy, model, proof/external premise,
 runtime, and CI evidence remain separately required. No gate is waived and
 all open cells continue to reject release admission.
 
 Initial local development evidence includes direct baseline/mutant/restore
-observations for S04–S06, independent Unicode class+Hangul witnesses (341 class
-rows and 116,281 raw/prepared pairs), and the edit contract's old-source
+observations for S04–S06, explicit every-poll O05/O06 baseline observers,
+independent Unicode class+Hangul witnesses (341 class rows and 116,281
+raw/prepared pairs), and the edit contract's old-source
 red/new-source green observer. The manifest freezes the corresponding exact
 assertion text; it must still be executed on the final reviewed source by this
 producer and authenticated CI.
+
+For O05/O06 earlier executor probes recorded readiness or successful progress,
+not each Pending poll entry. The new synthetic journal observes every poll
+entry, both clock observations, the renewal request/commit/reply boundary,
+and the same local future’s pause/resume/drop. It does not claim that a remote
+effect can be rolled back, or that a cooperatively cancelled future proves
+external exactly-once behavior.

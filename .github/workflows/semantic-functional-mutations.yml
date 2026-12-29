@@ -167,6 +167,7 @@ jobs:
           set -euo pipefail
           PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_semantic_mutation_receipts.py --self-test
           PYTHONDONTWRITEBYTECODE=1 python3 scripts/run_semantic_mutation_receipts.py --self-test
+          PYTHONDONTWRITEBYTECODE=1 python3 scripts/finalize_semantic_mutation_receipts.py --self-test
 
       - name: Prepare reviewed toolchains and locked dependencies
         shell: bash

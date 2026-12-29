@@ -25,6 +25,37 @@ enum Scenario {
     HungTerminalAndRenew,
 }
 
+// Test-only, externally observed journal. No runtime gate state is read.
+#[derive(Clone, Copy, Debug)]
+enum PollContractEvent {
+    ClaimRequest,
+    Created(OutboxLease),
+    RenewalRequest(OutboxLease, SystemTime),
+    RenewalCommitted(OutboxLease),
+    RenewalReply(OutboxLease),
+    RenewalRejected,
+    WakeDemand,
+    PollEntry { ready: bool },
+    Dropped,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PollContractObservation {
+    at: tokio::time::Instant,
+    wall: SystemTime,
+    event: PollContractEvent,
+}
+
+type PollContractJournal = Arc<Mutex<Vec<PollContractObservation>>>;
+
+fn record_poll_contract(journal: &PollContractJournal, event: PollContractEvent) {
+    journal.lock().unwrap().push(PollContractObservation {
+        at: tokio::time::Instant::now(),
+        wall: outbox_wall_now(),
+        event,
+    });
+}
+
 struct TestStore {
     inner: InMemoryOutboxStore,
     one_connection: tokio::sync::Mutex<()>,
@@ -35,6 +66,7 @@ struct TestStore {
     terminal_calls: std::sync::atomic::AtomicUsize,
     renew_calls: Arc<std::sync::atomic::AtomicUsize>,
     release_renew_ack: tokio::sync::Notify,
+    poll_contract: Option<PollContractJournal>,
 }
 
 impl TestStore {
@@ -49,6 +81,18 @@ impl TestStore {
             terminal_calls: std::sync::atomic::AtomicUsize::new(0),
             renew_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             release_renew_ack: tokio::sync::Notify::new(),
+            poll_contract: None,
+        }
+    }
+
+    fn with_poll_contract(mut self, journal: PollContractJournal) -> Self {
+        self.poll_contract = Some(journal);
+        self
+    }
+
+    fn record_poll_contract(&self, event: PollContractEvent) {
+        if let Some(journal) = &self.poll_contract {
+            record_poll_contract(journal, event);
         }
     }
 }
@@ -78,6 +122,7 @@ impl OutboxStore for TestStore {
         d: Duration,
         n: NonZeroUsize,
     ) -> BoxFuture<'_, Result<Vec<ClaimedOutboxRequest>, Self::Error>> {
+        self.record_poll_contract(PollContractEvent::ClaimRequest);
         if self.fault == Scenario::WrongClaimOwner {
             return Box::pin(async move {
                 let mut claimed = self.inner.claim_due(w, now, d, n).await?;
@@ -97,21 +142,32 @@ impl OutboxStore for TestStore {
         until: SystemTime,
     ) -> BoxFuture<'_, Result<OutboxLease, Self::Error>> {
         Box::pin(async move {
+            self.record_poll_contract(PollContractEvent::RenewalRequest(l, until));
             let _connection = self.one_connection.lock().await;
             if matches!(self.fault, Scenario::Lost | Scenario::Unknown | Scenario::WriteError) {
+                self.record_poll_contract(PollContractEvent::RenewalRejected);
                 return Err(InMemoryOutboxError::LeaseMismatch { id });
             }
             if matches!(self.fault, Scenario::WrongRenewalOwner | Scenario::WrongRenewalToken) {
                 self.renew_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let mut renewed = self.inner.renew_lease(id, l, until).await?;
+                self.record_poll_contract(PollContractEvent::RenewalCommitted(renewed));
                 if self.fault == Scenario::WrongRenewalOwner {
                     renewed.worker = OutboxWorkerId::new(9);
                 } else {
                     renewed.token += 1;
                 }
+                self.record_poll_contract(PollContractEvent::RenewalReply(renewed));
                 return Ok(renewed);
             }
-            let renewed = self.inner.renew_lease(id, l, until).await?;
+            let renewed = match self.inner.renew_lease(id, l, until).await {
+                Ok(renewed) => renewed,
+                Err(error) => {
+                    self.record_poll_contract(PollContractEvent::RenewalRejected);
+                    return Err(error);
+                }
+            };
+            self.record_poll_contract(PollContractEvent::RenewalCommitted(renewed));
             if self.fault == Scenario::RenewAck {
                 assert!(renewed.until > l.until);
                 assert_eq!((renewed.worker, renewed.token), (l.worker, l.token));
@@ -147,6 +203,7 @@ impl OutboxStore for TestStore {
             if self.fault == Scenario::SlowRenewReturn {
                 tokio::time::sleep(Duration::from_secs(40)).await;
             }
+            self.record_poll_contract(PollContractEvent::RenewalReply(renewed));
             Ok(renewed)
         })
     }
@@ -1487,4 +1544,337 @@ async fn executor_poll_wall_expiry_and_rollback_need_fresh_ack() {
 #[tokio::test(start_paused = true)]
 async fn executor_poll_elapsed_expiry_with_live_wall_needs_fresh_ack() {
     check_executor_poll_independent_clocks(false).await;
+}
+
+// Independent ExecutorPollingContract/LeaseContinuation observer. Every entry
+// into the ACTUAL supplied executor future is recorded before its readiness
+// branch (including Pending). Waking it or committing a renewal is not a poll
+// observation or a lease confirmation. The journal is test-only and contains
+// synthetic timestamps and lease identity, never request bodies.
+struct PollContractDrop(PollContractJournal);
+
+impl Drop for PollContractDrop {
+    fn drop(&mut self) {
+        record_poll_contract(&self.0, PollContractEvent::Dropped);
+    }
+}
+
+struct JournaledExecutor {
+    ready: Arc<std::sync::atomic::AtomicBool>,
+    waker: Arc<Mutex<Option<std::task::Waker>>>,
+    journal: PollContractJournal,
+}
+
+impl OutboxExecutor for JournaledExecutor {
+    fn execute(
+        &self,
+        request: ClaimedOutboxRequest,
+    ) -> BoxFuture<'_, Result<(), OutboxExecutionError>> {
+        record_poll_contract(&self.journal, PollContractEvent::Created(request.lease));
+        let drop_guard = PollContractDrop(self.journal.clone());
+        Box::pin(std::future::poll_fn(move |cx| {
+            let ready = self.ready.load(std::sync::atomic::Ordering::SeqCst);
+            record_poll_contract(&drop_guard.0, PollContractEvent::PollEntry { ready });
+            *self.waker.lock().unwrap() = Some(cx.waker().clone());
+            if ready {
+                std::task::Poll::Ready(Ok(()))
+            } else {
+                std::task::Poll::Pending
+            }
+        }))
+    }
+}
+
+fn actual_poll_count(journal: &PollContractJournal) -> usize {
+    journal
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|entry| matches!(entry.event, PollContractEvent::PollEntry { .. }))
+        .count()
+}
+
+async fn demand_executor_poll(
+    journal: &PollContractJournal,
+    waker: &Mutex<Option<std::task::Waker>>,
+    should_poll: bool,
+    label: &str,
+) {
+    let before = actual_poll_count(journal);
+    record_poll_contract(journal, PollContractEvent::WakeDemand);
+    // Retain a genuine registered Waker even if the gate previously refused it.
+    wake_executor_probe(waker);
+    tokio::task::yield_now().await;
+    // Under the existing paused current-thread runtime this timer gives
+    // runnable work a chance to process the wake before the next checkpoint.
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    let after = actual_poll_count(journal);
+    assert_eq!(
+        after > before,
+        should_poll,
+        "{label}: actual Pending/Ready poll on demanded wake violated contract"
+    );
+}
+
+// Replay the independent transition rules against the externally observed
+// request/commit/reply journal. In particular a store mutation is not a
+// new locally confirmed interval until a valid receipt; renewals keep the
+// worker/token fence but create distinct local confirmation epochs.
+fn assert_poll_contract_trace(
+    journal: &PollContractJournal,
+    ttl: Duration,
+    expected_ready: bool,
+    expected_invalid_reply: bool,
+    expect_no_reply: bool,
+    expected_store_rejection: bool,
+) {
+    let entries = journal.lock().unwrap();
+    let mut origin = None;
+    let mut confirmed = None::<OutboxLease>;
+    let mut request = None::<(tokio::time::Instant, OutboxLease, SystemTime)>;
+    let mut committed = None::<OutboxLease>;
+    let mut open = false;
+    let mut epoch = 0;
+    let mut polled_epochs = Vec::new();
+    let mut created = 0;
+    let mut dropped = 0;
+    let mut ready_polls = 0;
+    let mut pending_polls = 0;
+    let mut valid_replies = 0;
+    let mut invalid_replies = 0;
+    let mut store_rejections = 0;
+    let mut commits = 0;
+
+    for entry in entries.iter() {
+        match entry.event {
+            PollContractEvent::ClaimRequest => {
+                assert!(origin.replace(entry.at).is_none(), "one synthetic claim");
+            }
+            PollContractEvent::Created(lease) => {
+                created += 1;
+                assert_eq!(created, 1, "same future must survive confirmation changes");
+                assert!(origin.is_some());
+                confirmed = Some(lease);
+                open = true;
+                epoch = 1;
+            }
+            PollContractEvent::RenewalRequest(previous, requested_until) => {
+                assert_eq!(Some(previous), confirmed, "request uses last observed confirmation");
+                request = Some((entry.at, previous, requested_until));
+                committed = None;
+            }
+            PollContractEvent::RenewalCommitted(lease) => {
+                let (_, previous, until) = request.expect("commit without request");
+                assert_eq!((lease.worker, lease.token), (previous.worker, previous.token));
+                assert!(lease.until >= previous.until);
+                assert!(lease.until >= until);
+                committed = Some(lease);
+                commits += 1;
+                // No local permission changes on commit.
+            }
+            PollContractEvent::RenewalReply(lease) => {
+                let (requested_at, previous, _) = request.take().expect("reply without request");
+                let authentic = committed == Some(lease)
+                    && (lease.worker, lease.token) == (previous.worker, previous.token);
+                let live = entry.wall < lease.until && entry.at.duration_since(requested_at) < ttl;
+                if authentic && live {
+                    confirmed = Some(lease);
+                    origin = Some(requested_at);
+                    open = true;
+                    epoch += 1;
+                    valid_replies += 1;
+                } else {
+                    open = false;
+                    invalid_replies += 1;
+                }
+            }
+            PollContractEvent::RenewalRejected => {
+                assert!(request.take().is_some(), "rejection without request");
+                open = false;
+                store_rejections += 1;
+            }
+            PollContractEvent::WakeDemand | PollContractEvent::PollEntry { .. } => {
+                // A delivered wake while pending offers the gate a sample;
+                // positive/negative checkpoints separately require the
+                // actual observed entry count to match expected eligibility.
+                let live = confirmed.is_some_and(|lease| entry.wall < lease.until)
+                    && origin.is_some_and(|started| entry.at.duration_since(started) < ttl);
+                open &= live;
+                if let PollContractEvent::PollEntry { ready } = entry.event {
+                    assert_eq!(dropped + ready_polls, 0, "terminal future polled again");
+                    assert!(
+                        open,
+                        "actual executor poll outside independently confirmed live window"
+                    );
+                    polled_epochs.push(epoch);
+                    if ready {
+                        ready_polls += 1;
+                    } else {
+                        pending_polls += 1;
+                    }
+                }
+            }
+            PollContractEvent::Dropped => {
+                dropped += 1;
+                assert_eq!(dropped, 1);
+            }
+        }
+    }
+
+    assert_eq!(created, 1);
+    assert_eq!(dropped, 1);
+    assert!(pending_polls > 0);
+    assert_eq!(ready_polls, usize::from(expected_ready));
+    assert!(polled_epochs.contains(&1));
+    if expected_ready {
+        assert!(valid_replies > 0, "missing fresh acknowledgement");
+        assert!(polled_epochs.contains(&2), "same future never polled in renewed interval");
+    } else {
+        assert_eq!(valid_replies, 0);
+        assert!(polled_epochs.iter().all(|epoch| *epoch == 1));
+    }
+    assert_eq!(invalid_replies, usize::from(expected_invalid_reply));
+    assert_eq!(store_rejections, usize::from(expected_store_rejection));
+    if expect_no_reply {
+        assert!(commits > 0, "missing-ACK control must commit renewal");
+        assert!(request.is_some(), "missing-ACK control unexpectedly received a reply");
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PollContractCase {
+    Elapsed,
+    Wall,
+    Rejected,
+}
+
+async fn check_actual_executor_poll_entries(fault: Scenario, case: PollContractCase) {
+    let _clock = PausedOutboxWallClock::start();
+    let inner = InMemoryOutboxStore::new();
+    let OutboxEnqueueResult::Inserted(id) =
+        inner.enqueue(request("all-executor-poll-entries")).await.unwrap()
+    else {
+        unreachable!()
+    };
+    let journal = Arc::new(Mutex::new(Vec::new()));
+    let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let waker = Arc::new(Mutex::new(None));
+    let ttl = Duration::from_secs(30);
+    let worker = OutboundOutbox::new(
+        TestStore::new(inner.clone(), fault).with_poll_contract(journal.clone()),
+        JournaledExecutor { ready: ready.clone(), waker: waker.clone(), journal: journal.clone() },
+        limited_queue(),
+        OutboxWorkerSettings { lease_for: ttl, ..Default::default() },
+    );
+    let started = tokio::time::Instant::now();
+    let fresh = matches!(fault, Scenario::AckLag(22));
+    let rejected = matches!(case, PollContractCase::Rejected);
+    let (result, ()) =
+        tokio::join!(tokio::time::timeout(Duration::from_secs(60), worker.run_once()), async {
+            let at = |seconds| tokio::time::sleep_until(started + Duration::from_secs(seconds));
+            at(1).await;
+            demand_executor_poll(&journal, &waker, true, "initial pending future").await;
+            if rejected {
+                // The first renewal is requested at t=10 and immediately
+                // returns an invalid fence or store rejection, not a grant.
+                at(11).await;
+                ready.store(true, std::sync::atomic::Ordering::SeqCst);
+                demand_executor_poll(&journal, &waker, false, "rejected receipt is terminal").await;
+                return;
+            }
+
+            at(11).await;
+            demand_executor_poll(&journal, &waker, true, "committed but unacknowledged renewal")
+                .await;
+            match case {
+                PollContractCase::Elapsed => {
+                    // Wall time remains live; equality at the original local
+                    // elapsed deadline t=30 closes the interval independently.
+                    at(29).await;
+                    PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+                        clock.set(Some((
+                            SystemTime::UNIX_EPOCH + Duration::from_secs(100),
+                            tokio::time::Instant::now(),
+                        )));
+                    });
+                    demand_executor_poll(&journal, &waker, true, "elapsed just before expiry")
+                        .await;
+                    at(30).await;
+                    demand_executor_poll(&journal, &waker, false, "elapsed-only exact expiry")
+                        .await;
+                    at(31).await;
+                    demand_executor_poll(&journal, &waker, false, "elapsed-only after expiry")
+                        .await;
+                }
+                PollContractCase::Wall => {
+                    at(12).await;
+                    // Wall expiry is observed while the monotonic interval is
+                    // still live, and the Pending future is genuinely woken.
+                    PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+                        clock.set(Some((
+                            SystemTime::UNIX_EPOCH + Duration::from_secs(131),
+                            tokio::time::Instant::now(),
+                        )));
+                    });
+                    demand_executor_poll(&journal, &waker, false, "wall-only expiry").await;
+                    at(14).await;
+                    PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+                        clock.set(Some((
+                            SystemTime::UNIX_EPOCH + Duration::from_secs(110),
+                            tokio::time::Instant::now(),
+                        )));
+                    });
+                    demand_executor_poll(&journal, &waker, false, "wall rollback without receipt")
+                        .await;
+                    at(15).await;
+                    demand_executor_poll(&journal, &waker, false, "rollback remains closed").await;
+                }
+                PollContractCase::Rejected => unreachable!(),
+            }
+
+            // Valid delayed receipt arrives at t=32. The missing ACK
+            // control must remain closed even though the renewal committed.
+            at(33).await;
+            demand_executor_poll(&journal, &waker, fresh, "pending after receipt decision").await;
+            at(34).await;
+            ready.store(true, std::sync::atomic::Ordering::SeqCst);
+            demand_executor_poll(&journal, &waker, fresh, "ready after receipt decision").await;
+            at(41).await;
+            demand_executor_poll(&journal, &waker, false, "terminal or timed-out future").await;
+        },);
+
+    let result = result.expect("bounded synthetic run");
+    if fresh {
+        assert_eq!(result.unwrap(), 1);
+        assert_eq!(inner.get(id).unwrap().unwrap().status, OutboxStatus::Completed);
+    } else {
+        if fault == Scenario::WriteError {
+            assert!(matches!(result, Err(OutboxWorkerError::Store(_))));
+        } else {
+            assert!(matches!(result, Err(OutboxWorkerError::InvalidLeaseDuration)));
+        }
+        assert_ne!(inner.get(id).unwrap().unwrap().status, OutboxStatus::Completed);
+    }
+    assert_poll_contract_trace(
+        &journal,
+        ttl,
+        fresh,
+        matches!(fault, Scenario::WrongRenewalOwner | Scenario::WrongRenewalToken),
+        fault == Scenario::RenewAck,
+        fault == Scenario::WriteError,
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn executor_every_poll_requires_live_confirmation_including_pending() {
+    check_actual_executor_poll_entries(Scenario::AckLag(22), PollContractCase::Elapsed).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn executor_every_poll_stays_closed_until_fresh_ack_and_terminal_is_absorbing() {
+    check_actual_executor_poll_entries(Scenario::AckLag(22), PollContractCase::Wall).await;
+    check_actual_executor_poll_entries(Scenario::RenewAck, PollContractCase::Wall).await;
+    for fault in [Scenario::WrongRenewalOwner, Scenario::WrongRenewalToken, Scenario::WriteError] {
+        check_actual_executor_poll_entries(fault, PollContractCase::Rejected).await;
+    }
 }

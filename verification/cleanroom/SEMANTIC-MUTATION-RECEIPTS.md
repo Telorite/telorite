@@ -16,7 +16,8 @@ compiler-artifact, records source SHA/diff and binary hashes, then invokes the
 exact test executable for baseline, reviewed mutant, and restored source. This
 prevents a previously observed false-green when two different worktrees used
 a shared Cargo cache and only the test artifact was rebuilt. Ordinary
-dependencies are reused; the producer removes only its owned scratch.
+dependencies are reused; debug information and incremental compilation are
+disabled, and the producer removes only its owned scratch.
 
 The structural verifier's synthetic controls are not product results. An
 authenticated finalizer must compare the exact manifest, workflow, completed

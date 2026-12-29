@@ -42,7 +42,8 @@ def environment(target=None,overrides=None):
           "TMPDIR","TMP","TEMP","LANG","LC_ALL")
     env={k:os.environ[k] for k in keep if k in os.environ}
     env.update({"LC_ALL":"C","CARGO_NET_OFFLINE":"true","CARGO_BUILD_JOBS":"1",
-                "CARGO_INCREMENTAL":"0","CARGO_TERM_COLOR":"never","RUST_TEST_THREADS":"1",
+                "CARGO_INCREMENTAL":"0","CARGO_PROFILE_DEV_DEBUG":"0","CARGO_PROFILE_TEST_DEBUG":"0",
+                "CARGO_TERM_COLOR":"never","RUST_TEST_THREADS":"1",
                 "RUST_BACKTRACE":"0","GIT_TERMINAL_PROMPT":"0","GIT_CONFIG_NOSYSTEM":"1",
                 "GIT_CONFIG_GLOBAL":os.devnull})
     if target is not None:env["CARGO_TARGET_DIR"]=str(target)

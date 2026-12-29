@@ -1,5 +1,5 @@
 diff --git a/crates/teloxide/src/drafter/machine.rs b/crates/teloxide/src/drafter/machine.rs
-index 496ba2f0a2a86ae1aaa95798da4171908c8b58bd..4f779da507081f4f154ece68b9e01511473a23f5 100644
+index 5e685dc188c1626db9a37d960de602be9ed70d8b..7d42533565b5dc4c7a1788e454e3be6e1eb1f084 100644
 --- a/crates/teloxide/src/drafter/machine.rs
 +++ b/crates/teloxide/src/drafter/machine.rs
 @@ -1008,7 +1008,7 @@ where
@@ -12,10 +12,10 @@ index 496ba2f0a2a86ae1aaa95798da4171908c8b58bd..4f779da507081f4f154ece68b9e01511
          } else {
              let Some(deadline) =
 diff --git a/crates/teloxide/src/drafter/machine/terminal.rs b/crates/teloxide/src/drafter/machine/terminal.rs
-index 9c2c78aac43b4a0d521f6cc586b0888e4f85955e..ed632ebf83049ae7e5c008214414925e1fe16459 100644
+index d9ed60407c828b191e239c4b86d44e240d95c8f0..005af288cab69a76ea31bc080f01d309db447153 100644
 --- a/crates/teloxide/src/drafter/machine/terminal.rs
 +++ b/crates/teloxide/src/drafter/machine/terminal.rs
-@@ -202,7 +202,7 @@ where
+@@ -203,7 +203,7 @@ where
                  (Some(permit), None)
              };
              let operation_request_timeout =
@@ -23,8 +23,8 @@ index 9c2c78aac43b4a0d521f6cc586b0888e4f85955e..ed632ebf83049ae7e5c008214414925e
 +                (!request_scheduling).then_some(self.config.request_timeout);
              let primary_feedback =
                  request_context.as_mut().map(DrafterRequestContext::track_retry_feedback);
-             if request_scheduling {
-@@ -596,7 +596,7 @@ where
+             if let Some(context) = request_context.as_mut() {
+@@ -627,7 +627,7 @@ where
                  (Some(permit), None)
              };
              let operation_request_timeout =
@@ -32,4 +32,4 @@ index 9c2c78aac43b4a0d521f6cc586b0888e4f85955e..ed632ebf83049ae7e5c008214414925e
 +                (!request_scheduling).then_some(self.config.request_timeout);
              let primary_feedback =
                  request_context.as_mut().map(DrafterRequestContext::track_retry_feedback);
-             if request_scheduling {
+             if let Some(context) = request_context.as_mut() {

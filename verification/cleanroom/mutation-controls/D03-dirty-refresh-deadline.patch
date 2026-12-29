@@ -1,0 +1,23 @@
+diff --git a/crates/teloxide/src/drafter/machine.rs b/crates/teloxide/src/drafter/machine.rs
+index 0333bd3df4f31969dfeb451c20d1aed3c1276af7..71a3aa9d967ef5c20e2305cd80a6da82597a964d 100644
+--- a/crates/teloxide/src/drafter/machine.rs
++++ b/crates/teloxide/src/drafter/machine.rs
+@@ -763,9 +763,6 @@ where
+         };
+         // Dirty coalescing cannot postpone an already confirmed expiring
+         // preview's maintenance deadline. Cadence and retry gates still apply.
+-        let base_wait = self
+-            .next_watchdog
+-            .map_or(base_wait, |deadline| base_wait.min(deadline.saturating_duration_since(now)));
+         let cadence_wait = self.last_attempt.map_or(Duration::ZERO, |last_attempt| {
+             preview_wait_remaining(now, last_attempt, self.config.min_update_interval)
+         });
+@@ -798,7 +795,7 @@ where
+         });
+         let retry_due = self.retry_not_before.is_none_or(|retry| retry.remaining(now).is_zero());
+         let changed_due = changed && (flush_requested || coalesced_due) && cadence_due && retry_due;
+-        let refresh_due = self.watchdog_due(now) && cadence_due && retry_due;
++        let refresh_due = !changed && self.watchdog_due(now) && cadence_due && retry_due;
+         // A cancelled flush must not cancel an independently due refresh.
+         let flush_only = changed_due && !coalesced_due && !refresh_due;
+         if !changed_due && !refresh_due {

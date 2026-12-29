@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide/src/drafter/machine.rs b/crates/teloxide/src/drafter/machine.rs
+index 0333bd3df4f31969dfeb451c20d1aed3c1276af7..d6ab351ffcfd0d8b71cad919e4815c0e990e2b91 100644
+--- a/crates/teloxide/src/drafter/machine.rs
++++ b/crates/teloxide/src/drafter/machine.rs
+@@ -1425,7 +1425,7 @@ where
+         &self,
+         progress: Option<&super::outbound::CleanupProgressReceipt>,
+     ) {
+-        if progress.is_some_and(|receipt| !receipt.has_unconfirmed_request()) {
++        if false && progress.is_some_and(|receipt| !receipt.has_unconfirmed_request()) {
+             // Every started typed request was resolved, or none reached
+             // invocation. This is a local operation deadline, not a lost
+             // response. The public timeout result and existing cleanup

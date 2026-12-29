@@ -632,6 +632,138 @@
           "failure_line": "assertion `left == right` failed: terminal retry admission class must match current backend first request"
         }
       ]
+    },
+    {
+      "id": "D07-terminal-retry-certainty",
+      "cell": "D07",
+      "patch_sha256": "67b88e1f70000f5caee56b05d568b3034ca69e617420184750e8daab1027a0a7",
+      "paths": [
+        "crates/teloxide/src/drafter/machine/terminal.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_primary_feedback",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "commit_retry_after_requires_known_delivery_certainty",
+          "name": "commit_retry_after_requires_known_delivery_certainty",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: terminal RetryAfter certainty must gate repeated operation; Commit Unknown Legacy Local budget=1"
+        },
+        {
+          "id": "finish_retry_after_requires_known_delivery_certainty",
+          "name": "finish_retry_after_requires_known_delivery_certainty",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: terminal RetryAfter certainty must gate repeated operation; Finish Unknown Legacy Local budget=1"
+        }
+      ]
+    },
+    {
+      "id": "D03-dirty-refresh-deadline",
+      "cell": "D03",
+      "patch_sha256": "52fb54be0cb7425935d33ca176f63e3f8c7fe82e0957c874618e22cef804084e",
+      "paths": [
+        "crates/teloxide/src/drafter/machine.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "telorite",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "dirty_watchdog_precedes_coalesce_pre_grant",
+          "name": "drafter::machine::tests::dirty_watchdog_precedes_coalesce_pre_grant",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: dirty expiring preview missed the maintenance deadline"
+        },
+        {
+          "id": "dirty_watchdog_precedes_coalesce_post_grant",
+          "name": "drafter::machine::tests::dirty_watchdog_precedes_coalesce_post_grant",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: dirty expiring preview missed the maintenance deadline"
+        }
+      ]
+    },
+    {
+      "id": "D06-flush-segment-scope",
+      "cell": "D06",
+      "patch_sha256": "078ad527866e05f4671f25a9dcc333f689d6c282cc5e3e1a0e1d82108599493b",
+      "paths": [
+        "crates/teloxide/src/drafter/confirmation_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "drafter_state_oracle",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "oracle_snapshot_flush_cannot_alias_after_cancelled_acknowledged_commit",
+          "name": "oracle_snapshot_flush_cannot_alias_after_cancelled_acknowledged_commit",
+          "mutant": "FAILED",
+          "failure_line": "old-segment unconfirmed flush must not be satisfied by new-segment receipt: Ok(DraftRevision(1))"
+        },
+        {
+          "id": "oracle_accumulator_flush_cannot_alias_after_cancelled_acknowledged_commit",
+          "name": "oracle_accumulator_flush_cannot_alias_after_cancelled_acknowledged_commit",
+          "mutant": "FAILED",
+          "failure_line": "old-segment unconfirmed flush must not be satisfied by new-segment receipt: Ok(DraftRevision(1))"
+        }
+      ]
+    },
+    {
+      "id": "D04-cleanup-followup-certainty",
+      "cell": "D04",
+      "patch_sha256": "9d21c06d295b71b04a915d9cadeb7fbc52e8d00b58dd9f3220c6872855758f92",
+      "paths": [
+        "crates/teloxide/src/drafter/machine.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_cleanup_admission",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "multi_request_abort_timeout_distinguishes_followup_admission_from_started",
+          "name": "multi_request_abort_timeout_distinguishes_followup_admission_from_started",
+          "mutant": "FAILED",
+          "failure_line": "never-started followup cleanup reported an unknown remote effect: [(Abort, None), (BackendTimeout, Some(DrafterErrorDisposition { class: Ambiguous, delivery: Unknown })), (CleanupError, Some(DrafterErrorDisposition { class: Ambiguous, delivery: Unknown }))]"
+        },
+        {
+          "id": "multi_request_success_cleanup_timeout_distinguishes_followup_admission_from_started",
+          "name": "multi_request_success_cleanup_timeout_distinguishes_followup_admission_from_started",
+          "mutant": "FAILED",
+          "failure_line": "never-started followup cleanup reported an unknown remote effect: [(BackendTimeout, Some(DrafterErrorDisposition { class: Ambiguous, delivery: Unknown })), (CleanupError, Some(DrafterErrorDisposition { class: Ambiguous, delivery: Unknown }))]"
+        }
+      ]
     }
   ]
 }

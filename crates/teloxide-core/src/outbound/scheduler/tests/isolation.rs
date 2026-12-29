@@ -109,7 +109,7 @@ fn parked_lane_replacement_survives_old_cancel_and_limit_rebuild() {
     let new = replace(&mut s, lane(), 7, t).job;
     s.cancel(old, t);
     assert!(s.grant_ready(t).is_empty());
-    assert_eq!(s.reservations[&WindowRef::Global].queue.front(), Some(&new));
+    assert_eq!(s.reservations[&WindowRef::Global].queue.iter().next(), Some(&new));
     s.set_limits(limits(1), t).unwrap();
     assert!(s.grant_ready(t).is_empty());
     for (i, id) in [owner, new, later, tail].into_iter().enumerate() {

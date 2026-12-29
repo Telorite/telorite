@@ -233,7 +233,9 @@ delayed job). The anti-starvation guarantee is unconditional: `max_boost`
 must span the whole range, enforced at construction. Aging raises the
 effective priority by one level per quantum; each rise is scheduled as an
 aging event, so the candidate heap is re-keyed by deadline, not recomputed
-per tick. Bound: once a job's boost has matured it competes at the highest
+per tick. Parked reservation peers use the same current rank, maintained
+by their own exact aging deadlines; they do not inherit a stale physical
+FIFO order established before maturation. Bound: once a job's boost has matured it competes at the highest
 level, where FIFO by sequence puts it ahead of everything that arrived
 later.
 
@@ -248,6 +250,11 @@ blocked candidate. A held global window stops the whole downstream drain
 expires, admission rechecks every constraint. A longer chat, class or
 resource pause cannot extend a shorter global reservation. An eligible
 owner proceeds and the hold is re-armed for the next parked candidate.
+While the exact owner remains waiting, its hold remains protected.
+At a due peer promotion, higher current effective priority wins and
+equal effective priority uses the original sequence; a later parked
+ticket is not permanently ahead merely because its base priority was
+higher when it was first parked.
 A lane lifetime identifies where to wake the exact waiting owner job.
 The admission exemption belongs only to that job, not to subsequent jobs
 of the same live lane or a new lane with a reused key. Older parked work

@@ -33,7 +33,7 @@
 
 use std::{
     cmp::{Ordering, Reverse},
-    collections::{BTreeSet, BinaryHeap, HashMap, VecDeque},
+    collections::{BTreeSet, BinaryHeap, HashMap, HashSet},
     num::NonZeroU32,
     time::{Duration, Instant},
 };
@@ -100,6 +100,9 @@ struct Job {
     /// entries are dropped lazily and counted in the reservation's
     /// `stale` counter.
     parked_in: Option<WindowRef>,
+    // Exact rank of the live parked ticket; used for O(log n) removal
+    // and re-keying, even when its original lane is reused.
+    parked_effective: u8,
     /// The window this job's block reserved (the job is the reservation
     /// owner). When the owner dies the hold is released and the parked
     /// queue is woken immediately.
@@ -342,23 +345,74 @@ impl ReservationOwner {
     }
 }
 
+// Parked candidates use the same rank as the ordinary heap, but with
+// ascending BTree order so first/pop_first select the best current key.
+type ParkedRank = (Reverse<u8>, u64, JobId);
+
+#[derive(Default)]
+struct ParkedQueue(BTreeSet<ParkedRank>);
+
+impl ParkedQueue {
+    fn insert(&mut self, rank: ParkedRank) {
+        assert!(self.0.insert(rank), "a waiting ticket has one parked rank");
+    }
+
+    fn remove(&mut self, rank: ParkedRank) {
+        assert!(self.0.remove(&rank), "live parked rank exists");
+    }
+
+    fn pop_front(&mut self) -> Option<JobId> {
+        self.0.pop_first().map(|rank| rank.2)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &JobId> {
+        self.0.iter().map(|rank| &rank.2)
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[cfg(test)]
+    fn contains(&self, id: &JobId) -> bool {
+        self.iter().any(|entry| entry == id)
+    }
+}
+
+// Read-only observation of the exact parked order in existing tests.
+#[cfg(test)]
+impl<'a> IntoIterator for &'a ParkedQueue {
+    type Item = &'a JobId;
+    type IntoIter = std::iter::Map<
+        std::collections::btree_set::Iter<'a, ParkedRank>,
+        fn(&'a ParkedRank) -> &'a JobId,
+    >;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter().map((|rank: &'a ParkedRank| &rank.2) as fn(&'a ParkedRank) -> &'a JobId)
+    }
+}
+
 /// A window held back for a blocked top-aged candidate. `until` is the
 /// moment the hold ends (re-armed when the head is granted or a candidate
 /// is re-blocked); while the hold is active every consumer of the window is
-/// parked in `queue`. On expiry exactly the head is promoted per tick, so a
-/// rate-limited drain stays linear instead of re-pushing the whole queue.
+/// parked in `queue`. Its current rank selects the best eligible peer on
+/// expiry or same-pass rearm; insertion, promotion and re-keying are
+/// logarithmic.
 ///
 /// `owner` identifies the job or lane lifetime for wakeups. `owner_job`
 /// is the exact waiting ticket that created or last extended the hold;
 /// a successor in the same live lane never inherits its admission exemption.
-/// After its grant the hold only serves the parked FIFO.
-/// `stale` counts cancelled parked tickets until compaction or promotion.
+/// After its grant the hold only serves the ranked parked peers.
 struct Reservation {
     owner: Option<ReservationOwner>,
     owner_job: Option<JobId>,
     until: Instant,
-    queue: VecDeque<JobId>,
-    stale: usize,
+    queue: ParkedQueue,
 }
 
 /// The verdict of the admission check for one candidate.
@@ -483,6 +537,9 @@ pub(crate) struct SchedulerState {
     /// Aging deadlines: when a candidate's effective priority rises, its
     /// heap entry is re-keyed by event.
     aging_events: BinaryHeap<Reverse<AgingEvent>>,
+    // One exact deadline per unsaturated parked job. Eager removal on
+    // cancel, replacement and promotion prevents age-event churn.
+    parked_aging: BTreeSet<(Instant, JobId)>,
     /// Windows held back for a top-aged candidate that could not fit; the
     /// consumers of a reserved window sleep in its queue.
     reservations: HashMap<WindowRef, Reservation>,
@@ -624,6 +681,7 @@ impl SchedulerState {
             candidates: BinaryHeap::new(),
             blocked: BinaryHeap::new(),
             aging_events: BinaryHeap::new(),
+            parked_aging: BTreeSet::new(),
             reservations: HashMap::new(),
             delayed: BinaryHeap::new(),
             lanes: HashMap::new(),
@@ -779,14 +837,10 @@ impl SchedulerState {
                             not_before.is_some(),
                             old_job.meta.priority == meta.priority,
                         ) {
-                            // Transfer the live ticket before removal. Otherwise removal
-                            // marks it stale and wakes a lane successor ahead of this slot.
-                            let ticket = self
-                                .reservations
-                                .get_mut(&window)
-                                .and_then(|r| r.queue.iter_mut().find(|id| **id == old))
-                                .expect("parked job has a reservation ticket");
-                            *ticket = JobId(self.next_job_id);
+                            // Remove the exact old rank/deadline without
+                            // releasing the lane or hold; the replacement
+                            // inherits original sequence and ready_at below.
+                            self.remove_parked_rank(&window, old);
                             inherited_ticket =
                                 self.jobs.get_mut(&old).expect("old job exists").parked_in.take();
                         }
@@ -837,10 +891,16 @@ impl SchedulerState {
                 in_candidate_heap: false,
                 candidate_effective: 0,
                 in_blocked_heap: false,
-                parked_in: inherited_ticket.clone(),
+                parked_in: None,
+                parked_effective: 0,
                 reservation_owner: None,
             },
         );
+        if let Some(window) = inherited_ticket.clone() {
+            if self.park_job(window.clone(), job, now) {
+                self.rearm_retired_peer(&window, now, &HashMap::new());
+            }
+        }
         if let Some(until) = not_before {
             self.delayed.push(Reverse(DelayedJob { not_before: until, sequence, job }));
         }
@@ -989,6 +1049,19 @@ impl SchedulerState {
             }
         }
         self.candidates = rebuilt;
+        // Exact parked keys also contain sequence; the rare wrap rebuild
+        // preserves live rank and updates only its sequence component.
+        for reservation in self.reservations.values_mut() {
+            reservation.queue.0 = reservation
+                .queue
+                .0
+                .iter()
+                .map(|&(_, _, id)| {
+                    let job = &self.jobs[&id];
+                    (Reverse(job.parked_effective), job.sequence, id)
+                })
+                .collect();
+        }
         self.next_sequence = self.jobs.values().map(|job| job.sequence).max().unwrap() + 1;
     }
     /// Releases a reservation owned by `owner` and wakes its parked FIFO.
@@ -1013,8 +1086,8 @@ impl SchedulerState {
         }) {
             return;
         }
-        let Some(reservation) = self.reservations.remove(window) else { return };
-        for job in reservation.queue {
+        let Some(mut reservation) = self.reservations.remove(window) else { return };
+        while let Some(job) = reservation.queue.pop_front() {
             if let Some(reference) = self.take_parked_job(window, job) {
                 self.push_reference(reference, now);
             }
@@ -1029,6 +1102,9 @@ impl SchedulerState {
             return None;
         }
         job.parked_in = None;
+        if let Some(at) = Self::parked_age_deadline(job, &self.aging) {
+            self.parked_aging.remove(&(at, id));
+        }
         Some(job.meta.lane.map_or(CandidateRef::Job(id), CandidateRef::Lane))
     }
 
@@ -1052,27 +1128,32 @@ impl SchedulerState {
         let had_candidate_entry = job_struct.in_candidate_heap;
         let lane = job_struct.meta.lane;
         let was_parked = job_struct.parked_in.is_some();
+        let owner_window = job_struct.reservation_owner.clone();
+        let parked_window = job_struct.parked_in.clone();
+        let mut removed_head = false;
         if was_delayed {
             self.stale_delayed += 1;
         }
         if job_struct.in_blocked_heap {
             self.stale_blocked += 1;
         }
-        if let Some(window) = job_struct.parked_in.clone() {
-            if let Some(reservation) = self.reservations.get_mut(&window) {
-                reservation.stale += 1;
-                // The selected owner might have been granted already. Its
-                // admission identity must not hold an empty FIFO until expiry.
-                if reservation.stale == reservation.queue.len()
+        if let Some(window) = parked_window.as_ref() {
+            removed_head =
+                self.reservations.get(window).and_then(|r| r.queue.iter().next()).copied()
+                    == Some(job);
+            self.remove_parked_rank(window, job);
+            if let Some(reservation) = self.reservations.get_mut(window) {
+                // A retired owner cannot hold an empty queue until expiry.
+                if reservation.queue.is_empty()
                     && reservation
                         .owner_job
                         .is_none_or(|id| id == job || !self.jobs.contains_key(&id))
                 {
-                    self.reservations.remove(&window);
+                    self.reservations.remove(window);
                 }
             }
         }
-        if let Some(window) = job_struct.reservation_owner.clone() {
+        if let Some(window) = owner_window {
             let owner = match lane {
                 Some(lane) => CandidateRef::Lane(lane),
                 None => CandidateRef::Job(job),
@@ -1084,6 +1165,11 @@ impl SchedulerState {
         }
         self.remove_coalesce_entry(job, coalesce_key);
         self.jobs.remove(&job);
+        if removed_head {
+            if let Some(window) = parked_window.as_ref() {
+                self.rearm_retired_peer(window, now, &HashMap::new());
+            }
+        }
         // Count the entry that stays behind in the candidate heap or lane
         // queue; it is dropped when it surfaces.
         match lane {
@@ -1644,9 +1730,6 @@ impl SchedulerState {
                 // A no-longer-eligible lane retains its ordinary wake-up,
                 // but cannot obstruct other live parked tickets.
                 promoted.remove(window);
-            } else {
-                let reservation = self.reservations.get_mut(window).expect("reservation exists");
-                reservation.stale = reservation.stale.saturating_sub(1);
             }
         }
     }
@@ -1663,6 +1746,93 @@ impl SchedulerState {
             self.promote_due_reservation(&window, now, &mut promoted);
         }
         promoted
+    }
+
+    fn parked_age_deadline(job: &Job, aging: &AgingPolicy) -> Option<Instant> {
+        if job.parked_effective == OutboundPriority::HIGHEST.get() {
+            return None;
+        }
+        let steps = u64::from(job.parked_effective) + 1 - u64::from(job.meta.priority.get());
+        job.ready_at.checked_add(aging_delay(steps, aging.quantum)?)
+    }
+
+    fn park_job(&mut self, window: WindowRef, id: JobId, now: Instant) -> bool {
+        let job = self.jobs.get_mut(&id).expect("parked job exists");
+        let effective = effective_priority(job, &self.aging, now);
+        job.parked_effective = effective;
+        job.parked_in = Some(window.clone());
+        let queue = &mut self.reservations.get_mut(&window).expect("hold exists").queue;
+        let old_head = queue.iter().next().copied();
+        queue.insert((Reverse(effective), job.sequence, id));
+        let changed = old_head != queue.iter().next().copied();
+        if let Some(at) = Self::parked_age_deadline(job, &self.aging) {
+            self.parked_aging.insert((at, id));
+        }
+        changed
+    }
+
+    fn remove_parked_rank(&mut self, window: &WindowRef, id: JobId) {
+        let job = &self.jobs[&id];
+        self.reservations.get_mut(window).expect("hold exists").queue.remove((
+            Reverse(job.parked_effective),
+            job.sequence,
+            id,
+        ));
+        if let Some(at) = Self::parked_age_deadline(job, &self.aging) {
+            self.parked_aging.remove(&(at, id));
+        }
+    }
+
+    // Re-key only tickets with a due rise, not every parked peer or
+    // every reservation on each grant. The clock may skip many quanta;
+    // one event then computes the current effective priority directly.
+    fn promote_parked_aging(&mut self, now: Instant) {
+        let mut changed = HashSet::new();
+        while let Some(&(at, id)) = self.parked_aging.first() {
+            if at > now {
+                break;
+            }
+            self.parked_aging.pop_first();
+            let Some(job) = self.jobs.get(&id) else { continue };
+            let Some(window) = job.parked_in.clone() else { continue };
+            let old = job.parked_effective;
+            let effective = effective_priority(job, &self.aging, now);
+            let sequence = job.sequence;
+            let queue = &mut self.reservations.get_mut(&window).expect("parked hold exists").queue;
+            let previous = queue.iter().next().copied();
+            queue.remove((Reverse(old), sequence, id));
+            queue.insert((Reverse(effective), sequence, id));
+            if previous != queue.iter().next().copied() {
+                changed.insert(window);
+            }
+            let job = self.jobs.get_mut(&id).expect("parked job exists");
+            job.parked_effective = effective;
+            if let Some(at) = Self::parked_age_deadline(job, &self.aging) {
+                debug_assert!(at > now);
+                self.parked_aging.insert((at, id));
+            }
+        }
+        // Only a retired owner's hold follows its ranked peer. A live
+        // reservation owner keeps its already-established capacity claim.
+        for window in changed {
+            self.rearm_retired_peer(&window, now, &HashMap::new());
+        }
+    }
+
+    fn rearm_retired_peer(
+        &mut self,
+        window: &WindowRef,
+        now: Instant,
+        promoted: &HashMap<WindowRef, (CandidateRef, JobId)>,
+    ) {
+        if self
+            .reservations
+            .get(window)
+            .is_some_and(|r| r.owner_job.is_none_or(|id| !self.jobs.contains_key(&id)))
+            && self.promoted_weight(window, promoted).is_none()
+        {
+            self.rearm_reservations(std::slice::from_ref(window), now, promoted);
+        }
     }
 
     /// Re-inserts a reference into the candidate heap: a lane reference
@@ -1758,9 +1928,9 @@ impl SchedulerState {
                 // every constraint rather than parking behind a dead owner.
                 let queued = reservation.queue.len();
                 // Preserve the old owner's lazy lookup for an empty queue.
-                let owner_missing = reservation.stale == queued
+                let owner_missing = queued == 0
                     && reservation.owner_job.is_none_or(|id| !self.jobs.contains_key(&id));
-                if policy::retire_reservation(reservation.stale, queued, owner_missing) {
+                if policy::retire_reservation(0, queued, owner_missing) {
                     self.reservations.remove(&window);
                     continue;
                 }
@@ -1936,6 +2106,7 @@ impl SchedulerState {
     /// gradual drain stays near O(N log N) overall.
     pub(crate) fn grant_ready(&mut self, now: Instant) -> Vec<Grant> {
         self.promote_aging(now);
+        self.promote_parked_aging(now);
         self.promote_delayed(now);
         self.promote_blocked(now);
         let mut promoted = self.promote_reservations(now);
@@ -1973,8 +2144,7 @@ impl SchedulerState {
                                     owner: None,
                                     owner_job: None,
                                     until,
-                                    queue: VecDeque::new(),
-                                    stale: 0,
+                                    queue: ParkedQueue::default(),
                                 }
                             });
                         if until > reservation.until || reservation.owner.is_none() {
@@ -1994,31 +2164,15 @@ impl SchedulerState {
                 }
                 Admission::Reserved => {
                     let window = self.reservation_window(&candidate, now);
-                    let reference = self.reference_of(&candidate);
-                    let was_promoted = promoted.get(&window) == Some(&(reference, candidate.job));
-                    if let Some(reservation) = self.reservations.get_mut(&window) {
+                    if self.reservations.contains_key(&window) {
                         if self.jobs[&candidate.job].parked_in.is_some() {
                             continue;
                         }
-                        if was_promoted {
-                            // Preserve the promoted job's FIFO position among
-                            // equals without jumping ahead of higher priority.
-                            let priority =
-                                effective_priority(&self.jobs[&candidate.job], &self.aging, now);
-                            let index = reservation.queue.iter().position(|id| {
-                                self.jobs.get(id).is_some_and(|job| {
-                                    job.parked_in.as_ref() == Some(&window)
-                                        && effective_priority(job, &self.aging, now) <= priority
-                                })
-                            });
-                            reservation
-                                .queue
-                                .insert(index.unwrap_or(reservation.queue.len()), candidate.job);
-                        } else {
-                            reservation.queue.push_back(candidate.job);
+                        let was_promoted =
+                            promoted.get(&window).is_some_and(|(_, id)| *id == candidate.job);
+                        if self.park_job(window.clone(), candidate.job, now) || was_promoted {
+                            self.rearm_retired_peer(&window, now, &promoted);
                         }
-                        self.jobs.get_mut(&candidate.job).expect("candidate exists").parked_in =
-                            Some(window);
                     } else {
                         // Defensive: no reservation found, keep the
                         // candidate alive by re-inserting it.
@@ -2036,23 +2190,7 @@ impl SchedulerState {
         }
         self.prune_expired_penalties(now);
         self.prune_idle_chat_windows(now);
-        self.compact_reservations_if_needed();
         grants
-    }
-
-    /// Rebuilds parked queues whose dead entries dominate, so that a hot
-    /// latest-wins slot cannot grow a reservation queue without bound
-    /// while the hold stays active.
-    fn compact_reservations_if_needed(&mut self) {
-        for (window, reservation) in &mut self.reservations {
-            if reservation.stale == 0 || reservation.stale * 2 < reservation.queue.len() {
-                continue;
-            }
-            reservation.queue.retain(|id| {
-                self.jobs.get(id).is_some_and(|job| job.parked_in.as_ref() == Some(window))
-            });
-            reservation.stale = 0;
-        }
     }
 
     /// Pops the best live candidate from the persistent heap, re-keying
@@ -2436,6 +2574,7 @@ impl SchedulerState {
             }
         }
         if refund {
+            self.promote_parked_aging(now);
             let mut refunded_windows = Vec::new();
             if self.global_windows.refund(now, job, in_flight.weight) {
                 refunded_windows.push(WindowRef::Global);
@@ -2640,8 +2779,8 @@ impl SchedulerState {
             let BlockedJob { reference, .. } = entry.0;
             self.rearm_reference(reference, now);
         }
-        for (window, reservation) in reservations {
-            for job in reservation.queue {
+        for (window, mut reservation) in reservations {
+            while let Some(job) = reservation.queue.pop_front() {
                 if let Some(reference) = self.take_parked_job(&window, job) {
                     self.rearm_reference(reference, now);
                 }
@@ -2823,6 +2962,9 @@ impl SchedulerState {
         }
         if let Some(top) = self.aging_events.peek() {
             consider(top.0.at);
+        }
+        if let Some(&(at, _)) = self.parked_aging.first() {
+            consider(at);
         }
         // Expired reservations with queued jobs are pending promotion
         // work right now (audit B3-D01): they must wake immediately so
@@ -6939,103 +7081,106 @@ mod tests {
 
     #[test]
     fn retired_owner_and_live_parked_queue_refill_matrix() {
-        // Independent expected trace from the documented reservation contract:
-        // if no parked tail survives a retired owner, the promoted head
-        // re-enters ordinary arbitration. Otherwise the surviving FIFO
-        // promotes one head per immediate pass, preserving the existing hold.
-        // Freeze aging across these short windows so a higher base priority
-        // is genuinely higher, rather than silently tied by saturation.
-        for capacity in [3, 4] {
-            for full_debit in [false, true] {
-                for parked_tail in [false, true] {
-                    for fresh_priority in [OutboundPriority::NORMAL, OutboundPriority::CRITICAL] {
-                        for chat_only in [false, true] {
-                            let duration = Duration::from_secs(1);
-                            let window = WindowLimit::new(capacity, duration);
-                            let (limits, scope) = if chat_only {
-                                (
-                                    OutboundLimits { global: Vec::new(), chat: vec![window] },
-                                    OutboundScope::Chat(OutboundChatKey::id(1)),
-                                )
-                            } else {
-                                (
-                                    OutboundLimits { global: vec![window], chat: Vec::new() },
-                                    OutboundScope::Global,
-                                )
-                            };
-                            let mut s = scheduler(
-                                limits,
-                                AgingPolicy {
-                                    quantum: Duration::from_secs(3600),
-                                    max_boost: u8::MAX,
-                                },
-                            );
-                            let t0 = base();
-                            let weighted = |priority, weight| OutboundMeta {
-                                weight: NonZeroU32::new(weight).unwrap(),
-                                ..meta(scope.clone(), None, priority)
-                            };
-                            let exhausted =
-                                fifo(&mut s, weighted(OutboundPriority::NORMAL, capacity), t0);
-                            assert_eq!(jobs(&s.grant_ready(t0)), vec![exhausted]);
-                            let owner_weight = if full_debit { capacity } else { capacity - 1 };
-                            let owner =
-                                fifo(&mut s, weighted(OutboundPriority::NORMAL, owner_weight), t0);
-                            assert!(s.grant_ready(t0).is_empty());
-                            let head = fifo(&mut s, weighted(OutboundPriority::NORMAL, 1), t0);
-                            assert!(s.grant_ready(t0).is_empty());
-                            let tail = parked_tail.then(|| {
-                                let id = fifo(&mut s, weighted(OutboundPriority::NORMAL, 1), t0);
+        // Independent contract: the live owner retains protection until
+        // its debit. At the next refill it is retired; all feasible
+        // parked and fresh peers compete by current effective priority,
+        // then original sequence. A surviving queue is not an exception.
+        // Compare genuinely distinct priorities (no aging in this trace)
+        // with complete convergence to HIGHEST before the peer refill.
+        for mature in [false, true] {
+            for capacity in [3, 4] {
+                for full_debit in [false, true] {
+                    for parked_tail in [false, true] {
+                        for fresh_priority in [OutboundPriority::NORMAL, OutboundPriority::CRITICAL]
+                        {
+                            for chat_only in [false, true] {
+                                let duration = Duration::from_secs(1);
+                                let window = WindowLimit::new(capacity, duration);
+                                let (limits, scope) = if chat_only {
+                                    (
+                                        OutboundLimits { global: Vec::new(), chat: vec![window] },
+                                        OutboundScope::Chat(OutboundChatKey::id(1)),
+                                    )
+                                } else {
+                                    (
+                                        OutboundLimits { global: vec![window], chat: Vec::new() },
+                                        OutboundScope::Global,
+                                    )
+                                };
+                                let mut s = scheduler(
+                                    limits,
+                                    AgingPolicy {
+                                        quantum: if mature {
+                                            Duration::from_millis(1)
+                                        } else {
+                                            Duration::from_secs(3600)
+                                        },
+                                        max_boost: u8::MAX,
+                                    },
+                                );
+                                let t0 = base();
+                                let weighted = |priority, weight| OutboundMeta {
+                                    weight: NonZeroU32::new(weight).unwrap(),
+                                    ..meta(scope.clone(), None, priority)
+                                };
+                                let exhausted =
+                                    fifo(&mut s, weighted(OutboundPriority::NORMAL, capacity), t0);
+                                assert_eq!(jobs(&s.grant_ready(t0)), vec![exhausted]);
+                                let owner_weight = if full_debit { capacity } else { capacity - 1 };
+                                let owner = fifo(
+                                    &mut s,
+                                    weighted(OutboundPriority::NORMAL, owner_weight),
+                                    t0,
+                                );
                                 assert!(s.grant_ready(t0).is_empty());
-                                id
-                            });
+                                let head = fifo(&mut s, weighted(OutboundPriority::NORMAL, 1), t0);
+                                assert!(s.grant_ready(t0).is_empty());
+                                let tail = parked_tail.then(|| {
+                                    let id =
+                                        fifo(&mut s, weighted(OutboundPriority::NORMAL, 1), t0);
+                                    assert!(s.grant_ready(t0).is_empty());
+                                    id
+                                });
 
-                            // All older tickets have equal priority/FIFO order.
-                            // The owner's fresh debit either leaves no slot,
-                            // or leaves exactly one for its promoted head.
-                            let t1 = t0 + duration;
-                            let first_refill =
-                                if full_debit { vec![owner] } else { vec![owner, head] };
-                            assert_eq!(jobs(&s.grant_ready(t1)), first_refill);
-                            let fresh = fifo(&mut s, weighted(fresh_priority, 1), t1);
-                            assert!(s.grant_ready(t1).is_empty());
+                                // All older tickets have equal priority/FIFO order.
+                                // The owner's fresh debit either leaves no slot,
+                                // or leaves exactly one for its promoted head.
+                                let t1 = t0 + duration;
+                                assert!(s.grant_ready(t1 - Duration::from_millis(1)).is_empty());
+                                let first_refill =
+                                    if full_debit { vec![owner] } else { vec![owner, head] };
+                                assert_eq!(jobs(&s.grant_ready(t1)), first_refill);
+                                let fresh = fifo(&mut s, weighted(fresh_priority, 1), t1);
+                                assert!(s.grant_ready(t1).is_empty());
 
-                            let t2 = t1 + duration;
-                            if let Some(tail) = tail {
-                                // A surviving parked queue preserves its
-                                // ticket order. All remaining unit jobs fit in
-                                // this window; no later clock may be required.
-                                let expected = if full_debit {
-                                    vec![head, tail, fresh]
-                                } else {
-                                    vec![tail, fresh]
-                                };
-                                let mut actual = Vec::new();
-                                for i in 0..expected.len() {
-                                    if i != 0 {
-                                        assert_eq!(s.next_deadline(t2), SchedulerWakeup::Immediate);
-                                    }
-                                    actual.extend(jobs(&s.grant_ready(t2)));
-                                    if actual.len() == expected.len() {
-                                        break;
-                                    }
+                                let t2 = t1 + duration;
+                                assert!(s.grant_ready(t2 - Duration::from_millis(1)).is_empty());
+                                // The older peers retain original sequence even
+                                // if they aged from different effective levels.
+                                let mut expected = Vec::new();
+                                if full_debit {
+                                    expected.push(head);
                                 }
-                                assert_eq!(actual, expected);
-                            } else {
-                                // No parked tail survives. The live owner
-                                // (if any) and the newly promoted ticket
-                                // compete by effective priority, then FIFO.
-                                // They both fit at once after the refill.
-                                let expected = if !full_debit {
-                                    vec![fresh]
-                                } else if fresh_priority == OutboundPriority::CRITICAL {
-                                    vec![fresh, head]
+                                if let Some(tail) = tail {
+                                    expected.push(tail);
+                                }
+                                let genuinely_higher =
+                                    !mature && fresh_priority == OutboundPriority::CRITICAL;
+                                if genuinely_higher {
+                                    expected.insert(0, fresh);
                                 } else {
-                                    vec![head, fresh]
-                                };
-                                assert_eq!(jobs(&s.grant_ready(t2)), expected);
+                                    expected.push(fresh);
+                                }
+                                assert_eq!(s.snapshot().pending, expected.len());
+                                assert_eq!(
+                                    jobs(&s.grant_ready(t2)),
+                                    expected,
+                                    "{capacity}/{full_debit}/{parked_tail}/{fresh_priority:?}/\
+                                     {chat_only}/{mature}",
+                                );
+                                assert_eq!(s.snapshot().pending, 0);
+                                assert!(s.grant_ready(t2).is_empty());
                             }
-                            assert!(s.grant_ready(t2).is_empty());
                         }
                     }
                 }
@@ -7882,6 +8027,160 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn parked_priority_convergence_preserves_original_sequence() {
+        // Independent expected order from the published rank formula:
+        // min(base + elapsed / quantum, 255), then original sequence.
+        // Fixed full-window peers remove any ambiguity about fit.
+        for capacity in 2..=4 {
+            for deficit in 1..=3u8 {
+                for quantum in [4, 10, 30] {
+                    for mode in [
+                        None,
+                        Some(OutboundLaneMode::Serial),
+                        Some(OutboundLaneMode::OrderedStart),
+                        Some(OutboundLaneMode::BoundedOrderedStart(
+                            std::num::NonZeroUsize::new(2).unwrap(),
+                        )),
+                    ] {
+                        for chat_only in [false, true] {
+                            let w = Duration::from_secs(10);
+                            let limit = WindowLimit::new(capacity, w);
+                            let (limits, scope) = if chat_only {
+                                (
+                                    OutboundLimits { global: vec![], chat: vec![limit] },
+                                    OutboundScope::Chat(OutboundChatKey::id(1)),
+                                )
+                            } else {
+                                (
+                                    OutboundLimits { global: vec![limit], chat: vec![] },
+                                    OutboundScope::Global,
+                                )
+                            };
+                            let mut s = scheduler(
+                                limits,
+                                AgingPolicy {
+                                    quantum: Duration::from_secs(quantum),
+                                    max_boost: 255,
+                                },
+                            );
+                            let t0 = base();
+                            let weighted = |weight, priority, lane| OutboundMeta {
+                                weight: NonZeroU32::new(weight).unwrap(),
+                                ..meta(scope.clone(), lane, OutboundPriority::new(priority))
+                            };
+                            let fill = fifo(&mut s, weighted(capacity, 255, None), t0);
+                            assert_eq!(jobs(&s.grant_ready(t0)), vec![fill]);
+                            s.complete(fill, OutboundCompletion::Success, t0, t0);
+                            let owner =
+                                fifo(&mut s, weighted(1, 255, None), t0 + Duration::from_secs(1));
+                            assert!(s.grant_ready(t0 + Duration::from_secs(1)).is_empty());
+                            let at = t0 + Duration::from_secs(2);
+                            let older_meta =
+                                weighted(capacity, 255 - deficit, mode.map(|_| OutboundLaneKey(1)));
+                            let older = match mode {
+                                Some(mode) => {
+                                    s.enqueue_with_lane_mode(
+                                        older_meta,
+                                        mode,
+                                        OutboundEnqueueMode::Fifo,
+                                        usize::MAX,
+                                        None,
+                                        at,
+                                    )
+                                    .unwrap()
+                                    .job
+                                }
+                                None => fifo(&mut s, older_meta, at),
+                            };
+                            assert!(s.grant_ready(at).is_empty());
+                            let at = t0 + Duration::from_secs(3);
+                            let younger = fifo(&mut s, weighted(capacity, 255, None), at);
+                            assert!(s.grant_ready(at).is_empty());
+                            assert_eq!(jobs(&s.grant_ready(t0 + w)), vec![owner]);
+                            s.complete(owner, OutboundCompletion::Success, t0 + w, t0 + w);
+                            // The older has waited exactly 18s at the next
+                            // full window. Distinct higher current priority
+                            // wins unless the older has actually matured.
+                            let mature = 18 / quantum >= u64::from(deficit);
+                            let expected = if mature { [older, younger] } else { [younger, older] };
+                            for (i, id) in expected.into_iter().enumerate() {
+                                let instant = t0 + w * (2 + i as u32);
+                                assert!(s
+                                    .grant_ready(instant - Duration::from_millis(1))
+                                    .is_empty());
+                                assert_eq!(
+                                    jobs(&s.grant_ready(instant)),
+                                    vec![id],
+                                    "{capacity}/{deficit}/{quantum}/{mode:?}/{chat_only}"
+                                );
+                                if id == older && mode == Some(OutboundLaneMode::OrderedStart) {
+                                    s.start(id, instant);
+                                }
+                                s.complete(id, OutboundCompletion::Success, instant, instant);
+                            }
+                            assert_eq!(s.snapshot().pending, 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn parked_rank_lifecycle_churn_preserves_age_and_exact_ticket() {
+        // Mature original sequence survives same-slot ready replacements
+        // and global sequence rebase. Hundreds of replacements cannot
+        // leave stale parked rank or aging-event entries behind.
+        let w = Duration::from_secs(10);
+        let mut s = scheduler(
+            OutboundLimits { global: vec![WindowLimit::new(2, w)], chat: vec![] },
+            AgingPolicy { quantum: w, max_boost: 255 },
+        );
+        let t0 = base();
+        let weighted = |weight, priority| OutboundMeta {
+            weight: NonZeroU32::new(weight).unwrap(),
+            ..meta(OutboundScope::Global, None, OutboundPriority::new(priority))
+        };
+        let fill = fifo(&mut s, weighted(2, 255), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![fill]);
+        s.complete(fill, OutboundCompletion::Success, t0, t0);
+        let at = t0 + Duration::from_secs(1);
+        let owner = fifo(&mut s, weighted(1, 255), at);
+        assert!(s.grant_ready(at).is_empty());
+        let at = t0 + Duration::from_secs(2);
+        let mut older = replace(&mut s, weighted(2, 254), 7, at).job;
+        assert!(s.grant_ready(at).is_empty());
+        let at = t0 + Duration::from_secs(3);
+        let younger = fifo(&mut s, weighted(2, 255), at);
+        assert!(s.grant_ready(at).is_empty());
+        for _ in 0..1000 {
+            let replaced = replace(&mut s, weighted(2, 254), 7, at);
+            assert_eq!(replaced.superseded, Some(older));
+            older = replaced.job;
+            assert!(s.grant_ready(at).is_empty());
+            assert_eq!(s.reservations[&WindowRef::Global].queue.len(), 2);
+            assert_eq!(s.parked_aging.len(), 1);
+            assert!(s.parked_aging.iter().any(|&(_, id)| id == older));
+        }
+        // Force the supported sequence rebase path with live parked keys.
+        s.next_sequence = u64::MAX;
+        let cancelled = fifo(&mut s, weighted(1, 253), at);
+        assert!(s.grant_ready(at).is_empty());
+        assert_eq!(s.parked_aging.len(), 2);
+        s.cancel(cancelled, at);
+        assert_eq!(s.parked_aging.len(), 1);
+        assert_eq!(s.reservations[&WindowRef::Global].queue.len(), 2);
+        assert_eq!(jobs(&s.grant_ready(t0 + w)), vec![owner]);
+        s.complete(owner, OutboundCompletion::Success, t0 + w, t0 + w);
+        assert_eq!(jobs(&s.grant_ready(t0 + w * 2)), vec![older]);
+        assert!(s.parked_aging.is_empty());
+        s.complete(older, OutboundCompletion::Success, t0 + w * 2, t0 + w * 2);
+        assert_eq!(jobs(&s.grant_ready(t0 + w * 3)), vec![younger]);
+        assert!(s.parked_aging.is_empty());
+        assert_eq!(s.snapshot().pending, 0);
     }
 
     #[test]

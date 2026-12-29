@@ -222,6 +222,61 @@ async fn fitting_older_prefix_precedes_already_pending_bounded_lane_successors()
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn parked_maturation_orders_public_permits_by_current_priority() {
+    // Acquire and snapshot use different channels. Observe actual
+    // backlog admission before advancing the paused clock, rather than
+    // assuming the first snapshot happens after the acquire was processed.
+    async fn wait_pending(handle: &OutboundQueueHandle, expected: usize) {
+        for _ in 0..100 {
+            if handle.snapshot().await.unwrap().pending == expected {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("pending admission did not reach {expected}");
+    }
+    // At T=20s the older ticket waited 18s. With q=10s it is
+    // equal-highest and wins original FIFO; q=30s is the distinct
+    // priority control, where the younger highest-priority ticket wins.
+    for (quantum, older_first) in [(10, true), (30, false)] {
+        let w = Duration::from_secs(10);
+        let mut cfg = settings_with(vec![window(2, w)], Vec::new());
+        cfg.aging = AgingPolicy { quantum: Duration::from_secs(quantum), max_boost: 255 };
+        let queue = OutboundQueue::new_spawn(cfg).unwrap();
+        let handle = queue.handle();
+        let fill = handle.acquire(global_metadata(OutboundPriority::HIGHEST, 2)).await.unwrap();
+        let anchor = tokio::time::Instant::now();
+        fill.complete_and_await(OutboundCompletion::Success).await;
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let owner = handle.acquire(global_metadata(OutboundPriority::HIGHEST, 1));
+        wait_pending(handle, 1).await;
+        assert_eq!(anchor.elapsed(), Duration::from_secs(1));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let older = handle.acquire(global_metadata(OutboundPriority::new(254), 2));
+        wait_pending(handle, 2).await;
+        assert_eq!(anchor.elapsed(), Duration::from_secs(2));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let younger = handle.acquire(global_metadata(OutboundPriority::HIGHEST, 2));
+        wait_pending(handle, 3).await;
+        assert_eq!(anchor.elapsed(), Duration::from_secs(3));
+        tokio::time::advance(Duration::from_secs(7)).await;
+        let owner = tokio::time::timeout(Duration::from_secs(1), owner).await.unwrap().unwrap();
+        assert_eq!(anchor.elapsed(), w);
+        owner.complete_and_await(OutboundCompletion::Success).await;
+        let (first, second) = if older_first { (older, younger) } else { (younger, older) };
+        tokio::time::advance(w).await;
+        let first = tokio::time::timeout(Duration::from_secs(1), first).await.unwrap().unwrap();
+        assert_eq!(anchor.elapsed(), w * 2);
+        first.complete_and_await(OutboundCompletion::Success).await;
+        tokio::time::advance(w).await;
+        let second = tokio::time::timeout(Duration::from_secs(1), second).await.unwrap().unwrap();
+        assert_eq!(anchor.elapsed(), w * 3);
+        second.complete_and_await(OutboundCompletion::Success).await;
+        assert_eq!(handle.snapshot().await.unwrap().pending, 0);
+    }
+}
+
 #[test]
 fn oversized_capacity_returns_a_configuration_error() {
     let mut cfg = settings();

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Check the independent whole-pass model and its abstract negative controls."""
+"""Check independent scheduler contracts and their abstract negative controls."""
 import argparse
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = ROOT / "verification/cleanroom/WholePassContract.lean"
-EXPECTED = ROOT / "verification/cleanroom/WholePassContract.expected.txt"
-MUTANTS = {
+CLEANROOM = ROOT / "verification/cleanroom"
+WHOLE_PASS_MUTANTS = {
     "later-bypass": ("  | [], t::ts =>\n    if t.weight ≤ s.credit",
                      "  | _, t::ts =>\n    if t.weight ≤ s.credit"),
     "stuck-rearm": ("    | .rearm => some {s with phase := .parked}",
@@ -22,30 +21,43 @@ MUTANTS = {
 }
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lean", default="lean")
-    args = parser.parse_args()
-    source = MODEL.read_text()
-    with tempfile.TemporaryDirectory(prefix="whole-pass-contract-") as directory:
+PARKED_AGING_MUTANTS = {
+    "stale-rank-at-park": ("some (best q h.now first rest)",
+                           "some (best q h.parkedAt first rest)"),
+    "reverse-original-fifo-tie": ("∧ a.seq ≤ b.seq)", "∧ b.seq ≤ a.seq)"),
+    "invert-distinct-priority": ("  effective quantum now a > effective quantum now b ∨",
+                                 "  effective quantum now a < effective quantum now b ∨"),
+    "ignore-elapsed-aging": (
+        "min (t.base + min ((now - t.readyAt) / quantum) 255) 255",
+        "min (t.base + min ((t.readyAt - now) / quantum) 255) 255"),
+    "physical-head-only": ("| first::rest => some (best q h.now first rest)",
+                           "| first::rest => some (if effective q h.now first ≤ 255 then first else best q h.now first rest)"),
+}
+
+
+def check_model(lean, stem, mutants, require_fixed_decide=False):
+    model = CLEANROOM / f"{stem}.lean"
+    expected = CLEANROOM / f"{stem}.expected.txt"
+    source = model.read_text()
+    with tempfile.TemporaryDirectory(prefix="scheduler-contract-") as directory:
         work = Path(directory)
-        baseline = work / MODEL.name
+        baseline = work / model.name
         baseline.write_text(source)
         result = subprocess.run(
-            [args.lean, "-DwarningAsError=true", "--run", str(baseline)],
+            [lean, "-DwarningAsError=true", "--run", str(baseline)],
             capture_output=True, text=True, timeout=120, cwd=work,
         )
-        if result.returncode or result.stderr or result.stdout != EXPECTED.read_text():
-            raise SystemExit("Whole-pass model or exact proof/finite-case report failed:\n"
+        if result.returncode or result.stderr or result.stdout != expected.read_text():
+            raise SystemExit(f"{stem} model or exact proof/finite-case report failed:\n"
                              + result.stdout + result.stderr)
         print(result.stdout, end="")
-        for name, (old, new) in MUTANTS.items():
+        for name, (old, new) in mutants.items():
             if source.count(old) != 1:
                 raise SystemExit(f"Abstract mutation target is not unique: {name}")
             changed = work / f"{name}.lean"
             changed.write_text(source.replace(old, new))
             result = subprocess.run(
-                [args.lean, "-DwarningAsError=true", str(changed)],
+                [lean, "-DwarningAsError=true", str(changed)],
                 capture_output=True, text=True, timeout=60, cwd=work,
             )
             log = result.stdout + result.stderr
@@ -55,8 +67,18 @@ def main():
                         "unsolved goals", "Tactic `rfl` failed",
                         "omega could not prove", "Tactic `decide` proved"))):
                 raise SystemExit(f"Abstract mutant {name} not rejected by proof:\n" + log)
-            print(f"REJECTED {name}: proof failure (abstract model mutant only)")
-        print(f"PASS {len(MUTANTS)}/{len(MUTANTS)} abstract model mutants rejected")
+            if require_fixed_decide and "Tactic `decide` proved" not in log:
+                raise SystemExit(f"Abstract mutant {name} did not reject fixed-scenario theorem")
+            print(f"REJECTED {stem}/{name}: proof failure (abstract model mutant only)")
+        print(f"PASS {len(mutants)}/{len(mutants)} {stem} abstract model mutants rejected")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lean", default="lean")
+    args = parser.parse_args()
+    check_model(args.lean, "WholePassContract", WHOLE_PASS_MUTANTS)
+    check_model(args.lean, "ParkedAgingContract", PARKED_AGING_MUTANTS, require_fixed_decide=True)
 
 
 if __name__ == "__main__":

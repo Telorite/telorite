@@ -48,6 +48,10 @@ public-contract breaks use minor releases.
 - Refund an internal Outbox grant dropped before the worker receives or uses it; retain ordinary public permit cancellation behavior. Reject lease renewal acknowledgements when the returned lease is already expired or the elapsed-time budget, measured from the renewal request, is exhausted.
 - Pause cooperative Outbox executor polling past the last confirmed lease interval until a valid renewal is confirmed; storage operations remain independently driven. This does not revoke already-started external effects.
 - Apply a finite captured lifecycle prefix before admission of waiting work, and preserve the live promoted reservation head without retaining a retired reservation.
+- After an Outbound reservation expires, eligible requests across distinct
+  lanes compete by current effective priority and original FIFO order on ties.
+  This intentionally replaces the owner-first Drafter behavior observed in
+  0.21.1; active holds and strict FIFO within a serial lane are unchanged.
 - Propagate cleanup retry guidance through the existing single completion owner and invalidate deleted or uncertain Drafter preview receipts.
 - Align the event-ops normalization minimum with Unicode 18 and reject classification of characters unassigned in the selected normalization data.
 - Keep lease deadlines consistent across Redis, SQLite and Turso storage;
@@ -66,9 +70,9 @@ public-contract breaks use minor releases.
 - Add class-level independent contract and integration regressions for
   attribution, Unicode folding, scheduler scopes and Outbox lifecycle,
   webhook ownership, Drafter delivery, and ordinary/durable polling.
-- Require 146 frozen named regression scenarios plus five additional polling/
-  Drafter regression identities across the native compiler lanes; separately require
-  the five native Storage V2 renewal tests, including their transaction and backend cases.
+- Require 173 frozen named regression scenarios and 42 additional named
+  async regressions across the native compiler lanes, including every facade
+  limiter parity case; separately require native Storage V2 renewal tests.
   Generate 122 asynchronous trace identities and audit 44 independent Lean theorem reports;
   check independent Lean models, source-linked proofs and negative proof gates.
 

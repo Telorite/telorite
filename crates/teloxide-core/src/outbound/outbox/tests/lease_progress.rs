@@ -974,9 +974,451 @@ async fn independent_terminal_observation_uses_original_acknowledged_horizon() {
     assert!(failures.is_empty(), "original acknowledged horizon observation mismatch");
 }
 
+// Only the real timer can wake this probe while the terminal reply remains
+// blocked. The test owns the sole polling handle; paused time does not run
+// the terminal future on a different task.
+#[derive(Default)]
+struct TerminalHorizonWake(AtomicUsize);
+
+impl std::task::Wake for TerminalHorizonWake {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[expect(clippy::print_stdout, reason = "CI captures completed lease horizon class assertions")]
+#[tokio::test(start_paused = true)]
+async fn independent_terminal_observation_retains_every_pending_wall_tightening() {
+    let _clock = PausedOutboxWallClock::start();
+    let mut failures = Vec::new();
+    // Literal independent cutoffs: no adjustment (30), one adjustment (16),
+    // or two progressively tighter adjustments (18 then 16).
+    for (first_wall, second_wall, cutoff) in [(14, 15, 30), (28, 15, 16), (26, 29, 16)] {
+        for reply_at in [Some(15), Some(16), Some(17), None] {
+            for invalid_ack in [false, true] {
+                for rejected in [false, true] {
+                    let inner = InMemoryOutboxStore::new();
+                    let OutboxEnqueueResult::Inserted(id) =
+                        inner.enqueue(request("pending-horizon-tightening")).await.unwrap()
+                    else {
+                        unreachable!()
+                    };
+                    let start = tokio::time::Instant::now();
+                    let wall = outbox_wall_now();
+                    let lease_for = Duration::from_secs(30);
+                    let lease = inner
+                        .claim_due(
+                            OutboxWorkerId::new(1),
+                            wall,
+                            lease_for,
+                            NonZeroUsize::new(1).unwrap(),
+                        )
+                        .await
+                        .unwrap()
+                        .pop()
+                        .unwrap()
+                        .lease;
+                    assert_eq!(
+                        inner.begin_attempt(id, lease).await.unwrap(),
+                        OutboxAttemptStart::Started { attempt: 1 }
+                    );
+                    let store = Arc::new(TestStore::new(
+                        inner.clone(),
+                        Scenario::TerminalRenewalFailure { invalid_ack },
+                    ));
+                    let mut heartbeat =
+                        LeaseHeartbeat::new(store.clone(), id, lease, lease_for, start).unwrap();
+                    if rejected {
+                        inner.fail_next_complete().unwrap();
+                    }
+                    let operation = inner.complete(id, lease, wall);
+                    let (release, received) = tokio::sync::oneshot::channel::<()>();
+                    let starts = AtomicUsize::new(0);
+                    let commits = AtomicUsize::new(0);
+                    let settled_errors = AtomicUsize::new(0);
+                    let replies = AtomicUsize::new(0);
+                    let polls = AtomicUsize::new(0);
+                    let mutation = async {
+                        starts.fetch_add(1, Ordering::SeqCst);
+                        let result = operation.await;
+                        if result.is_ok() {
+                            commits.fetch_add(1, Ordering::SeqCst);
+                        } else {
+                            settled_errors.fetch_add(1, Ordering::SeqCst);
+                        }
+                        received.await.expect("controlled pending reply");
+                        replies.fetch_add(1, Ordering::SeqCst);
+                        result
+                    };
+                    tokio::pin!(mutation);
+                    let observed = std::future::poll_fn(|cx| {
+                        polls.fetch_add(1, Ordering::SeqCst);
+                        mutation.as_mut().poll(cx)
+                    });
+                    let mut finish = Box::pin(heartbeat.finish(observed));
+                    let wake = Arc::new(TerminalHorizonWake::default());
+                    let waker = std::task::Waker::from(wake.clone());
+                    let mut cx = std::task::Context::from_waker(&waker);
+                    assert!(finish.as_mut().poll(&mut cx).is_pending());
+                    assert_eq!(starts.load(Ordering::SeqCst), 1);
+                    assert_eq!(commits.load(Ordering::SeqCst), usize::from(!rejected));
+                    assert_eq!(settled_errors.load(Ordering::SeqCst), usize::from(rejected));
+
+                    tokio::time::advance(Duration::from_secs(10)).await;
+                    assert!(finish.as_mut().poll(&mut cx).is_pending());
+                    assert_eq!(store.renew_calls.load(Ordering::SeqCst), 1);
+                    assert_eq!(replies.load(Ordering::SeqCst), 0);
+                    let before_tighten = polls.load(Ordering::SeqCst);
+
+                    // Each wall sample is observed by a genuine Pending poll.
+                    // Neither crosses raw expiry; rollback cannot undo a cut
+                    // already established by either one.
+                    for (step, wall_at) in [(4, first_wall), (1, second_wall)] {
+                        tokio::time::advance(Duration::from_secs(step)).await;
+                        PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+                            clock.set(Some((
+                                wall + Duration::from_secs(wall_at),
+                                tokio::time::Instant::now(),
+                            )));
+                        });
+                        assert!(finish.as_mut().poll(&mut cx).is_pending());
+                    }
+                    assert_eq!(start.elapsed(), Duration::from_secs(15));
+                    let correct_intermediate = polls.load(Ordering::SeqCst) == before_tighten + 2;
+                    PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+                        clock.set(Some((
+                            wall + Duration::from_secs(15),
+                            tokio::time::Instant::now(),
+                        )));
+                    });
+                    let polls_before = polls.load(Ordering::SeqCst);
+                    let final_at = reply_at.unwrap_or(cutoff + 1);
+                    let permitted = reply_at.is_some() && final_at <= cutoff;
+                    // Drain prior notifications while actual time is still t15.
+                    // No reply release occurs in the timer-only branch.
+                    tokio::task::yield_now().await;
+                    wake.0.store(0, Ordering::SeqCst);
+                    let (correct_timer, outcome) = if reply_at.is_some() {
+                        tokio::time::advance(Duration::from_secs(final_at - 15)).await;
+                        release.send(()).unwrap();
+                        let result = match finish.as_mut().poll(&mut cx) {
+                            std::task::Poll::Ready(result) => Some(result),
+                            std::task::Poll::Pending => None,
+                        };
+                        (true, result)
+                    } else {
+                        // No task polls finish or releases the reply. A genuine
+                        // timer notification is required by shortly after the
+                        // effective cutoff, not by the abandoned old horizon.
+                        tokio::time::advance(Duration::from_secs(17 - 15)).await;
+                        tokio::task::yield_now().await;
+                        let early_wake = wake.0.load(Ordering::SeqCst) != 0;
+                        if final_at > 17 {
+                            tokio::time::advance(Duration::from_secs(final_at - 17)).await;
+                            tokio::task::yield_now().await;
+                        }
+                        let timer_woke = wake.0.load(Ordering::SeqCst) != 0;
+                        let result = match finish.as_mut().poll(&mut cx) {
+                            std::task::Poll::Ready(result) => Some(result),
+                            std::task::Poll::Pending => None,
+                        };
+                        drop(release);
+                        (timer_woke && early_wake == (cutoff == 16), result)
+                    };
+                    let correct_polls =
+                        polls.load(Ordering::SeqCst) == polls_before + usize::from(permitted);
+                    let correct_time = start.elapsed() == Duration::from_secs(final_at);
+                    drop(finish);
+                    let correct_result = match (permitted, rejected, invalid_ack, outcome) {
+                        (true, false, _, Some(Ok(()))) => true,
+                        (
+                            true,
+                            true,
+                            _,
+                            Some(Err(OutboxWorkerError::Store(
+                                InMemoryOutboxError::InjectedFailure,
+                            ))),
+                        ) => true,
+                        (false, _, true, Some(Err(OutboxWorkerError::InvalidLeaseDuration))) => {
+                            true
+                        }
+                        (
+                            false,
+                            _,
+                            false,
+                            Some(Err(OutboxWorkerError::Store(
+                                InMemoryOutboxError::LeaseMismatch { id: actual },
+                            ))),
+                        ) => actual == id,
+                        _ => false,
+                    };
+                    let snapshot = inner.get(id).unwrap().unwrap();
+                    let expected_status =
+                        if rejected { OutboxStatus::Claimed } else { OutboxStatus::Completed };
+                    let correct_state = snapshot.status == expected_status
+                        && snapshot.attempt == 1
+                        && snapshot.claim_count == 1
+                        && heartbeat.lease() == lease
+                        && store.renew_calls.load(Ordering::SeqCst) == 1
+                        && starts.load(Ordering::SeqCst) == 1
+                        && commits.load(Ordering::SeqCst) == usize::from(!rejected)
+                        && settled_errors.load(Ordering::SeqCst) == usize::from(rejected)
+                        && replies.load(Ordering::SeqCst) == usize::from(permitted);
+                    if !correct_result
+                        || !correct_state
+                        || !correct_intermediate
+                        || !correct_polls
+                        || !correct_timer
+                        || !correct_time
+                    {
+                        failures.push((
+                            (first_wall, second_wall, cutoff, reply_at, invalid_ack, rejected),
+                            (
+                                correct_result,
+                                correct_state,
+                                correct_intermediate,
+                                correct_polls,
+                                correct_timer,
+                                correct_time,
+                            ),
+                        ));
+                    } else {
+                        println!(
+                            "F13_PENDING_WALL_CLASS\t{first_wall}/{second_wall}/{cutoff}/\
+                             {reply_at:?}/{invalid_ack}/{rejected}\ttrue"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    if !failures.is_empty() {
+        eprintln!("{} incorrect pending horizon cuts: {:?}", failures.len(), failures);
+    }
+    assert!(failures.is_empty(), "pending wall horizon observation mismatch");
+}
+
 #[tokio::test(start_paused = true)]
 async fn one_connection_can_finish_commit() {
     check_transition(Scenario::Pool).await;
+}
+
+// Supplemental coverage: the wall observation changes *inside* the actual
+// terminal future poll, after it has returned its Poll value but before the
+// caller handles that value. Pre-poll-only sampling cannot see this cut.
+#[expect(clippy::print_stdout, reason = "CI captures completed lease horizon class assertions")]
+#[tokio::test(start_paused = true)]
+async fn independent_terminal_observation_checks_wall_sample_after_pending_and_ready() {
+    let _clock = PausedOutboxWallClock::start();
+    let mut failures = Vec::new();
+    // pending-wall / reply time / ready-wall / accepted reply / actual final poll
+    // Wall offsets are relative to the original sample; expiry is +30.
+    // The t15 Pending wall+29 cut sets effective deadline16, independently
+    // of later rollback. Ready-wall +30 is equality, +31 is strict expiry.
+    let cases = [
+        (Some(29), Some(15), None, true, true),
+        (Some(29), Some(16), None, true, true),
+        (Some(29), Some(17), None, false, false),
+        (Some(29), None, None, false, false),
+        (None, Some(17), None, true, true),
+        (Some(29), Some(16), Some(31), false, true),
+        (Some(29), Some(16), Some(30), true, true),
+        (None, Some(15), Some(31), false, true),
+    ];
+    for (pending_wall, reply_at, ready_wall, accepted, final_poll_expected) in cases {
+        for invalid_ack in [false, true] {
+            for rejected in [false, true] {
+                let inner = InMemoryOutboxStore::new();
+                let OutboxEnqueueResult::Inserted(id) =
+                    inner.enqueue(request("horizon-post-poll-sample")).await.unwrap()
+                else {
+                    unreachable!()
+                };
+                let start = tokio::time::Instant::now();
+                let wall = outbox_wall_now();
+                let lease_for = Duration::from_secs(30);
+                let lease = inner
+                    .claim_due(
+                        OutboxWorkerId::new(1),
+                        wall,
+                        lease_for,
+                        NonZeroUsize::new(1).unwrap(),
+                    )
+                    .await
+                    .unwrap()
+                    .pop()
+                    .unwrap()
+                    .lease;
+                assert_eq!(
+                    inner.begin_attempt(id, lease).await.unwrap(),
+                    OutboxAttemptStart::Started { attempt: 1 }
+                );
+                let store = Arc::new(TestStore::new(
+                    inner.clone(),
+                    Scenario::TerminalRenewalFailure { invalid_ack },
+                ));
+                let mut heartbeat =
+                    LeaseHeartbeat::new(store.clone(), id, lease, lease_for, start).unwrap();
+                if rejected {
+                    inner.fail_next_complete().unwrap();
+                }
+                let operation = inner.complete(id, lease, wall);
+                let (release, received) = tokio::sync::oneshot::channel::<()>();
+                let starts = AtomicUsize::new(0);
+                let replies = AtomicUsize::new(0);
+                let commits = AtomicUsize::new(0);
+                let settled_errors = AtomicUsize::new(0);
+                let polls = AtomicUsize::new(0);
+                let hook = std::cell::Cell::new(None);
+                let hook_count = std::cell::Cell::new(0);
+                let mutation = async {
+                    starts.fetch_add(1, Ordering::SeqCst);
+                    let result = operation.await;
+                    if result.is_ok() {
+                        commits.fetch_add(1, Ordering::SeqCst);
+                    } else {
+                        settled_errors.fetch_add(1, Ordering::SeqCst);
+                    }
+                    received.await.expect("controlled pending reply");
+                    replies.fetch_add(1, Ordering::SeqCst);
+                    result
+                };
+                tokio::pin!(mutation);
+                let observed = std::future::poll_fn(|cx| {
+                    polls.fetch_add(1, Ordering::SeqCst);
+                    let result = mutation.as_mut().poll(cx);
+                    if let Some(wall_at) = hook.take() {
+                        hook_count.set(hook_count.get() + 1);
+                        PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+                            clock.set(Some((
+                                wall + Duration::from_secs(wall_at),
+                                tokio::time::Instant::now(),
+                            )));
+                        });
+                    }
+                    result
+                });
+                let mut finish = Box::pin(heartbeat.finish(observed));
+                let wake = Arc::new(TerminalHorizonWake::default());
+                let waker = std::task::Waker::from(wake.clone());
+                let mut cx = std::task::Context::from_waker(&waker);
+                assert!(finish.as_mut().poll(&mut cx).is_pending());
+                assert_eq!(starts.load(Ordering::SeqCst), 1);
+                tokio::time::advance(Duration::from_secs(10)).await;
+                assert!(finish.as_mut().poll(&mut cx).is_pending());
+                assert_eq!(store.renew_calls.load(Ordering::SeqCst), 1);
+                assert_eq!(replies.load(Ordering::SeqCst), 0);
+                tokio::time::advance(Duration::from_secs(5)).await;
+
+                let prior_polls = polls.load(Ordering::SeqCst);
+                hook.set(pending_wall);
+                assert!(finish.as_mut().poll(&mut cx).is_pending());
+                assert_eq!(start.elapsed(), Duration::from_secs(15));
+                let correct_pending = polls.load(Ordering::SeqCst) == prior_polls + 1
+                    && hook_count.get() == usize::from(pending_wall.is_some());
+                // Before the next real poll, wall time rolls back to normal.
+                PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+                    clock.set(Some((wall + Duration::from_secs(15), tokio::time::Instant::now())));
+                });
+                hook.set(ready_wall);
+                let polls_before = polls.load(Ordering::SeqCst);
+                tokio::task::yield_now().await;
+                wake.0.store(0, Ordering::SeqCst);
+                let final_at = reply_at.unwrap_or(17);
+                tokio::time::advance(Duration::from_secs(final_at - 15)).await;
+                tokio::task::yield_now().await;
+                let correct_timer = reply_at.is_some() || wake.0.load(Ordering::SeqCst) != 0;
+                // Keep sender alive in the no-release case, including the
+                // actual final poll: Drop cannot act as notification.
+                let still_pending = if reply_at.is_some() {
+                    release.send(()).unwrap();
+                    None
+                } else {
+                    Some(release)
+                };
+                let outcome = match finish.as_mut().poll(&mut cx) {
+                    std::task::Poll::Ready(result) => Some(result),
+                    std::task::Poll::Pending => None,
+                };
+                let correct_final_poll =
+                    polls.load(Ordering::SeqCst) == polls_before + usize::from(final_poll_expected);
+                let correct_hooks = hook_count.get()
+                    == usize::from(pending_wall.is_some())
+                        + usize::from(ready_wall.is_some() && final_poll_expected);
+                // A reply may be returned by the real future yet be unusable
+                // after the post-Ready clock sample. Count it independently.
+                let actual_reply_expected = reply_at.is_some() && final_poll_expected;
+                let correct_time = start.elapsed() == Duration::from_secs(final_at);
+                drop(finish);
+                drop(still_pending);
+                let correct_result = match (accepted, rejected, invalid_ack, outcome) {
+                    (true, false, _, Some(Ok(()))) => true,
+                    (
+                        true,
+                        true,
+                        _,
+                        Some(Err(OutboxWorkerError::Store(InMemoryOutboxError::InjectedFailure))),
+                    ) => true,
+                    (false, _, true, Some(Err(OutboxWorkerError::InvalidLeaseDuration))) => true,
+                    (
+                        false,
+                        _,
+                        false,
+                        Some(Err(OutboxWorkerError::Store(InMemoryOutboxError::LeaseMismatch {
+                            id: actual,
+                        }))),
+                    ) => actual == id,
+                    _ => false,
+                };
+                let snapshot = inner.get(id).unwrap().unwrap();
+                let expected_status =
+                    if rejected { OutboxStatus::Claimed } else { OutboxStatus::Completed };
+                let correct_state = snapshot.status == expected_status
+                    && snapshot.attempt == 1
+                    && snapshot.claim_count == 1
+                    && heartbeat.lease() == lease
+                    && store.renew_calls.load(Ordering::SeqCst) == 1
+                    && starts.load(Ordering::SeqCst) == 1
+                    && commits.load(Ordering::SeqCst) == usize::from(!rejected)
+                    && settled_errors.load(Ordering::SeqCst) == usize::from(rejected)
+                    && replies.load(Ordering::SeqCst) == usize::from(actual_reply_expected);
+                if !correct_result
+                    || !correct_state
+                    || !correct_pending
+                    || !correct_final_poll
+                    || !correct_hooks
+                    || !correct_timer
+                    || !correct_time
+                {
+                    failures.push((
+                        (pending_wall, reply_at, ready_wall, invalid_ack, rejected),
+                        (
+                            correct_result,
+                            correct_state,
+                            correct_pending,
+                            correct_final_poll,
+                            correct_hooks,
+                            correct_timer,
+                            correct_time,
+                        ),
+                    ));
+                } else {
+                    println!(
+                        "F13_POST_POLL_WALL_CLASS\t{pending_wall:?}/{reply_at:?}/{ready_wall:?}/\
+                         {invalid_ack}/{rejected}\ttrue"
+                    );
+                }
+            }
+        }
+    }
+    if !failures.is_empty() {
+        eprintln!("{} incorrect post-poll horizon cuts: {:?}", failures.len(), failures);
+    }
+    assert!(failures.is_empty(), "post-poll wall horizon observation mismatch");
 }
 
 #[tokio::test(start_paused = true)]

@@ -37,6 +37,41 @@ def lease_expected():
         )
     }
 
+PENDING_MARKER = "F13_PENDING_WALL_CLASS"
+PENDING_TEST = "outbound::outbox::tests::lease_progress::independent_terminal_observation_retains_every_pending_wall_tightening"
+POST_POLL_MARKER = "F13_POST_POLL_WALL_CLASS"
+POST_POLL_TEST = "outbound::outbox::tests::lease_progress::independent_terminal_observation_checks_wall_sample_after_pending_and_ready"
+
+def pending_wall_expected():
+    return {
+        f"{first}/{second}/{cutoff}/{reply}/{invalid}/{rejected}": True
+        for (first, second, cutoff), reply, invalid, rejected in product(
+            ((14, 15, 30), (28, 15, 16), (26, 29, 16)),
+            ("Some(15)", "Some(16)", "Some(17)", "None"),
+            ("false", "true"), ("false", "true"),
+        )
+    }
+
+def post_poll_wall_expected():
+    # Declare feasible cuts independently; None = no in-poll clock change or
+    # no released reply, depending on the named coordinate.
+    cuts = (
+        ("Some(29)", "Some(15)", "None"),
+        ("Some(29)", "Some(16)", "None"),
+        ("Some(29)", "Some(17)", "None"),
+        ("Some(29)", "None", "None"),
+        ("None", "Some(17)", "None"),
+        ("Some(29)", "Some(16)", "Some(31)"),
+        ("Some(29)", "Some(16)", "Some(30)"),
+        ("None", "Some(15)", "Some(31)"),
+    )
+    return {
+        f"{pending}/{reply}/{ready}/{invalid}/{rejected}": True
+        for (pending, reply, ready), invalid, rejected in product(
+            cuts, ("false", "true"), ("false", "true"),
+        )
+    }
+
 def require(ok, message):
     if not ok:
         raise ValueError(message)
@@ -172,6 +207,32 @@ def self_test():
             print("REJECTED SYNTHETIC LEASE:", label)
         else:
             raise ValueError("accepted synthetic lease negative: " + label)
+    for expected, marker, test, count in (
+        (pending_wall_expected(), PENDING_MARKER, PENDING_TEST, 48),
+        (post_poll_wall_expected(), POST_POLL_MARKER, POST_POLL_TEST, 32),
+    ):
+        require(len(expected) == count, "wall cut Cartesian inventory mismatch")
+        markers = [f"{marker}\t{key}\ttrue" for key in expected]
+        good = ["running 1 test", f"test {test} ... ok", "successes:",
+                f"---- {test} stdout ----", *markers, "----",
+                "test result: ok. 1 passed; 0 failed"]
+        require(len(verify(expected, good, marker, test)) == count, "synthetic wall positive failed")
+        negatives = {
+            "missing": good[:4]+good[5:],
+            "duplicate": good[:4]+markers[:1]+good[4:],
+            "wrong-coordinate": good[:4]+[f"{marker}\tunknown-coordinate\ttrue"]+good[5:],
+            "wrong-type": [line.replace("\ttrue", "\t1") for line in good],
+            "wrong-section": [line.replace(f"---- {test} stdout ----", "---- unrelated stdout ----") for line in good],
+            "skipped": [line.replace(f"test {test} ... ok", f"test {test} ... ignored") for line in good],
+            "truncated": good[:-1],
+        }
+        for label, bad in negatives.items():
+            try:
+                verify(expected, bad, marker, test)
+            except (ValueError, KeyError, TypeError):
+                print("REJECTED SYNTHETIC WALL:", marker, label)
+            else:
+                raise ValueError("accepted synthetic wall negative: " + label)
     print("PASS parser-only synthetic controls; no runtime evidence")
 
 def main():
@@ -182,6 +243,8 @@ def main():
     mode.add_argument("--self-test", action="store_true")
     mode.add_argument("--terminal-cutoff", action="store_true")
     mode.add_argument("--lease-horizon", action="store_true")
+    mode.add_argument("--pending-wall", action="store_true")
+    mode.add_argument("--post-poll-wall", action="store_true")
     args = parser.parse_args()
     if args.self_test:
         require(args.fixture is None and args.report is None and not args.terminal_cutoff, "synthetic tests cannot use real evidence")
@@ -200,6 +263,17 @@ def main():
         require(len(expected) == 72, "lease horizon Cartesian inventory mismatch")
         observed = verify(expected, args.report.read_text().splitlines(), LEASE_MARKER, LEASE_TEST)
         print(f"PASS {len(observed)} lease horizon assertion-completion coordinates; execution inventory only")
+        return
+    if args.pending_wall or args.post_poll_wall:
+        require(args.fixture is None and args.report is not None, "wall report only")
+        expected, marker, test, count = (
+            (pending_wall_expected(), PENDING_MARKER, PENDING_TEST, 48)
+            if args.pending_wall else
+            (post_poll_wall_expected(), POST_POLL_MARKER, POST_POLL_TEST, 32)
+        )
+        require(len(expected) == count, "wall cut Cartesian inventory mismatch")
+        observed = verify(expected, args.report.read_text().splitlines(), marker, test)
+        print(f"PASS {len(observed)} {marker} assertion-completion coordinates; execution inventory only")
         return
     require(args.fixture is not None and args.report is not None, "fixture and report required")
     expected = {}

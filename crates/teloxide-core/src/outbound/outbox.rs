@@ -650,7 +650,7 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
                 // this same issued, fenced write, never issue it again.
                 // Invalid renewal replies never replace the acknowledged
                 // lease or authorize any later request.
-                let Some(deadline) = self
+                let Some(mut deadline) = self
                     .terminal_deadline
                     .zip(terminal_observation_deadline(
                         self.lease,
@@ -661,29 +661,45 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
                 else {
                     return Err(error);
                 };
-                // timeout_at may poll its inner future before its timer
-                // when both are ready. Keep the actual observation inside
-                // the original checked horizon, including exact equality.
-                let observation = std::future::poll_fn(|cx| {
-                    if self.lease.until < outbox_wall_now()
-                        || tokio::time::Instant::now() > deadline
-                    {
+                let timer = tokio::time::sleep_until(deadline);
+                tokio::pin!(timer);
+                // Each clock sample may tighten, but never reopen, this
+                // terminal observation interval. Observe after Pending too:
+                // a poll can consume time or observe an earlier wall bound.
+                let sample = |deadline: &mut tokio::time::Instant| {
+                    let Some(current) = terminal_observation_deadline(
+                        self.lease,
+                        self.lease_started_at,
+                        self.lease_for,
+                    ) else {
+                        return false;
+                    };
+                    *deadline = (*deadline).min(current);
+                    tokio::time::Instant::now() <= *deadline
+                };
+                let reply = std::future::poll_fn(|cx| {
+                    if !sample(&mut deadline) {
                         return std::task::Poll::Ready(None);
                     }
-                    match mutation.as_mut().poll(cx) {
-                        std::task::Poll::Ready(reply) => std::task::Poll::Ready(
-                            (self.lease.until >= outbox_wall_now()
-                                && tokio::time::Instant::now() <= deadline)
-                                .then_some(reply),
-                        ),
-                        std::task::Poll::Pending => std::task::Poll::Pending,
+                    let result = mutation.as_mut().poll(cx);
+                    if !sample(&mut deadline) {
+                        return std::task::Poll::Ready(None);
                     }
-                });
-                let reply = tokio::time::timeout_at(deadline, observation)
-                    .await
-                    .ok()
-                    .flatten()
-                    .map(|reply| reply.map_err(OutboxWorkerError::Store));
+                    match result {
+                        std::task::Poll::Ready(reply) => std::task::Poll::Ready(Some(reply)),
+                        std::task::Poll::Pending => {
+                            // Poll the mutation first at exact equality,
+                            // but arm the timer at the tightened bound,
+                            // even if the mutation never wakes us again.
+                            if deadline < timer.deadline() {
+                                timer.as_mut().reset(deadline);
+                            }
+                            timer.as_mut().poll(cx).map(|()| None)
+                        }
+                    }
+                })
+                .await
+                .map(|reply| reply.map_err(OutboxWorkerError::Store));
                 heartbeat_policy::terminal_outcome(reply, Err(error))
             }
             Err(error) => Err(error),

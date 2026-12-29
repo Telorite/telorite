@@ -513,6 +513,10 @@ jobs:
             --terminal-cutoff --report "$report"
           python3 -B verification/cleanroom/verify_scheduler_accounting_trace.py \
             --lease-horizon --report "$report"
+          python3 -B verification/cleanroom/verify_scheduler_accounting_trace.py \
+            --pending-wall --report "$report"
+          python3 -B verification/cleanroom/verify_scheduler_accounting_trace.py \
+            --post-poll-wall --report "$report"
           python3 -B verification/cleanroom/generate_outbox_lifecycle_traces_v2.py \
             --out crates/teloxide-core/tests/fixtures/outbox-lifecycle-traces-v2.jsonl --check
           python3 -B verification/cleanroom/verify_outbox_lifecycle_trace.py --self-test

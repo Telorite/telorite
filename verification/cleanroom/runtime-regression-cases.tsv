@@ -213,3 +213,5 @@ crates/teloxide/tests/review_drafter_cleanup_admission.rs	primary_deadline_callb
 crates/teloxide/tests/review_drafter_cleanup_admission.rs	independent_primary_deadline_cartesian_terminal_history_boundary
 crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs	outbound::outbox::tests::lease_progress::independent_terminal_observation_uses_original_acknowledged_horizon
 crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs	outbound::outbox::tests::lease_progress::renewal_ack_does_not_shorten_raw_expiry
+crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs	outbound::outbox::tests::lease_progress::independent_terminal_observation_retains_every_pending_wall_tightening
+crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs	outbound::outbox::tests::lease_progress::independent_terminal_observation_checks_wall_sample_after_pending_and_ready

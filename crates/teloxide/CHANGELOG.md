@@ -44,7 +44,9 @@ public-contract breaks use minor releases.
 - Establish the conservative terminal observation horizon at acknowledged
   lease adoption. Renewal failure and subsequent clock samples cannot move
   that original horizon later; an observed earlier wall expiry only tightens
-  the bound. Refuse a malformed same-fence acknowledgement that shortens the
+  the bound. Preserve every observed tightening before and after each poll
+  of the same terminal write, including Pending, and rearm its one timer at
+  the earlier cutoff. Refuse a malformed same-fence acknowledgement that shortens the
   already confirmed raw lease expiry, distinct from a conservative local
   observation cutoff that can tighten when clocks are sampled.
 - Observe an already-issued terminal write only at or before the original

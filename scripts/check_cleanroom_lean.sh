@@ -63,5 +63,13 @@ diff -u "$source/SchedulerPermitTelemetryContract.axioms.txt" SchedulerPermitTel
 cat SchedulerPermitTelemetryContract.log
 LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true SchedulerPermitTelemetryWitnesses.lean
 echo "PASS: independent scheduler permit and telemetry 47 literal witnesses"
+# Independently specified persisted versus confirmed prefix and owner lifetime.
+cp -- "$source"/{PollingReceiptContract,PollingReceiptWitnesses}.lean "$work/"
+LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true -o PollingReceiptContract.olean PollingReceiptContract.lean > PollingReceiptContract.log
+diff -u "$source/PollingReceiptContract.axioms.txt" PollingReceiptContract.log
+cat PollingReceiptContract.log
+LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true PollingReceiptWitnesses.lean
+test "$(grep -c '^example :' PollingReceiptWitnesses.lean)" = 48
+echo "PASS: independent polling receipt and owner 48 literal witnesses"
 cd "$source"
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_extract

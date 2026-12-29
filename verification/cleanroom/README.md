@@ -71,3 +71,21 @@ and 47 source-blind literal cuts (34 state/permit, 13 diagnostics) supplement
 existing scheduler specifications. Projection into actual scheduler, permit
 and bounded observer paths requires distinct local runtime and mutation
 evidence; no S01/S02/S08/S09 admission closure is claimed by this model.
+
+
+## Independent polling receipt and owner supplement
+
+The source-blind model separates persisted from locally confirmed logical
+prefix positions and the locally issued ACK watermark. Unknown outcome or
+interruption poisons the old owner regardless of eventual physical write
+outcome. Fresh owner with an explicit trusted baseline can replay an identical
+logical receipt; no progress preserves the optional watermark exactly, and
+explicit empty subscriptions remain explicit. Twenty-four audited theorems
+and 48 independently specified literal witnesses cover these abstract
+transitions. No implicit transport epoch reset, skipped unconfirmed position,
+global monotonicity across explicit lower baselines, or exactly-once handler
+guarantee is asserted. External stable-identity idempotence, durable success
+receipt, logical-to-HTTP offset mapping, subscription serialization and
+external writes/late completion timing are separate trust boundaries.
+Actual Rust and wire observers and functional mutation receipts are still
+required. No P03/P04 cell closure follows from this standalone model alone.

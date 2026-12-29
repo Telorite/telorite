@@ -4,6 +4,7 @@ mod support;
 use futures::StreamExt;
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeSet,
     io::Write,
     sync::{Arc, Mutex},
     time::Duration,
@@ -41,7 +42,13 @@ async fn serve(
     done: oneshot::Receiver<()>,
     confirmed: Arc<Mutex<Vec<u32>>>,
 ) {
+    // Independent wire journal: only IDs actually returned by an earlier
+    // mock response can be acknowledged by a later request. The synthetic
+    // admission receipt log is separate from the fetched set.
+    let mut previously_fetched = BTreeSet::new();
     for x in exchanges {
+        let fetched = previously_fetched.clone();
+        let response_ids = x.result.clone();
         let (socket, _) = listener.accept().await.unwrap();
         let mut socket = socket.into_std().unwrap();
         socket.set_nonblocking(false).unwrap();
@@ -51,16 +58,22 @@ async fn serve(
             let raw = read_http_request(&mut socket);
             let (_, body) = std::str::from_utf8(&raw).unwrap().split_once("\r\n\r\n").unwrap();
             let req: Value = serde_json::from_str(body).unwrap();
+            let offset = req["offset"].as_i64().expect("numeric polling offset on wire");
+            let receipts = confirmed.lock().unwrap();
+            assert!(
+                fetched.iter().all(|id| { i64::from(*id) >= offset || receipts.contains(id) }),
+                "wire ACK included a fetched update without a confirmed receipt"
+            );
             assert_eq!(
                 req["offset"],
                 json!(x.offset),
                 "wire ACK is bounded by the independent durable prefix"
             );
             assert_eq!(
-                &*confirmed.lock().unwrap(),
-                &x.confirmed_at_wire,
+                &*receipts, &x.confirmed_at_wire,
                 "wire request preceded completion of the independent admission prefix"
             );
+            drop(receipts);
             if x.final_ack {
                 assert_eq!(req["limit"], json!(1));
                 assert_eq!(req["timeout"], json!(0));
@@ -78,6 +91,7 @@ async fn serve(
         })
         .await
         .unwrap();
+        previously_fetched.extend(response_ids);
     }
     tokio::pin!(done);
     tokio::select! {
@@ -254,14 +268,27 @@ async fn independent_prefix_interleavings() {
     println!("independent polling durable prefix traces: {traces}");
 }
 
+// Both ordinary re-poll and final shutdown acknowledge only a confirmed
+// prefix. Adjacent IDs make even a one-step over-advance observable; a
+// gapped-only corpus would miss this precise safety boundary.
+#[tokio::test]
+async fn independent_wire_repoll_ack_excludes_unconfirmed_prefix() {
+    // At the second ordinary request, 10 is confirmed, 11 and 12 fetched.
+    trace(&[10, 11, 12], 1, End::Resume, &[11, 13]).await;
+}
+
+#[tokio::test]
+async fn independent_wire_final_ack_excludes_unconfirmed_prefix() {
+    // At the final request, 10 and 11 are confirmed, 12 only fetched.
+    trace(&[10, 11, 12], 2, End::Stop, &[12]).await;
+}
+
 // A failed receipt is indistinguishable to the owner whether the store
 // committed before losing its reply or did not commit at all. The new
 // owner receives explicit replay; the fixture ledger, not the listener,
 // provides idempotence. IDs deliberately have gaps.
 #[tokio::test]
 async fn independent_unknown_receipt_requires_fresh_owner_and_replay() {
-    use std::collections::BTreeSet;
-
     for committed_without_receipt in [false, true] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url: reqwest::Url =

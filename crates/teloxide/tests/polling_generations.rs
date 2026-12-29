@@ -848,7 +848,10 @@ async fn ordinary_polling_duplicate_batch_is_not_acknowledged() {
     tokio::time::timeout(Duration::from_secs(5), async {
         {
             let mut stream = Box::pin(polling.as_stream());
-            assert!(stream.next().await.is_none());
+            assert!(
+                stream.next().await.is_none(),
+                "duplicate batch must not issue its first member"
+            );
             assert!(stream.next().await.is_none());
         }
         let stop = polling.stop_token();

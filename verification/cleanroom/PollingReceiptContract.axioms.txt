@@ -1,0 +1,24 @@
+'DurablePolling.initialInv' depends on axioms: [propext, Quot.sound]
+'DurablePolling.stepInv' depends on axioms: [propext, Classical.choice, Quot.sound]
+'DurablePolling.reachableInvariant' depends on axioms: [propext, Classical.choice, Quot.sound]
+'DurablePolling.noAckBeyondConfirmed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'DurablePolling.yieldRequiresDurable' depends on axioms: [propext, Classical.choice, Quot.sound]
+'DurablePolling.deadCannotYield' depends on axioms: [propext]
+'DurablePolling.eventOwner' depends on axioms: [propext, Quot.sound]
+'DurablePolling.deadCannotAct' depends on axioms: [propext]
+'DurablePolling.freshOwnerChangesId' does not depend on any axioms
+'DurablePolling.freshNoSkipUnconfirmed' depends on axioms: [propext]
+'DurablePolling.oldOwnerCannotActAfterFresh' depends on axioms: [propext, Quot.sound]
+'DurablePolling.persistedNeverShrinks' depends on axioms: [propext, Quot.sound]
+'DurablePolling.watermarkMonotoneWithinOwner' depends on axioms: [propext, Classical.choice, Quot.sound]
+'DurablePolling.confirmedMonotoneWithinOwner' depends on axioms: [propext, Classical.choice, Quot.sound]
+'DurablePolling.confirmedOnlyReceipt' depends on axioms: [propext, Classical.choice, Quot.sound]
+'DurablePolling.interruptionPoisons' depends on axioms: [propext]
+'DurablePolling.replayIdempotent' depends on axioms: [propext]
+'DurablePolling.emptyFetchUntouched' depends on axioms: [propext]
+'DurablePolling.pendingAckImpossible' depends on axioms: [propext]
+'DurablePolling.noProgressAckUntouched' depends on axioms: [propext]
+'DurablePolling.ackIfProgressExact' depends on axioms: [propext]
+'DurablePolling.explicit_empty' does not depend on any axioms
+'DurablePolling.explicit_exact' does not depend on any axioms
+'DurablePolling.automatic_only_unset' does not depend on any axioms

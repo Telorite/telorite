@@ -302,6 +302,62 @@
           "failure_line": "unknown receipt must poison its owner regardless of store contents"
         }
       ]
+    },
+    {
+      "id": "V02-sqlite-noop-remove",
+      "cell": "V02",
+      "patch_sha256": "a5488cf3c62eef8caa3d96565a8d64e9bbbe5420742822f06d5baf0304252646",
+      "paths": [
+        "crates/teloxide-storage/src/sqlite_v2.rs"
+      ],
+      "affected_packages": [
+        "telorite-storage"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-storage",
+      "target": "teloxide_storage",
+      "kind": "lib",
+      "default_features": false,
+      "features": [
+        "full",
+        "turso-storage"
+      ],
+      "observers": [
+        {
+          "id": "post-state-observer",
+          "name": "sqlite_v2::tests::sqlite_semantic_v02_post_state",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: V02 remove post-state"
+        }
+      ]
+    },
+    {
+      "id": "V06-turso-noop-release",
+      "cell": "V06",
+      "patch_sha256": "77b24693d467084a550cb20d623bb348f2c21cb1acb0ef0a97c0fba04f1c3bde",
+      "paths": [
+        "crates/teloxide-storage/src/turso_v2.rs"
+      ],
+      "affected_packages": [
+        "telorite-storage"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-storage",
+      "target": "teloxide_storage",
+      "kind": "lib",
+      "default_features": false,
+      "features": [
+        "full",
+        "turso-storage"
+      ],
+      "observers": [
+        {
+          "id": "post-state-observer",
+          "name": "turso_v2::tests::turso_semantic_v06_post_state",
+          "mutant": "FAILED",
+          "failure_line": "V06 released claim available"
+        }
+      ]
     }
   ]
 }

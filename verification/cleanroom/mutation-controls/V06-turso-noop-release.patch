@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide-storage/src/turso_v2.rs b/crates/teloxide-storage/src/turso_v2.rs
+index 8906a30fc701d13ca1f5f4bbdb037689bc5bb4e1..f70c12eb841db53ae2f43b9a2c7e436740127f88 100644
+--- a/crates/teloxide-storage/src/turso_v2.rs
++++ b/crates/teloxide-storage/src/turso_v2.rs
+@@ -751,7 +751,7 @@ impl LeaseStorage for TursoKvStorage {
+                 async move {
+                     let updated = conn
+                         .execute(
+-                            "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = 0 WHERE \
++                            "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = deadline_unix_ms WHERE \
+                              scope = ? AND key = ? AND fencing = ?",
+                             (
+                                 lease.key().scope().as_str().to_owned(),

@@ -509,7 +509,7 @@
     {
       "id": "D02-primary-context-deadline",
       "cell": "D02",
-      "patch_sha256": "b9c435ab1a8ae1e945e8712ca830533e12a74bc5c4c41c333d681f3f8029c91a",
+      "patch_sha256": "dda9392e4cb3e9db91ea3ef30c98431e7588c8c00a9d33e4fcde7790865aa985",
       "paths": [
         "crates/teloxide/src/drafter/machine.rs",
         "crates/teloxide/src/drafter/machine/terminal.rs"

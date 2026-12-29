@@ -647,3 +647,165 @@ items = ["crate::model_polling_admission_ack", "crate::polling_admission_policy:
 label = "refines"
 spec = "polling_admission_spec.ack_offset"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbox_terminal_outcome"
+lean_model = "teloxide_utf16_verification.model_outbox_terminal_outcome"
+items = ["crate::model_outbox_terminal_outcome", "crate::outbox_heartbeat_policy::terminal_outcome"]
+label = "refines"
+spec = "outbox_heartbeat_spec.terminalOutcome"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbound_reuse_ticket"
+lean_model = "teloxide_utf16_verification.model_outbound_reuse_ticket"
+items = ["crate::model_outbound_reuse_ticket", "crate::outbound_scheduler_policy::reuse_ticket"]
+label = "refines"
+spec = "outbound_scheduler_spec.reuseTicket"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbound_capacity_fits"
+lean_model = "teloxide_utf16_verification.model_outbound_capacity_fits"
+items = ["crate::model_outbound_capacity_fits", "crate::outbound_scheduler_policy::capacity_fits"]
+label = "refines"
+spec = "outbound_scheduler_spec.capacityFits"
+axioms = ["Quot.sound", "propext"]
+
+# Scheduler source-link PROPOSAL: refinement axiom rows provisional until actual extraction/kernel audit.
+[[obligation]]
+rust_model = "crate::model_outbound_live_promoted_weight"
+lean_model = "teloxide_utf16_verification.model_outbound_live_promoted_weight"
+items = ["crate::model_outbound_live_promoted_weight", "crate::outbound_scheduler_policy::live_promoted_weight"]
+label = "refines"
+spec = "outbound_scheduler_spec.livePromotedWeight"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbound_retire_reservation"
+lean_model = "teloxide_utf16_verification.model_outbound_retire_reservation"
+items = ["crate::model_outbound_retire_reservation", "crate::outbound_scheduler_policy::retire_reservation"]
+label = "refines"
+spec = "outbound_scheduler_spec.retireReservation"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbound_reservation_weight"
+lean_model = "teloxide_utf16_verification.model_outbound_reservation_weight"
+items = ["crate::model_outbound_reservation_weight", "crate::outbound_scheduler_policy::reservation_weight"]
+label = "refines"
+spec = "outbound_scheduler_spec.reservationWeight"
+axioms = ["Quot.sound", "propext"]
+
+# F1 PROPOSAL: provisional refinement axiom row until actual extraction/kernel audit.
+[[obligation]]
+rust_model = "crate::model_outbound_owns_reservation"
+lean_model = "teloxide_utf16_verification.model_outbound_owns_reservation"
+items = ["crate::model_outbound_owns_reservation", "crate::outbound_scheduler_policy::owns_reservation"]
+label = "refines"
+spec = "outbound_scheduler_spec.ownsReservation"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbox_executor_admission"
+lean_model = "teloxide_utf16_verification.model_outbox_executor_admission"
+items = ["crate::model_outbox_executor_admission", "crate::outbox_heartbeat_policy::admit_executor_lease"]
+label = "refines"
+spec = "outbox_heartbeat_spec.executorAdmitted"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbox_executor_poll_retained"
+lean_model = "teloxide_utf16_verification.model_outbox_executor_poll_retained"
+items = ["crate::model_outbox_executor_poll_retained", "crate::outbox_heartbeat_policy::retain_executor_poll_permission"]
+label = "refines"
+spec = "outbox_heartbeat_spec.executorPollRetained"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_confirmation"
+lean_model = "teloxide_utf16_verification.model_drafter_confirmation"
+items = ["crate::drafter_confirmation_policy::Confirmation", "crate::drafter_confirmation_policy::classify_confirmation", "crate::model_drafter_confirmation"]
+label = "refines"
+spec = "drafter_confirmation_spec.routeCode"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_restore_on_rejection"
+lean_model = "teloxide_utf16_verification.model_drafter_restore_on_rejection"
+items = ["crate::drafter_confirmation_policy::restore_after_rejection", "crate::model_drafter_restore_on_rejection"]
+label = "refines"
+spec = "drafter_confirmation_spec.restoreOnRejection"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_abort_delete"
+lean_model = "teloxide_utf16_verification.model_drafter_abort_delete"
+items = ["crate::drafter_confirmation_policy::AbortDeleteTransition", "crate::drafter_confirmation_policy::classify_abort_delete", "crate::drafter_confirmation_policy::restore_after_rejection", "crate::model_drafter_abort_delete"]
+label = "refines"
+spec = "drafter_confirmation_spec.abortDeleteCode"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_preview_failure_count"
+lean_model = "teloxide_utf16_verification.model_drafter_preview_failure_count"
+items = ["crate::drafter_preview_failure_policy::count_after_observation", "crate::model_drafter_preview_failure_count"]
+label = "refines"
+spec = "drafter_preview_failure_spec.countAfter"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_preview_failure_limit"
+lean_model = "teloxide_utf16_verification.model_drafter_preview_failure_limit"
+items = ["crate::drafter_preview_failure_policy::limit_reached", "crate::model_drafter_preview_failure_limit"]
+label = "refines"
+spec = "drafter_preview_failure_spec.limitReached"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_new_interaction_allowed"
+lean_model = "teloxide_utf16_verification.model_new_interaction_allowed"
+items = ["crate::event_ops_policy::new_interaction_allowed", "crate::model_new_interaction_allowed"]
+label = "refines"
+spec = "event_ops_spec.new_interaction_allowed"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_refresh_noop"
+lean_model = "teloxide_utf16_verification.model_drafter_refresh_noop"
+items = ["crate::drafter_confirmation_policy::may_check_local_preview_noop", "crate::model_drafter_refresh_noop"]
+label = "refines"
+spec = "drafter_confirmation_spec.mayCheckLocalPreviewNoop"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_rate_limit_retry"
+lean_model = "teloxide_utf16_verification.model_drafter_rate_limit_retry"
+items = ["crate::drafter_confirmation_policy::RateLimitRetryDecision", "crate::drafter_confirmation_policy::classify_rate_limit_retry", "crate::model_drafter_rate_limit_retry"]
+label = "refines"
+spec = "drafter_confirmation_spec.rateLimitRetryCode"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_flush_scope"
+lean_model = "teloxide_utf16_verification.model_drafter_flush_scope"
+items = ["crate::drafter_confirmation_policy::FlushScopeDecision", "crate::drafter_confirmation_policy::classify_flush_scope", "crate::model_drafter_flush_scope"]
+label = "refines"
+spec = "drafter_confirmation_spec.flushScopeCode"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_enclosing_start"
+lean_model = "teloxide_utf16_verification.model_drafter_enclosing_start"
+items = ["crate::drafter_timer_deadline_policy::allow_enclosing_start", "crate::model_drafter_enclosing_start"]
+label = "refines"
+spec = "drafter_timer_deadline_spec.allowStart"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_terminal_cutoff"
+lean_model = "teloxide_utf16_verification.model_drafter_terminal_cutoff"
+items = ["crate::drafter_confirmation_policy::TerminalCutoff", "crate::drafter_confirmation_policy::classify_terminal_cutoff", "crate::model_drafter_terminal_cutoff"]
+label = "refines"
+spec = "drafter_confirmation_spec.terminalCutoffCode"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

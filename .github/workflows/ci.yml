@@ -238,14 +238,339 @@ jobs:
         env:
           PGPASSWORD: rewrite_it_in_rust
       - name: Test unit & integration tests
+        shell: bash
+        env:
+          CLASS_TEST_LANE: ${{ matrix.rust }}
         run: |
-          cargo +${{ matrix.toolchain }} test --locked --tests --verbose ${{ matrix.features }}
+          set -euo pipefail
+          report=$(mktemp)
+          trap 'rm -f -- "$report"' EXIT
+          # Ordinary inventory requires libtest capture; never interleave observer stdout.
+          unset RUST_TEST_NOCAPTURE
+          cargo +${{ matrix.toolchain }} test --locked --tests --verbose ${{ matrix.features }} -- --format pretty | tee "$report"
+          # Verify the class-level regressions actually ran, not merely compiled.
+          if [[ "$CLASS_TEST_LANE" == stable || "$CLASS_TEST_LANE" == msrv ]]; then
+            for test_name in \
+              outbound::scheduler::tests::cross_scope_release_preserves_ready_replacement_and_refund_progress \
+              outbound::actor::tests::ordering::mixed_lifecycle_prefix_precedes_acquire_at_batch_boundaries \
+              outbound::actor::tests::ordering::configured_queue_capacity_boundary_is_checked_without_large_allocation \
+              outbound::actor::tests::ordering::delayed_penalties_keep_caller_deadline_in_each_scope \
+              outbound::adaptor::tests::scheduled_lane_queue_identity_matrix \
+              outbound::outbox::tests::foreign_lane_does_not_claim_or_spend_an_attempt \
+              outbound::outbox::tests::lease_progress::begin_error_refunds_unused_permit \
+              outbound::outbox::tests::lease_progress::cancellation_of_committed_renewal_ack_preserves_fenced_terminal_write \
+              outbound::outbox::tests::lease_progress::cancellation_while_executor_is_pending_retains_started_charge \
+              outbound::outbox::tests::lease_progress::cancelling_during_begin_refunds_only_before_execution \
+              outbound::outbox::tests::lease_progress::completed_record_is_not_a_lease_failure \
+              outbound::outbox::tests::lease_progress::concurrent_reclaimer_observes_terminal_commit_before_acknowledgement \
+              outbound::outbox::tests::lease_progress::late_fail_and_retry_acks_survive_lease_retirement \
+              outbound::outbox::tests::lease_progress::late_write_error_is_preserved \
+              outbound::outbox::tests::lease_progress::lost_lease_during_begin_refunds_unused_permit \
+              outbound::outbox::tests::lease_progress::missing_commit_reply_preserves_renewal_error \
+              outbound::outbox::tests::lease_progress::one_connection_can_finish_begin_attempt \
+              outbound::outbox::tests::lease_progress::one_connection_can_finish_commit \
+              outbound::outbox::tests::lease_progress::uncontended_completion_control \
+              update_listeners::webhooks::axum::lifecycle_tests::post_after_stop_cannot_finish_listener_before_delete \
+              update_listeners::webhooks::axum::lifecycle_tests::post_after_stop_cannot_finish_listener_before_failed_delete \
+              last_router_drop_finishes_listener_after_drain \
+              sequential_restart_with_late_post \
+              sequential_restart_without_late_post \
+              rejected_deletion_still_yields_eof \
+              router_ownership_and_buffered_prefix_matrix \
+              last_request_retains_sender_until_completion_or_cancellation \
+              drafter::machine::tests::unknown_preview_delivery_requires_an_addressed_operation \
+              drafter::machine::tests::review_lost_first_receipt_in_process \
+              drafter::machine::tests::review_lost_first_receipt_outbound \
+              drafter::machine::tests::review_flush_after_invalid_commit \
+              drafter::machine::tests::review_preview_retry_after_budget \
+              update_listeners::polling::polling_explicit_subscription_has_priority_over_hints \
+              review_newer_revision_restores_original_text \
+              review_newer_revision_via_outbound \
+              review_final_message_after_lost_edit_reply \
+              review_cancelled_before_command_admission \
+              review_commit_without_output_rotates \
+              review_rich_outbound_restore \
+              review_rich_outbound_finish \
+              review_rich_outbound_commit \
+              review_rich_outbound_cancel \
+              review_text_outbound_finish \
+              review_text_outbound_commit \
+              review_text_outbound_cancel \
+              rejected_rich_segment_edit_is_not_an_ack \
+              rejected_rich_terminal_edit_is_not_an_ack \
+              rejected_segment_edit_is_not_an_ack \
+              rejected_terminal_edit_is_not_an_ack \
+              review_control_acknowledged_edit \
+              review_control_commit_with_output_rotates \
+              review_rich_cancel_before_admission \
+              review_rich_commit_without_output_rotates \
+              review_rich_control \
+              review_rich_control_commit \
+              review_rich_finish_without_output \
+              review_rich_outbound_control \
+              review_rich_outbound_control_commit \
+              review_rich_restore \
+              review_text_outbound_control \
+              review_text_outbound_control_commit \
+              rich_retry_after_changed \
+              rich_retry_after_commit \
+              rich_retry_after_finish \
+              text_retry_after_changed \
+              text_retry_after_commit \
+              text_retry_after_finish \
+              text_outbound_retry_after_finish \
+              text_outbound_retry_after_commit \
+              text_outbound_retry_after_changed \
+              text_outbound_reject_finish \
+              text_outbound_reject_commit \
+              rich_outbound_retry_after_finish \
+              rich_outbound_retry_after_commit \
+              rich_outbound_retry_after_changed \
+              rich_outbound_reject_finish \
+              rich_outbound_reject_commit \
+              text_retry_after_no_receipt \
+              text_retry_after_twice \
+              text_retry_after_then_timeout \
+              rich_retry_after_no_receipt \
+              rich_retry_after_twice \
+              rich_retry_after_then_timeout \
+              text_outbound_retry_after_no_receipt \
+              text_outbound_retry_after_twice \
+              text_outbound_retry_after_then_timeout \
+              rich_outbound_retry_after_no_receipt \
+              rich_outbound_retry_after_twice \
+              rich_outbound_retry_after_then_timeout \
+              native_rich_true_preview_then_permanent_commit \
+              native_rich_true_preview_then_permanent_commit_outbound \
+              oracle_unknown_first_send_after_segment_rotation_disables_preview \
+              review_durable_subscription_with_dispatcher
+            do
+              grep -Fx "test $test_name ... ok" "$report"
+            done
+          fi
+          # Fail closed for lifecycle/contract suites on every compiler
+          # lane, especially full nightly's unboxed request futures.
+          python3 - "$report" <<'PYTHON'
+          import pathlib
+          import re
+          import sys
+          from collections import Counter
+
+          suites = {
+              "crates/teloxide/tests/review_drafter_followup.rs": "",
+              "crates/teloxide/tests/review_native_generation.rs": "",
+              "crates/teloxide/tests/review_drafter_cleanup_admission.rs": "",
+              "crates/teloxide/tests/review_drafter_primary_feedback.rs": "",
+              "crates/teloxide/tests/drafter_state_oracle.rs": "",
+              "crates/teloxide/tests/drafter_addressability.rs": "",
+              "crates/teloxide/tests/drafter_limiter_parity.rs": "",
+              "crates/teloxide/tests/polling_allowed_updates.rs": "",
+              "crates/teloxide/tests/formal_polling_prefix_traces.rs": "",
+              "crates/teloxide/tests/formal_webhook_transition_traces.rs": "",
+              "crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs":
+                  "outbound::outbox::tests::lease_progress::",
+          }
+          lines = Counter(pathlib.Path(sys.argv[1]).read_text().splitlines())
+          frozen = pathlib.Path("verification/cleanroom/runtime-regression-cases.tsv")
+          mandatory_rows = [line.split("\t") for line in frozen.read_text().splitlines()
+                            if line and not line.startswith("#")]
+          if any(len(row) != 2 or row[0] not in suites for row in mandatory_rows):
+              raise SystemExit("Invalid frozen contract scenario manifest")
+          mandatory = set(map(tuple, mandatory_rows))
+          if not mandatory or len(mandatory) != len(mandatory_rows):
+              raise SystemExit("Empty or duplicate frozen contract scenario manifest")
+          inventoried = set()
+          for file, prefix in suites.items():
+              source = pathlib.Path(file).read_text()
+              # Extra/unknown attribute forms are not a successful inventory.
+              attrs = re.findall(r"(?m)^\s*#\[(?:tokio::)?test(?:\([^\n]*\))?\]", source)
+              names = re.findall(r"(?m)^\s*#\[(?:tokio::)?test(?:\([^\n]*\))?\]\s*(?:async )?fn (\w+)\(", source)
+              if not names or len(attrs) != len(names) or len(set(names)) != len(names):
+                  raise SystemExit(f"Contract test declaration inventory mismatch: {file}")
+              inventoried.update((file, prefix + name) for name in names)
+              absent = [name for name in names if lines[f"test {prefix}{name} ... ok"] != 1]
+              if absent:
+                  raise SystemExit(f"Contract scenarios not executed exactly once in {file}: {absent}")
+              print(f"PASS: all {len(names)} declared scenarios executed exactly once: {file}")
+          missing = mandatory - inventoried
+          if missing:
+              raise SystemExit(f"Frozen contract scenarios removed: {sorted(missing)}")
+          print(f"PASS: {len(mandatory)} frozen scenarios still in the inventory")
+          # Explicit names for suites with independently justified ignored or
+          # feature-gated tests. These new semantic regression cases may never
+          # be absent, ignored, or duplicated in either compiler lane.
+          required = (
+              "ordinary_polling_out_of_order_batch_preserves_prefix_across_drop",
+              "ordinary_polling_duplicate_batch_is_not_acknowledged",
+              "ordinary_polling_stale_batch_preserves_preexisting_watermark",
+              "ordinary_polling_initial_drop_uses_highest_received_id",
+              "successful_initial_drop_is_not_repeated_across_generations",
+              "api_error_initial_drop_is_retried",
+              "ambiguous_initial_drop_response_loss_is_not_replayed",
+              "dropping_a_stream_cannot_replay_an_initial_drop_with_no_response",
+              "stop_token_cannot_replay_an_initial_drop_with_no_response",
+              "durable_polling_rejects_destructive_initial_drop",
+              "durable_polling_fresh_owner_can_replay_and_survive_lost_ack_reply",
+              "guarded_durable_lost_reply_retry_refuses_old_epoch_and_new_owner_discovers",
+              "guarded_durable_refuses_stale_final_ack_without_wire",
+              "observed_guarded_durable_binds_gapped_batches_to_the_checked_request",
+              "observed_guarded_durable_empty_error_and_lost_reply_do_not_observe",
+              "observed_guarded_durable_pending_admission_stop_or_drop_stays_poisoned",
+              "observed_guarded_durable_cancelled_in_flight_response_never_observes",
+              "drafter::machine::tests::empty_snapshot_does_not_reset_consecutive_failures_in_process_or_outbound",
+              "drafter::machine::tests::abort_cleanup_retry_after_penalizes_shared_limiter",
+              "drafter::outbound::tests::cleanup_feedback_receipts_are_scoped_and_one_shot",
+              "drafter::outbound::tests::cleanup_feedback_receipts_match_multiset_across_operations",
+              "drafter::outbound::tests::cleanup_feedback_collector_tracks_actual_completion_and_isolates_operations",
+              "outbound::actor::tests::ordering::finite_lifecycle_prefix_is_complete_and_excludes_later_commands",
+              "outbound::actor::tests::ordering::admission_cut_applies_captured_penalties_to_already_accepted_work",
+              "outbound::scheduler::tests::same_priority_earlier_ready_tickets_do_not_depend_on_later_weights",
+              "outbound::scheduler::tests::bounded_model_reservation_owner_blocks_residual_capacity",
+              "outbound::scheduler::tests::retired_owner_and_live_parked_queue_refill_matrix",
+              "outbound::scheduler::tests::surviving_lane_keeps_its_existing_owner_exemption",
+              "outbound::scheduler::tests::exact_reservation_ticket_bounds_weighted_progress_during_live_lane_succession",
+              "outbound::scheduler::tests::fitting_older_prefix_is_independent_of_later_lane_successors",
+              "outbound::scheduler::tests::parked_priority_convergence_preserves_original_sequence",
+              "outbound::scheduler::tests::replacing_lane_head_preserves_current_rank_not_successor_rank",
+              "outbound::scheduler::tests::cancelling_lane_head_rekeys_survivor_before_peer_arbitration",
+              "outbound::scheduler::tests::blocked_lane_head_replacement_rechecks_actual_head_rank",
+              "outbound::scheduler::tests::retired_blocked_lane_wake_cannot_change_reused_lane_admission",
+              "outbound::scheduler::tests::replacing_blocked_head_invalidates_exact_wake_before_new_slot",
+              "outbound::actor::tests::ordering::cancelled_blocked_lane_reuse_has_same_public_permit_trace_as_fresh_lane",
+              "outbound::actor::tests::ordering::changed_parked_lane_head_orders_public_permits_at_refill",
+              "outbound::scheduler::tests::parked_rank_lifecycle_churn_preserves_age_and_exact_ticket",
+              "outbound::scheduler::tests::parked_index_rebuild_drains_only_current_locations",
+              "outbound::scheduler::tests::obsolete_unlaned_blocked_node_cannot_replace_current_location",
+              "outbound::scheduler::tests::cancelling_a_lanes_only_job_removes_the_lane",
+              "outbound::actor::tests::ordering::parked_maturation_orders_public_permits_by_current_priority",
+              "outbound::scheduler::tests::next_deadline_wakes_immediately_for_expired_reservation_with_parked_jobs",
+              "outbound::scheduler::tests::expired_reservation_rearm_grants_fitting_queue_before_returning",
+              "outbound::scheduler::tests::parked_candidates_join_active_chat_hold_and_preserve_cross_scope_progress",
+              "outbound::actor::tests::ordering::live_serial_lane_successors_do_not_postpone_older_weighted_waiters",
+              "outbound::actor::tests::ordering::fitting_older_prefix_precedes_already_pending_bounded_lane_successors",
+              "drafter::machine::tests::closed_flush_waiters_are_removed_without_losing_live_targets",
+              "drafter::machine::tests::cancelled_flush_withdraws_only_urgent_admission_and_normal_preview_recovers",
+              "drafter::machine::tests::cancelled_flush_peer_does_not_restart_live_admission",
+              "drafter::machine::tests::cancelled_flush_peer_does_not_prevent_terminal_shutdown",
+              "drafter::machine::tests::cancelled_flush_does_not_restart_ordinary_due_admission",
+              "drafter::machine::tests::simultaneous_flush_cancellation_and_grant_never_force_obsolete_urgency",
+              "drafter::machine::tests::flush_join_preserves_refresh_only_for_already_delivered_target",
+              "drafter::machine::tests::mandatory_refresh_bypasses_pre_grant_noop",
+              "drafter::machine::tests::mandatory_refresh_bypasses_post_grant_noop",
+              "outbound::actor::tests::actor_reports_identity_exhaustion_and_drains_existing_permit",
+              "outbound::scheduler::tests::exhausted_job_identity_rejects_replacement_before_mutating_live_tickets",
+              "outbound::scheduler::tests::removed_rate_window_retains_unexpired_debit_until_natural_expiry",
+              "outbound::scheduler::tests::reconfigured_window_carries_each_live_debit_once_without_resurrection",
+              "outbound::scheduler::tests::temporary_shorter_window_does_not_discard_live_longer_debit",
+              "outbound::scheduler::tests::idle_retained_windows_schedule_cleanup_without_waiting_jobs",
+              "outbound::scheduler::tests::foreign_parked_owner_expiry_allows_current_peer_rank",
+              "drafter::source::tests::flush_segment_identity_never_aliases_reused_ordinals",
+              "drafter::machine::tests::dirty_watchdog_precedes_coalesce_pre_grant",
+              "drafter::machine::tests::dirty_watchdog_precedes_coalesce_post_grant",
+              "drafter::machine::tests::plain_update_during_refresh_wait_reclassifies_when_coalesced_due",
+              "drafter::machine::tests::plain_update_during_refresh_wait_keeps_refresh_before_coalescing",
+              "drafter::machine::tests::refresh_event_uses_actual_snapshot_before_coalescing",
+              "drafter::machine::tests::refresh_event_once_for_reclassified_coeligible_request",
+              "drafter::machine::tests::abandoned_refresh_admission_does_not_count_request",
+              "drafter::source::tests::snapshot_future_or_retired_high_revision_cannot_clear_dirty",
+              "drafter::source::tests::accumulator_future_or_retired_high_revision_cannot_clear_dirty",
+              "outbound::actor::tests::observer_start_failure_preserves_working_sink_and_allows_reinstall",
+              "outbound::actor::tests::latest_wins_ingress_refusal_does_not_supersede_accepted_slot",
+              "outbound::adaptor::tests::scheduled_send_ref_snapshot_clone_is_distinct_from_deferred_inner_call",
+          )
+          for name in required:
+              if lines[f"test {name} ... ok"] != 1:
+                  raise SystemExit(f"Required async case not executed exactly once: {name}")
+          print(f"PASS: {len(required)} additional named async regressions")
+          PYTHON
+
+      - name: Model-generated asynchronous trace inventory
+        shell: bash
+        env:
+          CLASS_TEST_LANE: ${{ matrix.rust }}
+        run: |
+          set -euo pipefail
+          report=$(mktemp)
+          trap 'rm -f -- "$report"' EXIT
+          source_capture_dir=$(mktemp -d)
+          trap 'rm -f -- "$report"; rm -rf -- "$source_capture_dir"' EXIT
+          python3 scripts/check_async_protocol_contract.py --self-test
+          python3 -B verification/cleanroom/class-coverage/check_composed_class_ci.py \
+            --root "$GITHUB_WORKSPACE" --ci --capture-before "$source_capture_dir/source.before.json"
+          # Emit captured successful-test output in a separate section after result rows.
+          unset RUST_TEST_NOCAPTURE
+          cargo +${{ matrix.toolchain }} test --locked --tests ${{ matrix.features }} independent_ -- --format pretty --show-output --test-threads=1 | tee "$report"
+          python3 scripts/check_async_protocol_contract.py --runtime "$report"
+          python3 scripts/check_drafter_abort_contract.py --self-test
+          python3 scripts/check_drafter_abort_contract.py --runtime "$report"
+          # Reuse the same actual independent_* log; no extra Cargo build or test run.
+          python3 -B verification/cleanroom/generate_scheduler_accounting_traces.py \
+            --out crates/teloxide-core/tests/fixtures/scheduler-accounting-traces.jsonl --check
+          python3 -B verification/cleanroom/verify_scheduler_accounting_trace.py --self-test
+          python3 -B verification/cleanroom/verify_scheduler_accounting_trace.py \
+            --fixture crates/teloxide-core/tests/fixtures/scheduler-accounting-traces.jsonl --report "$report"
+          python3 -B verification/cleanroom/verify_scheduler_accounting_trace.py \
+            --terminal-cutoff --report "$report"
+          python3 -B verification/cleanroom/verify_scheduler_accounting_trace.py \
+            --lease-horizon --report "$report"
+          python3 -B verification/cleanroom/verify_scheduler_accounting_trace.py \
+            --pending-wall --report "$report"
+          python3 -B verification/cleanroom/verify_scheduler_accounting_trace.py \
+            --post-poll-wall --report "$report"
+          python3 -B verification/cleanroom/generate_outbox_lifecycle_traces_v2.py \
+            --out crates/teloxide-core/tests/fixtures/outbox-lifecycle-traces-v2.jsonl --check
+          python3 -B verification/cleanroom/verify_outbox_lifecycle_trace.py --self-test
+          python3 -B verification/cleanroom/verify_outbox_lifecycle_trace.py \
+            --fixture crates/teloxide-core/tests/fixtures/outbox-lifecycle-traces-v2.jsonl --report "$report"
+          python3 -B verification/cleanroom/class-coverage/check_class_coverage.py --self-test
+          python3 -B verification/cleanroom/class-coverage/check_class_mutation_links.py --self-test
+          python3 -B verification/cleanroom/class-coverage/check_composed_class_ci.py --self-test
+          python3 -B verification/cleanroom/class-coverage/check_composed_class_ci.py \
+            --root "$GITHUB_WORKSPACE" --report "$report" --ci \
+            --before-source "$source_capture_dir/source.before.json" \
+            --evidence-dir "$RUNNER_TEMP/composed-class-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${CLASS_TEST_LANE}"
+
+      - name: Archive composed class runtime observations
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: composed-class-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.rust }}
+          path: ${{ runner.temp }}/composed-class-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.rust }}/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Native Storage V2 conformance
         if: ${{ matrix.rust == 'stable' }}
+        shell: bash
         run: |
+          set -euo pipefail
+          report=$(mktemp)
+          trap 'rm -f -- "$report"' EXIT
           cargo +${{ matrix.toolchain }} test --locked -p telorite-storage --lib \
-            --no-default-features --features full,turso-storage v2
+            --no-default-features --features full,turso-storage v2 | tee "$report"
+          for test_name in \
+            redis_v2::tests::review_redis_acquire_after_pool_wait \
+            redis_v2::tests::review_redis_renew_after_pool_wait \
+            sqlite_v2::tests::review_sqlite_renew_after_writer_wait \
+            turso_v2::tests::review_turso_renew_after_writer_wait \
+            v2::tests::inmem_renewal_never_shortens_autocommit_or_transaction \
+            sqlite_v2::tests::sqlite_renewal_never_shortens_autocommit_or_transaction \
+            turso_v2::tests::turso_renewal_never_shortens_autocommit_or_transaction \
+            postgres_v2::tests::postgres_renewal_never_shortens_autocommit_or_transaction \
+            redis_v2::tests::redis_renewal_never_shortens \
+            v2::tests::inmem_semantic_v02_post_state \
+            v2::tests::inmem_semantic_v06_post_state \
+            sqlite_v2::tests::sqlite_semantic_v02_post_state \
+            sqlite_v2::tests::sqlite_semantic_v06_post_state \
+            turso_v2::tests::turso_semantic_v02_post_state \
+            turso_v2::tests::turso_semantic_v06_post_state \
+            postgres_v2::tests::postgres_semantic_v02_post_state \
+            postgres_v2::tests::postgres_semantic_v06_post_state \
+            redis_v2::tests::redis_semantic_v02_post_state \
+            redis_v2::tests::redis_semantic_v06_post_state \
+            redis_v2::tests::redis_semantic_v08_synthetic_backend_error
+          do
+            [[ $(grep -Fxc "test $test_name ... ok" "$report") -eq 1 ]]
+          done
           cargo +${{ matrix.toolchain }} test --locked -p telorite-storage \
             --no-default-features --features full,turso-storage --test statistics_conformance
 
@@ -283,6 +608,9 @@ jobs:
             dispatching::event_ops::tests::fold_keeps_letters_and_marks_drops_rest \
             dispatching::event_ops::tests::fold_needle_rejects_empty_after_folding \
             dispatching::event_ops::tests::fold_drops_orphan_marks_and_emoji_only_needles \
+            dispatching::event_ops::tests::fold_marks_require_an_adjacent_real_letter \
+            dispatching::event_ops::tests::prepared_fold_needle_matches_original_hangul \
+            dispatching::event_ops::tests::fold_is_idempotent_on_composed_and_filtered_sequences \
             dispatching::event_ops::tests::raw_arguments_are_normalised_inside_predicates \
             dispatching::event_ops::tests::dts_interface_matches_normalized_event_fields \
             dispatching::event_ops::tests::ops_match_bundle_semantics \
@@ -297,6 +625,108 @@ jobs:
             grep -Fx "test $test_name ... ok" "$log"
           done
 
+          # Keep the independent public facade reproducer and attribution
+          # controls on both event-ops feature lanes. The ordinary workspace
+          # matrix does not necessarily enable this opt-in feature.
+          cargo "+$EVENT_OPS_TOOLCHAIN" test --locked -p telorite \
+            "${features[@]}" --test review_event_ops -- --format pretty | tee "$log"
+          for test_name in \
+            sender_chat_takes_precedence_over_compatibility_user \
+            reply_to_sender_chat_has_no_user_interaction \
+            orphan_alphabetic_combining_mark_is_rejected \
+            prevalidated_needle_matches_the_same_text \
+            dropped_emoji_does_not_leave_selector \
+            ordinary_reply_keeps_both_users \
+            self_reply_keeps_target_without_interaction
+          do
+            grep -Fx "test $test_name ... ok" "$log"
+          done
+
+          cargo "+$EVENT_OPS_TOOLCHAIN" test --locked -p telorite \
+            "${features[@]}" --test review_event_ops_attribution -- --format pretty | tee "$log"
+          for test_name in \
+            edited_sender_chat_takes_precedence_over_compatibility_user \
+            sender_chat_without_compatibility_user_is_still_anonymous \
+            anonymous_reply_to_real_user_cannot_create_interaction \
+            reply_to_sender_chat_without_compatibility_from_keeps_reference \
+            edited_reply_to_sender_chat_has_no_user_interaction \
+            edit_keeps_reply_relationship_without_creating_another_interaction \
+            channel_posts_remain_outside_v1_subscriptions
+          do
+            grep -Fx "test $test_name ... ok" "$log"
+          done
+
+          # Clean-room fixture projections are independent of implementation and
+          # must execute in both opt-in event-ops lanes.
+          cargo "+$EVENT_OPS_TOOLCHAIN" test --locked -p telorite \
+            "${features[@]}" --test review_cleanroom_event_ops -- --format pretty | tee "$log"
+          grep -Fx "test cleanroom_telegram_identity_matrix ... ok" "$log"
+          grep -Fx "test cleanroom_typed_identity_nonempty_optional_fields ... ok" "$log"
+          grep -Fx "test cleanroom_unicode_metamorphic_matrix ... ok" "$log"
+          cargo "+$EVENT_OPS_TOOLCHAIN" test --locked -p telorite \
+            "${features[@]}" --test review_event_ops_unicode18 -- --format pretty | tee "$log"
+          grep -Fx "test cleanroom_unicode18_all_marks ... ok" "$log"
+          grep -Fx "test cleanroom_unicode18_forward_assignment_boundary ... ok" "$log"
+          cargo "+$EVENT_OPS_TOOLCHAIN" test --locked -p telorite \
+            "${features[@]}" --test semantic_e02_independent_projection -- --format pretty | tee "$log"
+          grep -Fx "test independent_unicode_class_projection_and_pairs ... ok" "$log"
+          grep -Fx "test independent_hangul_recomposition_witness ... ok" "$log"
+          cargo "+$EVENT_OPS_TOOLCHAIN" test --locked -p telorite \
+            "${features[@]}" --test review_cleanroom_outbound -- --format pretty | tee "$log"
+          grep -Fx "test cleanroom_outbound_runtime_matrix ... ok" "$log"
+
+      - name: Test event operations with the minimum Unicode dependency
+        if: ${{ matrix.rust == 'stable' || matrix.rust == 'msrv' }}
+        shell: bash
+        env:
+          EVENT_OPS_TOOLCHAIN: ${{ matrix.toolchain }}
+        run: |
+          set -euo pipefail
+          # A standalone consumer explicitly selects the supported floor. Copying
+          # the workspace lock seeds the remaining resolution without mutating it.
+          probe=$(mktemp -d)
+          trap 'rm -rf -- "$probe"' EXIT
+          cp Cargo.lock "$probe/Cargo.lock"
+          cat > "$probe/Cargo.toml" <<EOF
+          [package]
+          name = "event-ops-unicode-minimum"
+          version = "0.0.0"
+          edition = "2024"
+          publish = false
+          [workspace]
+          [features]
+          event-ops = []
+          [dependencies]
+          telorite = { path = "$GITHUB_WORKSPACE/crates/teloxide", default-features = false, features = ["event-ops"] }
+          unicode-normalization = "=0.1.26"
+          [[test]]
+          name = "review_event_ops_unicode18"
+          path = "$GITHUB_WORKSPACE/crates/teloxide/tests/review_event_ops_unicode18.rs"
+          [[test]]
+          name = "semantic_e02_independent_projection"
+          path = "$GITHUB_WORKSPACE/crates/teloxide/tests/semantic_e02_independent_projection.rs"
+          EOF
+          # Do not let a future change accidentally lower the declared floor.
+          python3 -c 'import tomllib; d=tomllib.load(open("crates/teloxide/Cargo.toml","rb")); assert d["dependencies"]["unicode-normalization"]["version"] == "0.1.26"'
+          cargo "+$EVENT_OPS_TOOLCHAIN" metadata --format-version 1 \
+            --manifest-path "$probe/Cargo.toml" > "$probe/metadata.json"
+          python3 - "$probe/metadata.json" <<'PY'
+          import json, sys
+          packages = json.load(open(sys.argv[1]))["packages"]
+          versions = [p["version"] for p in packages if p["name"] == "unicode-normalization"]
+          assert versions == ["0.1.26"], versions
+          PY
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo "+$EVENT_OPS_TOOLCHAIN" \
+            test --locked --manifest-path "$probe/Cargo.toml" --features event-ops \
+            --test review_event_ops_unicode18 -- --format pretty | tee "$probe/report"
+          grep -Fx "test cleanroom_unicode18_all_marks ... ok" "$probe/report"
+          grep -Fx "test cleanroom_unicode18_forward_assignment_boundary ... ok" "$probe/report"
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo "+$EVENT_OPS_TOOLCHAIN" \
+            test --locked --manifest-path "$probe/Cargo.toml" --features event-ops \
+            --test semantic_e02_independent_projection -- --format pretty | tee "$probe/report"
+          grep -Fx "test independent_unicode_class_projection_and_pairs ... ok" "$probe/report"
+          grep -Fx "test independent_hangul_recomposition_witness ... ok" "$probe/report"
+
       - name: Test opt-in atomic dialogue storage
         if: ${{ matrix.rust == 'stable' }}
         run: |
@@ -308,6 +738,20 @@ jobs:
         if: ${{ matrix.rust == 'stable' }}
         run: |
           cargo +${{ matrix.toolchain }} test --locked -p telorite --features full,update-queue-limit --lib dispatching::dispatcher::tests
+
+      - name: Test opt-in webhook backpressure and shutdown composition
+        if: ${{ matrix.rust == 'stable' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          report=$(mktemp)
+          trap 'rm -f -- "$report"' EXIT
+          cargo +${{ matrix.toolchain }} test --locked -p telorite \
+            --features full,update-queue-limit --test webhook_dispatch_drain -- --format pretty | tee "$report"
+          grep -Fx 'test graceful_shutdown_drains_acknowledged_webhooks_while_backpressured ... ok' "$report"
+          cargo +${{ matrix.toolchain }} test --locked -p telorite \
+            --features full,update-queue-limit --test review_cleanroom_webhook -- --format pretty | tee "$report"
+          grep -Fx 'test cleanroom_local_webhook_lifecycle_matrix ... ok' "$report"
 
       - name: Test opt-in rich text projection
         if: ${{ matrix.rust == 'stable' }}

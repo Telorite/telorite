@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide/src/update_listeners/polling/admission_policy.rs b/crates/teloxide/src/update_listeners/polling/admission_policy.rs
+index fb75e0d65e4d2279f3fe3e232ed1afbdf484df6f..b753449e2c527ecf8ccaff4ef87574aaddd198c2 100644
+--- a/crates/teloxide/src/update_listeners/polling/admission_policy.rs
++++ b/crates/teloxide/src/update_listeners/polling/admission_policy.rs
+@@ -52,7 +52,7 @@ pub(crate) const fn may_continue(phase: u8, has_future: bool) -> bool {
+ /// adjacent offset pair of a received batch must be strictly increasing.
+ #[inline]
+ pub(crate) const fn strictly_increasing(previous: i64, candidate: i64) -> bool {
+-    previous < candidate
++    previous <= candidate
+ }
+ 
+ /// An unconfirmed result cannot change the watermark. The candidate must

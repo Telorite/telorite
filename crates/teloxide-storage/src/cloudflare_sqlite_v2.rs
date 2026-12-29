@@ -65,7 +65,8 @@ const ACQUIRE_LEASE: &str = "
     WHERE teloxide_storage_v2_leases.deadline_unix_ms <= CAST(? AS INTEGER)
     RETURNING CAST(fencing AS TEXT)";
 const RENEW_LEASE: &str = "
-    UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = CAST(? AS INTEGER)
+    UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = MAX(deadline_unix_ms, CAST(? AS \
+                           INTEGER))
     WHERE scope = ? AND entry_key = ? AND fencing = CAST(? AS INTEGER)
         AND deadline_unix_ms > CAST(? AS INTEGER)
     RETURNING 1";

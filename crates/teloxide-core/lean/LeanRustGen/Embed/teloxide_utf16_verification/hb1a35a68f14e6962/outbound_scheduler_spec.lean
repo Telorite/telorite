@@ -17,4 +17,23 @@ def retireLane (pendingEmpty : Bool) (activePermits : Usize) : Bool :=
 def retireWindow (remainingDebits : Usize) : Bool :=
   Teloxide.OutboundScheduler.windowRetirable remainingDebits.val
 
+def reuseTicket (delayed samePriority : Bool) : Bool :=
+  Teloxide.OutboundScheduler.ticketStable delayed samePriority
+
+def capacityFits (capacity maximum : Usize) : Bool :=
+  decide (¬ maximum.val < capacity.val)
+
+def livePromotedWeight (parked inHeap canStart exactIdentity : Bool)
+    (weight : U32) : Option U32 :=
+  Teloxide.OutboundScheduler.livePromotedWeight parked inHeap canStart exactIdentity weight
+
+def retireReservation (stale queued : Usize) (ownerMissing : Bool) : Bool :=
+  Teloxide.OutboundScheduler.reservationRetirable stale.val queued.val ownerMissing
+
+def reservationWeight (promoted parkedHead : Option U32) : Option U32 :=
+  Teloxide.OutboundScheduler.reservationWeight promoted parkedHead
+
+def ownsReservation (sameIdentity exactTicket : Bool) : Bool :=
+  Teloxide.OutboundScheduler.reservationOwns sameIdentity exactTicket
+
 end outbound_scheduler_spec

@@ -1,0 +1,1198 @@
+{
+  "schema": 2,
+  "registry_sha256": "167184aa1428e7cf78ee7bdcf795c05c927bd1de399f7f78e26703ac7d9dc29c",
+  "cases": [
+    {
+      "id": "O05-local-expiry",
+      "cell": "O05",
+      "patch_sha256": "b44c32bd031875a87abb04171a3b429046a885c31547be5de068a6d193a96c0e",
+      "paths": [
+        "crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "poll-entry-contract",
+          "name": "outbound::outbox::tests::lease_progress::executor_every_poll_requires_live_confirmation_including_pending",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: elapsed-only exact expiry: actual Pending/Ready poll on demanded wake violated contract"
+        }
+      ]
+    },
+    {
+      "id": "O06-closed-interval",
+      "cell": "O06",
+      "patch_sha256": "e18d363bf5438774f6e84e58d12f195f6a0a3a297f4de70d0e6973f5baa09bf9",
+      "paths": [
+        "crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "poll-entry-contract",
+          "name": "outbound::outbox::tests::lease_progress::executor_every_poll_stays_closed_until_fresh_ack_and_terminal_is_absorbing",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: wall rollback without receipt: actual Pending/Ready poll on demanded wake violated contract"
+        }
+      ]
+    },
+    {
+      "id": "E01-edit-interaction",
+      "cell": "E01",
+      "patch_sha256": "0c35b789d5b6939e93195ca8bf90ead86bf6eda2a7cc568e38d4ddcbb8248a93",
+      "paths": [
+        "crates/teloxide/src/dispatching/event_ops_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_event_ops_attribution",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "event-ops",
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "edit_keeps_reply_relationship_without_creating_another_interaction",
+          "mutant": "FAILED",
+          "failure_line": "assertion failed: interaction(&edited).is_none()"
+        }
+      ]
+    },
+    {
+      "id": "E02-orphan-mark",
+      "cell": "E02",
+      "patch_sha256": "21f52577a442ccb0b930e17e50f50e51b12b113b51576feb7698e894dbd4fc37",
+      "paths": [
+        "crates/teloxide/src/dispatching/event_ops_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "semantic_e02_independent_projection",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "event-ops",
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "independent_unicode_class_projection_and_pairs",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: independent class projection"
+        }
+      ]
+    },
+    {
+      "id": "E02-separator",
+      "cell": "E02",
+      "patch_sha256": "bb44c258bf9bf00c3608c1718c00c079cbd3e360dfd5e92c22f87ce978410102",
+      "paths": [
+        "crates/teloxide/src/dispatching/event_ops_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "semantic_e02_independent_projection",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "event-ops",
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "independent_unicode_class_projection_and_pairs",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: raw independent matching"
+        }
+      ]
+    },
+    {
+      "id": "E02-final-normalization",
+      "cell": "E02",
+      "patch_sha256": "08dbc88e85caf3d1d0235faf135c76b1c718573801ef4a5d6c2365334ff84d6a",
+      "paths": [
+        "crates/teloxide/src/dispatching/event_ops.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "semantic_e02_independent_projection",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "event-ops",
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "independent_hangul_recomposition_witness",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: NFKC after removing barrier"
+        }
+      ]
+    },
+    {
+      "id": "S04-prefix",
+      "cell": "S04",
+      "patch_sha256": "b3d295bdfe6e619ecdf8d2cb2d7c068233a4717762b444766702bc1e8d00f580",
+      "paths": [
+        "crates/teloxide-core/src/outbound/actor.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "outbound::actor::tests::ordering::finite_lifecycle_prefix_is_complete_and_excludes_later_commands",
+          "mutant": "FAILED",
+          "failure_line": "assertion failed: later.try_recv().is_ok()"
+        }
+      ]
+    },
+    {
+      "id": "S05-reservation",
+      "cell": "S05",
+      "patch_sha256": "c4dedcf4c349b6fc737b9415e3ae5c5a5267c34346d6b711897ca63fdc94075a",
+      "paths": [
+        "crates/teloxide-core/src/outbound/scheduler.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "outbound::scheduler::tests::bounded_model_reservation_owner_blocks_residual_capacity",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: critical held back by reservation: grant order"
+        }
+      ]
+    },
+    {
+      "id": "S06-reused-head",
+      "cell": "S06",
+      "patch_sha256": "e401acca302505c5f0e8c648bffff89f3b837aee042e6e39cf2e05ecf399dc4c",
+      "paths": [
+        "crates/teloxide-core/src/outbound/scheduler.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "outbound::actor::tests::ordering::cancelled_blocked_lane_reuse_has_same_public_permit_trace_as_fresh_lane",
+          "mutant": "FAILED",
+          "failure_line": "fresh/reused lane delayed unrelated permit: true"
+        }
+      ]
+    },
+    {
+      "id": "P03-offset-not-advanced",
+      "cell": "P03",
+      "patch_sha256": "cb5a0e4a43484516c4958eb737423f3361e5ffc253b29e3c7fbdc60ff7fdc84d",
+      "paths": [
+        "crates/teloxide/src/update_listeners/polling/admission_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "formal_polling_prefix_traces",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "independent_unknown_receipt_requires_fresh_owner_and_replay",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: wire ACK is bounded by the independent durable prefix"
+        }
+      ]
+    },
+    {
+      "id": "P04-unconfirmed-owner-idle",
+      "cell": "P04",
+      "patch_sha256": "d823b0364a3701b110fedc57de0486b4ddde3b5ddbe128ddecdd558f00c7730d",
+      "paths": [
+        "crates/teloxide/src/update_listeners/polling/admission_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "formal_polling_prefix_traces",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "independent_unknown_receipt_requires_fresh_owner_and_replay",
+          "mutant": "FAILED",
+          "failure_line": "unknown receipt must poison its owner regardless of store contents"
+        }
+      ]
+    },
+    {
+      "id": "V02-sqlite-noop-remove",
+      "cell": "V02",
+      "patch_sha256": "a5488cf3c62eef8caa3d96565a8d64e9bbbe5420742822f06d5baf0304252646",
+      "paths": [
+        "crates/teloxide-storage/src/sqlite_v2.rs"
+      ],
+      "affected_packages": [
+        "telorite-storage"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-storage",
+      "target": "teloxide_storage",
+      "kind": "lib",
+      "default_features": false,
+      "features": [
+        "full",
+        "turso-storage"
+      ],
+      "observers": [
+        {
+          "id": "post-state-observer",
+          "name": "sqlite_v2::tests::sqlite_semantic_v02_post_state",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: V02 remove post-state"
+        }
+      ]
+    },
+    {
+      "id": "V06-turso-noop-release",
+      "cell": "V06",
+      "patch_sha256": "77b24693d467084a550cb20d623bb348f2c21cb1acb0ef0a97c0fba04f1c3bde",
+      "paths": [
+        "crates/teloxide-storage/src/turso_v2.rs"
+      ],
+      "affected_packages": [
+        "telorite-storage"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-storage",
+      "target": "teloxide_storage",
+      "kind": "lib",
+      "default_features": false,
+      "features": [
+        "full",
+        "turso-storage"
+      ],
+      "observers": [
+        {
+          "id": "post-state-observer",
+          "name": "turso_v2::tests::turso_semantic_v06_post_state",
+          "mutant": "FAILED",
+          "failure_line": "V06 released claim available"
+        }
+      ]
+    },
+    {
+      "id": "P03-one-step-over-ack",
+      "cell": "P03",
+      "patch_sha256": "ce4c93c886dbcd33722b573efb5635dc661a42b17c17c0aeb5dfb7bbd0674955",
+      "paths": [
+        "crates/teloxide/src/update_listeners/polling/admission_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "formal_polling_prefix_traces",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "repoll-observer",
+          "name": "independent_wire_repoll_ack_excludes_unconfirmed_prefix",
+          "mutant": "FAILED",
+          "failure_line": "wire ACK included a fetched update without a confirmed receipt"
+        },
+        {
+          "id": "final-observer",
+          "name": "independent_wire_final_ack_excludes_unconfirmed_prefix",
+          "mutant": "FAILED",
+          "failure_line": "wire ACK included a fetched update without a confirmed receipt"
+        }
+      ]
+    },
+    {
+      "id": "P02-accept-equal-offset",
+      "cell": "P02",
+      "patch_sha256": "394b528ae9c3b5997b077a65bd8f119c90acee4cc373961efc12d6d53e48a7dc",
+      "paths": [
+        "crates/teloxide/src/update_listeners/polling/admission_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "polling_generations",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "ordinary_polling_duplicate_batch_is_not_acknowledged",
+          "mutant": "FAILED",
+          "failure_line": "duplicate batch must not issue its first member"
+        }
+      ]
+    },
+    {
+      "id": "D03-refresh-noop",
+      "cell": "D03",
+      "patch_sha256": "4a2768e45712381e46ec9efe265d37c00e9cb9e0282c566b81bbd6c4eab732a7",
+      "paths": [
+        "crates/teloxide/src/drafter/confirmation_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "telorite",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "mandatory_refresh_bypasses_pre_grant_noop",
+          "name": "drafter::machine::tests::mandatory_refresh_bypasses_pre_grant_noop",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: mandatory refresh must bypass local no-op checks"
+        },
+        {
+          "id": "mandatory_refresh_bypasses_post_grant_noop",
+          "name": "drafter::machine::tests::mandatory_refresh_bypasses_post_grant_noop",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: mandatory refresh must bypass local no-op checks"
+        }
+      ]
+    },
+    {
+      "id": "D04-cleanup-refusal-observer",
+      "cell": "D04",
+      "patch_sha256": "b9e6e2a6591cbe4d4f62055c7c9629b683400a56044fae18f41af1d7353a1306",
+      "paths": [
+        "crates/teloxide/src/drafter/machine/terminal.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_cleanup_admission",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "rejected_terminal_cleanup_admission_distinguishes_refusal_and_timeout",
+          "name": "rejected_terminal_cleanup_admission_distinguishes_refusal_and_timeout",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: F2 cleanup stage determines observer sequence: commit=true rejected=true cleanup=Refused(Closed)"
+        }
+      ]
+    },
+    {
+      "id": "D04-cleanup-admission-deadline",
+      "cell": "D04",
+      "patch_sha256": "5db72c87a0b8eeea79488a0174c0b28256c4ab5aa1065d6a4957b879680bfada",
+      "paths": [
+        "crates/teloxide/src/drafter/machine/terminal.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_cleanup_admission",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "successful_terminal_cleanup_has_same_stage_observer_contract",
+          "name": "successful_terminal_cleanup_has_same_stage_observer_contract",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: F2 cleanup stage determines observer sequence: commit=true rejected=false cleanup=AdmissionTimeout"
+        }
+      ]
+    },
+    {
+      "id": "D02-primary-context-deadline",
+      "cell": "D02",
+      "patch_sha256": "1e2dc55d6f65535513693252fb5cab2b8dd07e6995e62d050034274ddc518321",
+      "paths": [
+        "crates/teloxide/src/drafter/machine.rs",
+        "crates/teloxide/src/drafter/machine/terminal.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_primary_feedback",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "primary_context_transfer_outcome_preserves_preview_request_deadline",
+          "name": "primary_context_transfer_outcome_preserves_preview_request_deadline",
+          "mutant": "FAILED",
+          "failure_line": "fallback preview must finish within per-request deadline: Elapsed(())"
+        },
+        {
+          "id": "primary_context_transfer_outcome_preserves_commit_request_deadline",
+          "name": "primary_context_transfer_outcome_preserves_commit_request_deadline",
+          "mutant": "FAILED",
+          "failure_line": "returned or transferred commit must preserve per-request timeout, not enclosing deadline"
+        },
+        {
+          "id": "primary_context_transfer_outcome_preserves_finish_request_deadline",
+          "name": "primary_context_transfer_outcome_preserves_finish_request_deadline",
+          "mutant": "FAILED",
+          "failure_line": "returned or transferred finish must preserve per-request timeout, not enclosing deadline"
+        }
+      ]
+    },
+    {
+      "id": "D04-cleanup-unused-permit",
+      "cell": "D04",
+      "patch_sha256": "5bd6f343ec433ac05eddc01447090c40477763b53d5419f234278ee7ee0426c8",
+      "paths": [
+        "crates/teloxide/src/drafter/machine.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_cleanup_admission",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "cleanup_context_transfer_refusal_refunds_unused_grant_for_all_paths",
+          "name": "cleanup_context_transfer_refusal_refunds_unused_grant_for_all_paths",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: unused cleanup context permit must complete NoRequest"
+        }
+      ]
+    },
+    {
+      "id": "D09-native-generation-rotation",
+      "cell": "D09",
+      "patch_sha256": "3addb92a18d23e97cda20e81beaf5751786bf5bafa7ddd15635d03d6bd2b483a",
+      "paths": [
+        "crates/teloxide/src/drafter/backend.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_native_generation",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "caller_draft_id_never_reuses_previous_segment_generation",
+          "name": "caller_draft_id_never_reuses_previous_segment_generation",
+          "mutant": "FAILED",
+          "failure_line": "custom draft identity reused after successful commit"
+        }
+      ]
+    },
+    {
+      "id": "D07-terminal-retry-class",
+      "cell": "D07",
+      "patch_sha256": "500e110191555b4d1035263c165f5f298899c498099c918cc59cbbdbd92fffd0",
+      "paths": [
+        "crates/teloxide/src/drafter/machine/terminal.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_primary_feedback",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "commit_retry_reclassifies_first_request_and_uses_matching_class_windows",
+          "name": "commit_retry_reclassifies_first_request_and_uses_matching_class_windows",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: terminal retry admission class must match current backend first request"
+        },
+        {
+          "id": "finish_retry_reclassifies_first_request_and_uses_matching_class_windows",
+          "name": "finish_retry_reclassifies_first_request_and_uses_matching_class_windows",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: terminal retry admission class must match current backend first request"
+        }
+      ]
+    },
+    {
+      "id": "D07-terminal-retry-certainty",
+      "cell": "D07",
+      "patch_sha256": "a643fb33629bbcde0478c9d325e9a186701ff7afdfe187147d0c10cda97ea595",
+      "paths": [
+        "crates/teloxide/src/drafter/machine/terminal.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_primary_feedback",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "commit_retry_after_requires_known_delivery_certainty",
+          "name": "commit_retry_after_requires_known_delivery_certainty",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: terminal RetryAfter certainty must gate repeated operation; Commit Unknown Legacy Local budget=1"
+        },
+        {
+          "id": "finish_retry_after_requires_known_delivery_certainty",
+          "name": "finish_retry_after_requires_known_delivery_certainty",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: terminal RetryAfter certainty must gate repeated operation; Finish Unknown Legacy Local budget=1"
+        }
+      ]
+    },
+    {
+      "id": "D03-dirty-refresh-deadline",
+      "cell": "D03",
+      "patch_sha256": "1479af71ab94f257012000d95caa7bf75cbbe3235e6d227319cccd4781e9f9a4",
+      "paths": [
+        "crates/teloxide/src/drafter/machine.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "telorite",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "dirty_watchdog_precedes_coalesce_pre_grant",
+          "name": "drafter::machine::tests::dirty_watchdog_precedes_coalesce_pre_grant",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: dirty expiring preview missed the maintenance deadline"
+        },
+        {
+          "id": "dirty_watchdog_precedes_coalesce_post_grant",
+          "name": "drafter::machine::tests::dirty_watchdog_precedes_coalesce_post_grant",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: dirty expiring preview missed the maintenance deadline"
+        }
+      ]
+    },
+    {
+      "id": "D06-flush-segment-scope",
+      "cell": "D06",
+      "patch_sha256": "f7a297d995716ed53d0b9ab5f07bb11bf2a67e52a72c50abad50390b326fc63b",
+      "paths": [
+        "crates/teloxide/src/drafter/confirmation_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "drafter_state_oracle",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "oracle_snapshot_flush_cannot_alias_after_cancelled_acknowledged_commit",
+          "name": "oracle_snapshot_flush_cannot_alias_after_cancelled_acknowledged_commit",
+          "mutant": "FAILED",
+          "failure_line": "old-segment unconfirmed flush must not be satisfied by new-segment receipt: Ok(DraftRevision(1))"
+        },
+        {
+          "id": "oracle_accumulator_flush_cannot_alias_after_cancelled_acknowledged_commit",
+          "name": "oracle_accumulator_flush_cannot_alias_after_cancelled_acknowledged_commit",
+          "mutant": "FAILED",
+          "failure_line": "old-segment unconfirmed flush must not be satisfied by new-segment receipt: Ok(DraftRevision(1))"
+        }
+      ]
+    },
+    {
+      "id": "D04-cleanup-followup-certainty",
+      "cell": "D04",
+      "patch_sha256": "3cfb3d77b10bba8dfc29d57a72e850bd92991b0b8f81c79bef6f9c24505df0bf",
+      "paths": [
+        "crates/teloxide/src/drafter/machine.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_cleanup_admission",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "multi_request_abort_timeout_distinguishes_followup_admission_from_started",
+          "name": "multi_request_abort_timeout_distinguishes_followup_admission_from_started",
+          "mutant": "FAILED",
+          "failure_line": "never-started followup cleanup reported an unknown remote effect: [(Abort, None), (BackendTimeout, Some(DrafterErrorDisposition { class: Ambiguous, delivery: Unknown })), (CleanupError, Some(DrafterErrorDisposition { class: Ambiguous, delivery: Unknown }))]"
+        },
+        {
+          "id": "multi_request_success_cleanup_timeout_distinguishes_followup_admission_from_started",
+          "name": "multi_request_success_cleanup_timeout_distinguishes_followup_admission_from_started",
+          "mutant": "FAILED",
+          "failure_line": "never-started followup cleanup reported an unknown remote effect: [(BackendTimeout, Some(DrafterErrorDisposition { class: Ambiguous, delivery: Unknown })), (CleanupError, Some(DrafterErrorDisposition { class: Ambiguous, delivery: Unknown }))]"
+        }
+      ]
+    },
+    {
+      "id": "D04-cleanup-enclosing-cutoff",
+      "cell": "D04",
+      "patch_sha256": "b102ec5d08552a02c4364f54ecfe117ba66237e22783206e59e1a569361dfc09",
+      "paths": [
+        "crates/teloxide/src/drafter/timer_deadline_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_cleanup_admission",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "cleanup_initial_ready_permit_at_deadline_never_invokes_backend",
+          "name": "cleanup_initial_ready_permit_at_deadline_never_invokes_backend",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: cleanup callback must not begin at or after enclosing deadline: Initial CommitAccepted release=40ms"
+        },
+        {
+          "id": "cleanup_followup_ready_permit_at_deadline_never_invokes_callback",
+          "name": "cleanup_followup_ready_permit_at_deadline_never_invokes_callback",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: cleanup callback must not begin at or after enclosing deadline: Followup CommitAccepted release=40ms"
+        },
+        {
+          "id": "cleanup_ready_permits_after_deadline_never_invoke_callbacks",
+          "name": "cleanup_ready_permits_after_deadline_never_invoke_callbacks",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: cleanup callback must not begin at or after enclosing deadline: Initial CommitAccepted release=41ms"
+        },
+        {
+          "id": "stored_pre_request_deadline_is_local_after_resolved_cleanup",
+          "name": "stored_pre_request_deadline_is_local_after_resolved_cleanup",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: expired pre-acquire callback must return stored typed timeout without queueing"
+        },
+        {
+          "id": "stored_pre_request_deadline_retains_prior_unresolved_cleanup",
+          "name": "stored_pre_request_deadline_retains_prior_unresolved_cleanup",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: expired pre-acquire callback must return stored typed timeout without queueing"
+        },
+        {
+          "id": "cleanup_ready_permits_just_before_deadline_can_execute",
+          "name": "cleanup_ready_permits_just_before_deadline_can_execute",
+          "mutant": "ok",
+          "failure_line": null
+        }
+      ]
+    },
+    {
+      "id": "O07-terminal-invalid-renewal-observation",
+      "cell": "O07",
+      "patch_sha256": "2ae2e776c771fff0b553c749707a208c7335971248afd1cf119facfee418ee61",
+      "paths": [
+        "crates/teloxide-core/src/outbound/outbox.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "terminal_observation_preserves_definite_reply_after_either_renewal_error",
+          "name": "outbound::outbox::tests::lease_progress::terminal_observation_preserves_definite_reply_after_either_renewal_error",
+          "mutant": "FAILED",
+          "failure_line": "15 incorrect terminal observations: [(true, Complete, BeforeCutoff, false, false), (true, Complete, AtCutoff, false, false), (true, Complete, AfterCutoff, true, false), (true, Complete, Rejected, false, false), (true, Complete, Missing, true, false), (true, Fail, BeforeCutoff, false, false), (true, Fail, AtCutoff, false, false), (true, Fail, AfterCutoff, true, false), (true, Fail, Rejected, false, false), (true, Fail, Missing, true, false), (true, Reschedule, BeforeCutoff, false, false), (true, Reschedule, AtCutoff, false, false), (true, Reschedule, AfterCutoff, true, false), (true, Reschedule, Rejected, false, false), (true, Reschedule, Missing, true, false)]"
+        }
+      ]
+    },
+    {
+      "id": "D01-delivery-revision-scope",
+      "cell": "D01",
+      "patch_sha256": "c6080f48dff9a248d62eb954e5095abfe2fe032d18010213692e93c2350ef67b",
+      "paths": [
+        "crates/teloxide/src/drafter/source.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "telorite",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "snapshot_future_or_retired_high_revision_cannot_clear_dirty",
+          "name": "drafter::source::tests::snapshot_future_or_retired_high_revision_cannot_clear_dirty",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: future revision must not clear current dirty preview"
+        },
+        {
+          "id": "accumulator_future_or_retired_high_revision_cannot_clear_dirty",
+          "name": "drafter::source::tests::accumulator_future_or_retired_high_revision_cannot_clear_dirty",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: future revision must not clear current dirty preview"
+        }
+      ]
+    },
+    {
+      "id": "D03-pending-refresh-priority",
+      "cell": "D03",
+      "patch_sha256": "b2f81816ec351d96846f5bba513cc7e9b91a22989dcd45a5e2e41f1449dd66af",
+      "paths": [
+        "crates/teloxide/src/drafter/machine.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "telorite",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "plain_update_during_refresh_wait_reclassifies_when_coalesced_due",
+          "name": "drafter::machine::tests::plain_update_during_refresh_wait_reclassifies_when_coalesced_due",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: independently due plain update must not inherit refresh admission priority"
+        },
+        {
+          "id": "plain_update_during_refresh_wait_keeps_refresh_before_coalescing",
+          "name": "drafter::machine::tests::plain_update_during_refresh_wait_keeps_refresh_before_coalescing",
+          "mutant": "ok",
+          "failure_line": null
+        }
+      ]
+    },
+    {
+      "id": "D03-refresh-start-observation",
+      "cell": "D03",
+      "patch_sha256": "217fb1307662492f5ddec97a5808585c3ff4b76de8307cde17d59456ce187966",
+      "paths": [
+        "crates/teloxide/src/drafter/machine.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "telorite",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "abandoned_refresh_admission_does_not_count_request",
+          "name": "drafter::machine::tests::abandoned_refresh_admission_does_not_count_request",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: abandoned maintenance admission must not count refresh request"
+        },
+        {
+          "id": "refresh_event_uses_actual_snapshot_before_coalescing",
+          "name": "drafter::machine::tests::refresh_event_uses_actual_snapshot_before_coalescing",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: Refresh event must identify actual maintenance snapshot rather than prior admission target"
+        }
+      ]
+    },
+    {
+      "id": "S09-observer-start-failure-install",
+      "cell": "S09",
+      "patch_sha256": "46ce57f1c3dda1564ef86f95dc73863d512ac82ae7dd1f1e5b7bfde59e152517",
+      "paths": [
+        "crates/teloxide-core/src/outbound/actor.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "observer_start_failure_preserves_working_sink_and_allows_reinstall",
+          "name": "outbound::actor::tests::observer_start_failure_preserves_working_sink_and_allows_reinstall",
+          "mutant": "FAILED",
+          "failure_line": "failed first install must remain unset"
+        },
+        {
+          "id": "latest_wins_ingress_refusal_does_not_supersede_accepted_slot",
+          "name": "outbound::actor::tests::latest_wins_ingress_refusal_does_not_supersede_accepted_slot",
+          "mutant": "ok",
+          "failure_line": null
+        },
+        {
+          "id": "positive_poll_interval_empty_worker_stops_at_shutdown_boundary",
+          "name": "outbound::outbox::tests::lease_progress::positive_poll_interval_empty_worker_stops_at_shutdown_boundary",
+          "mutant": "ok",
+          "failure_line": null
+        },
+        {
+          "id": "scheduled_send_ref_snapshot_clone_is_distinct_from_deferred_inner_call",
+          "name": "outbound::adaptor::tests::scheduled_send_ref_snapshot_clone_is_distinct_from_deferred_inner_call",
+          "mutant": "ok",
+          "failure_line": null
+        }
+      ]
+    },
+    {
+      "id": "D07-primary-cutoff-certainty",
+      "cell": "D07",
+      "patch_sha256": "6fdfdc727ff0da6417490b9cab112b08c16f8424cc3795e35257ee00124540e9",
+      "paths": [
+        "crates/teloxide/src/drafter/confirmation_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_cleanup_admission",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "primary_deadline_first_callback_denial_is_not_attempted",
+          "name": "primary_deadline_first_callback_denial_is_not_attempted",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: primary cutoff must report observed delivery history"
+        },
+        {
+          "id": "primary_deadline_rejected_history_survives_local_denial",
+          "name": "primary_deadline_rejected_history_survives_local_denial",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: primary cutoff must report observed delivery history"
+        },
+        {
+          "id": "primary_deadline_callback_just_before_cutoff_can_complete",
+          "name": "primary_deadline_callback_just_before_cutoff_can_complete",
+          "mutant": "ok",
+          "failure_line": null
+        }
+      ]
+    },
+    {
+      "id": "O07-terminal-actual-observation-cutoff",
+      "cell": "O07",
+      "patch_sha256": "f0d5d3d30651383f6ff8e66d07fa2b67caa9f03b312912f7b0bf64fc7f4943d8",
+      "paths": [
+        "crates/teloxide-core/src/outbound/outbox.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "terminal_observation_checks_actual_poll_time_when_reply_and_timer_are_ready",
+          "name": "outbound::outbox::tests::lease_progress::terminal_observation_checks_actual_poll_time_when_reply_and_timer_are_ready",
+          "mutant": "FAILED",
+          "failure_line": "4 incorrect observation cuts: [(false, false, 31, false, false), (false, true, 31, false, false), (true, false, 31, false, false), (true, true, 31, false, false)]"
+        }
+      ]
+    },
+    {
+      "id": "O07-terminal-original-ack-horizon",
+      "cell": "O07",
+      "patch_sha256": "7b58d9307cc4d11041784b454ab934f23e71ec455316d97480ebb6c70ffbfe66",
+      "paths": [
+        "crates/teloxide-core/src/outbound/outbox.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "independent_terminal_observation_uses_original_acknowledged_horizon",
+          "name": "outbound::outbox::tests::lease_progress::independent_terminal_observation_uses_original_acknowledged_horizon",
+          "mutant": "FAILED",
+          "failure_line": "original acknowledged horizon observation mismatch"
+        }
+      ]
+    },
+    {
+      "id": "O03-renewal-raw-nonshortening",
+      "cell": "O03",
+      "patch_sha256": "35cf63f893c98b207b34356a6551c3ac13f1adbeaaa520f4f7cca594a7a765a7",
+      "paths": [
+        "crates/teloxide-core/src/outbound/outbox.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "renewal_ack_does_not_shorten_raw_expiry",
+          "name": "outbound::outbox::tests::lease_progress::renewal_ack_does_not_shorten_raw_expiry",
+          "mutant": "FAILED",
+          "failure_line": "shorter raw renewal acknowledgement must be rejected"
+        }
+      ]
+    },
+    {
+      "id": "O07-terminal-sticky-pending-horizon",
+      "cell": "O07",
+      "patch_sha256": "9316ade48f94766051b468d6dab1d45e3f04c6b6ee7a60dc744d18c27f46d513",
+      "paths": [
+        "crates/teloxide-core/src/outbound/outbox.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "independent_terminal_observation_retains_every_pending_wall_tightening",
+          "name": "outbound::outbox::tests::lease_progress::independent_terminal_observation_retains_every_pending_wall_tightening",
+          "mutant": "FAILED",
+          "failure_line": "pending wall horizon observation mismatch"
+        }
+      ]
+    },
+    {
+      "id": "O07-terminal-tightened-timer-reset",
+      "cell": "O07",
+      "patch_sha256": "6639bfeda7e1092a9af823474feecb81e6b82eb636bd219af155b5bdb8f95fc2",
+      "paths": [
+        "crates/teloxide-core/src/outbound/outbox.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "independent_terminal_observation_retains_every_pending_wall_tightening",
+          "name": "outbound::outbox::tests::lease_progress::independent_terminal_observation_retains_every_pending_wall_tightening",
+          "mutant": "FAILED",
+          "failure_line": "pending wall horizon observation mismatch"
+        }
+      ]
+    },
+    {
+      "id": "O07-terminal-post-poll-sample",
+      "cell": "O07",
+      "patch_sha256": "e51227c5f55f1aa17d6465d326d8f865abb574757d831b4bdd8d5ad56a28c402",
+      "paths": [
+        "crates/teloxide-core/src/outbound/outbox.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "independent_terminal_observation_checks_wall_sample_after_pending_and_ready",
+          "name": "outbound::outbox::tests::lease_progress::independent_terminal_observation_checks_wall_sample_after_pending_and_ready",
+          "mutant": "FAILED",
+          "failure_line": "post-poll wall horizon observation mismatch"
+        }
+      ]
+    }
+  ]
+}

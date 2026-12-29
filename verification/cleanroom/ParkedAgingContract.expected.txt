@@ -1,0 +1,30 @@
+'ParkedAging.priorityBound' depends on axioms: [propext, Quot.sound]
+'ParkedAging.priorityMonotone' depends on axioms: [propext, Quot.sound]
+'ParkedAging.matureAt' depends on axioms: [propext, Quot.sound]
+'ParkedAging.rankRefl' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ParkedAging.rankTotal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ParkedAging.rankTrans' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ParkedAging.rankAntisym' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ParkedAging.distinctPriorityWins' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ParkedAging.tieOlderWins' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ParkedAging.matureOlderWins' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ParkedAging.rankIndependentOfWeight' does not depend on any axioms
+'ParkedAging.bestMember' depends on axioms: [propext]
+'ParkedAging.bestDominates' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ParkedAging.bestPermutation' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ParkedAging.matureOldestSelected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ParkedAging.twoConverged' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ParkedAging.noEarlySelection' depends on axioms: [propext, Quot.sound]
+'ParkedAging.expiryUsesCurrentRank' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ParkedAging.expiryOlderAfterArrival' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ParkedAging.waitTimeMonotone' does not depend on any axioms
+'ParkedAging.waitRetains' does not depend on any axioms
+'ParkedAging.waitOldestRetains' depends on axioms: [propext]
+'ParkedAging.waitMatureRemains' depends on axioms: [propext, Quot.sound]
+'ParkedAging.waitExpiryMatureOldest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ParkedAging.reviewOldOrderInitially' does not depend on any axioms
+'ParkedAging.reviewNoEarly' does not depend on any axioms
+'ParkedAging.reviewConvergence' does not depend on any axioms
+'ParkedAging.reviewExpiry' does not depend on any axioms
+'ParkedAging.reviewDistinctHigher' does not depend on any axioms
+PASS: 94080 permutation expiry cases; 141120 later-arrival expiry cases; 4332 unequal-to-equal convergence strata; 28570 distinct-priority strata

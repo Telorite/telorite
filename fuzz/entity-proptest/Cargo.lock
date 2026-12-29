@@ -1439,7 +1439,7 @@ dependencies = [
 
 [[package]]
 name = "telorite"
-version = "0.21.1"
+version = "0.21.2"
 dependencies = [
  "either",
  "futures",
@@ -1460,7 +1460,7 @@ dependencies = [
 
 [[package]]
 name = "telorite-core"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "bitflags",
  "bytes",
@@ -1505,7 +1505,7 @@ dependencies = [
 
 [[package]]
 name = "telorite-storage"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "futures",
  "log",

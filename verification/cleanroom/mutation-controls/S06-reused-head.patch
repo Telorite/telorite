@@ -1,0 +1,21 @@
+diff --git a/crates/teloxide-core/src/outbound/scheduler.rs b/crates/teloxide-core/src/outbound/scheduler.rs
+index efd6dcf009f9cfd8427d15786cd1dbb9b38ba488..87ad5925fc6e16b39401d3a7456c47dd21150952 100644
+--- a/crates/teloxide-core/src/outbound/scheduler.rs
++++ b/crates/teloxide-core/src/outbound/scheduler.rs
+@@ -3034,16 +3034,7 @@ fn blocked_node_alive(
+         }
+         CandidateRef::Lane(lane) => lanes.get(&lane).is_some_and(|state| {
+             state.in_blocked_heap
+-                && node.lane_origin == Some(state.origin)
+                 && state.blocked_generation == node.generation
+-                && state
+-                    .pending
+-                    .iter()
+-                    .find(|(_, id)| jobs.contains_key(id))
+-                    .is_some_and(|&(_, id)| id == node.job)
+-                && jobs
+-                    .get(&node.job)
+-                    .is_some_and(|job| job.meta.lane == Some(lane) && job.parked_in.is_none())
+         }),
+     }
+ }

@@ -1,0 +1,14 @@
+'DrafterAbortContract.initOK' depends on axioms: [propext, Quot.sound]
+'DrafterAbortContract.preserves' depends on axioms: [propext, Quot.sound]
+'DrafterAbortContract.reachableSound' depends on axioms: [propext, Quot.sound]
+'DrafterAbortContract.noFabricatedReceipt' depends on axioms: [propext, Quot.sound]
+'DrafterAbortContract.pendingNotSkippable' depends on axioms: [propext, Quot.sound]
+'DrafterAbortContract.absentAddressNotSkippable' depends on axioms: [propext, Quot.sound]
+'DrafterAbortContract.canAcknowledgeDeletion' does not depend on any axioms
+'DrafterAbortContract.canLoseDeletionAcknowledgement' does not depend on any axioms
+'DrafterAbortContract.canRefuseBeforeMutation' does not depend on any axioms
+'DrafterAbortContract.successRevokesAddressConfirmation' does not depend on any axioms
+'DrafterAbortContract.unknownRevokesReceiptRetainsAddress' does not depend on any axioms
+'DrafterAbortContract.rejectedRetainsPriorReceipt' does not depend on any axioms
+'DrafterAbortContract.retryGuidanceOwnership' does not depend on any axioms
+'DrafterAbortContract.oneShotGuidance' does not depend on any axioms

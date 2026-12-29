@@ -1,0 +1,44 @@
+diff --git a/crates/teloxide/src/drafter/machine/terminal.rs b/crates/teloxide/src/drafter/machine/terminal.rs
+index d9ed60407c828b191e239c4b86d44e240d95c8f0..22ef26ea77f3191d9d6ea1868756193fc62b75ba 100644
+--- a/crates/teloxide/src/drafter/machine/terminal.rs
++++ b/crates/teloxide/src/drafter/machine/terminal.rs
+@@ -141,14 +141,12 @@ where
+         let mut retry_count = 0;
+         let mut cleanup_feedback = None;
+         let mut primary_progress = None;
++        let request_class = self
++            .backend
++            .as_ref()
++            .expect("backend exists for commit")
++            .first_request_class(DrafterOperation::SegmentCommit);
+         let result = loop {
+-            // A prior attempt can change the backend's first operation.
+-            // Admission must describe this attempt, not the initial one.
+-            let request_class = self
+-                .backend
+-                .as_ref()
+-                .expect("backend exists for commit")
+-                .first_request_class(DrafterOperation::SegmentCommit);
+             let (permit, operation_deadline) = match wait_for_terminal_permit(
+                 &self.limiter,
+                 key,
+@@ -565,14 +563,12 @@ where
+         let mut retry_count = 0;
+         let mut cleanup_feedback = None;
+         let mut primary_progress = None;
++        let request_class = self
++            .backend
++            .as_ref()
++            .expect("backend exists for finish")
++            .first_request_class(DrafterOperation::Final);
+         let result = loop {
+-            // A prior attempt can change the backend's first operation.
+-            // Admission must describe this attempt, not the initial one.
+-            let request_class = self
+-                .backend
+-                .as_ref()
+-                .expect("backend exists for finish")
+-                .first_request_class(DrafterOperation::Final);
+             let (permit, operation_deadline) = match wait_for_terminal_permit(
+                 &self.limiter,
+                 key,

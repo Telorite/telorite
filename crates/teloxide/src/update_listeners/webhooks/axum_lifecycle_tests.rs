@@ -30,6 +30,7 @@ struct Probe {
     observed: mpsc::UnboundedSender<Observed>,
     hold_response: Option<Arc<Notify>>,
     succeed: bool,
+    delete_succeeds: bool,
 }
 
 async fn mock_api(
@@ -38,12 +39,13 @@ async fn mock_api(
     body: Bytes,
 ) -> Json<serde_json::Value> {
     let path = uri.path().to_ascii_lowercase();
+    let is_delete = path.ends_with("/deletewebhook");
     let bind_error = TcpListener::bind(probe.address).await.err().map(|error| error.kind());
     let _ = probe.observed.send((path, bind_error, body));
     if let Some(hold) = &probe.hold_response {
         hold.notified().await;
     }
-    if probe.succeed {
+    if probe.succeed && (!is_delete || probe.delete_succeeds) {
         Json(serde_json::json!({"ok": true, "result": true}))
     } else {
         Json(
@@ -69,10 +71,19 @@ impl Mock {
         hold_response: Option<Arc<Notify>>,
         succeed: bool,
     ) -> Self {
+        Self::start_with_delete_result(address, hold_response, succeed, true).await
+    }
+
+    async fn start_with_delete_result(
+        address: SocketAddr,
+        hold_response: Option<Arc<Notify>>,
+        succeed: bool,
+        delete_succeeds: bool,
+    ) -> Self {
         let api = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", api.local_addr().unwrap()).parse().unwrap();
         let (observed, requests) = mpsc::unbounded_channel();
-        let state = Arc::new(Probe { address, observed, hold_response, succeed });
+        let state = Arc::new(Probe { address, observed, hold_response, succeed, delete_succeeds });
         let app = Router::new().route("/{*method}", post(mock_api)).with_state(state);
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(async move {
@@ -314,6 +325,57 @@ async fn accepted_webhook_reaches_the_listener_stream_before_normal_stop() {
     stop.stop();
     assert_eq!(mock.next_request().await.0, "/bot123:offline/deletewebhook");
     assert!(timeout(DEADLINE, stream.next()).await.unwrap().is_none());
+    mock.finish().await;
+}
+
+#[tokio::test]
+async fn post_after_stop_cannot_finish_listener_before_delete() {
+    check_post_during_delete(true).await;
+}
+
+#[tokio::test]
+async fn post_after_stop_cannot_finish_listener_before_failed_delete() {
+    check_post_during_delete(false).await;
+}
+
+async fn check_post_during_delete(delete_succeeds: bool) {
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = socket.local_addr().unwrap();
+    let release = Arc::new(Notify::new());
+    let mut mock =
+        Mock::start_with_delete_result(address, Some(release.clone()), true, delete_succeeds).await;
+    // Allow setWebhook immediately. Hold deleteWebhook until after the late POST.
+    release.notify_one();
+    let options = options(address).secret_token("local_fixture".into());
+    let mut listener = timeout(
+        DEADLINE,
+        axum_with_listener(mock.bot.clone(), options, socket, DEFAULT_QUEUE_CAPACITY, None),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_set_webhook_bound(mock.next_request().await);
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let send = |id: u32| {
+        client
+            .post(format!("http://{address}/tg"))
+            .header("x-telegram-bot-api-secret-token", "local_fixture")
+            .body(serde_json::json!({"update_id":id,"future_update_kind":true}).to_string())
+            .timeout(DEADLINE)
+            .send()
+    };
+    assert_eq!(send(7).await.unwrap().status(), reqwest::StatusCode::OK);
+    listener.stop_token().stop();
+    assert_eq!(mock.next_request().await.0, "/bot123:offline/deletewebhook");
+    let mut stream = Box::pin(listener.as_stream());
+    assert_eq!(stream.next().await.unwrap().unwrap().id.0, 7);
+    let mut next = Box::pin(stream.next());
+    assert!(futures::poll!(&mut next).is_pending());
+    assert_eq!(send(8).await.unwrap().status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    let early = futures::poll!(&mut next);
+    release.notify_one();
+    assert!(early.is_pending(), "post-stop 503 caused premature end of stream: {early:?}");
+    assert!(timeout(DEADLINE, next).await.unwrap().is_none());
     mock.finish().await;
 }
 

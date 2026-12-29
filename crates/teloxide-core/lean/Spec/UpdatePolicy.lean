@@ -42,4 +42,38 @@ def storedUpdateAction (headerValid : Bool) (kind : U8)
 def quarantineIdsMatch (storedId payloadId : U32) : Bool :=
   storedId = payloadId
 
+/-- Abstract receive-side EOF for a bounded webhook queue with no outstanding
+reservations. Only routers and live request handlers own senders. A stopped
+caller-served listener closes its receiver. The managed server keeps its
+router alive through the delete attempt. Rust integration tests check those
+ownership assumptions. Tokio wakeups and the remote API are outside this model. -/
+def webhookEnd (queued routers handlers : Nat) (receiverClosed : Bool) : Prop :=
+  queued = 0 ∧ (receiverClosed = true ∨ routers + handlers = 0)
+
+/-- After the final producer disappears, EOF is observed exactly when the
+whole accepted prefix has been consumed, without a separate stop signal. -/
+@[utf16_audit]
+theorem webhook_last_producer_drain (accepted consumed : Nat) :
+    webhookEnd (accepted - consumed) 0 0 false ↔ accepted ≤ consumed := by
+  exact ⟨fun h => Nat.sub_eq_zero_iff_le.mp h.1,
+    fun h => ⟨Nat.sub_eq_zero_iff_le.mpr h, Or.inr rfl⟩⟩
+
+/-- Finishing any number of handlers cannot produce EOF while the managed
+server still owns a router, even on an already empty queue. -/
+@[utf16_audit]
+theorem webhook_server_retains_sender (queued otherRouters handlers finished : Nat) :
+    ¬ webhookEnd queued (otherRouters + 1) (handlers - finished) false := by
+  intro h
+  rcases h.2 with impossible | zero
+  · cases impossible
+  · exact Nat.succ_ne_zero otherRouters (Nat.eq_zero_of_add_eq_zero_right zero)
+
+/-- Explicit receiver closure drains the same prefix even when copies of
+the caller-served router outlive the stream. -/
+@[utf16_audit]
+theorem webhook_stop_drain (accepted consumed routers handlers : Nat) :
+    webhookEnd (accepted - consumed) routers handlers true ↔ accepted ≤ consumed := by
+  exact ⟨fun h => Nat.sub_eq_zero_iff_le.mp h.1,
+    fun h => ⟨Nat.sub_eq_zero_iff_le.mpr h, Or.inl rfl⟩⟩
+
 end Teloxide.UpdatePolicy

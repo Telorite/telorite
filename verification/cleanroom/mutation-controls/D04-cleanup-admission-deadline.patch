@@ -1,0 +1,21 @@
+diff --git a/crates/teloxide/src/drafter/machine/terminal.rs b/crates/teloxide/src/drafter/machine/terminal.rs
+index d9ed60407c828b191e239c4b86d44e240d95c8f0..26fb9167e2d7878201f7a7044be89fe3bc065be1 100644
+--- a/crates/teloxide/src/drafter/machine/terminal.rs
++++ b/crates/teloxide/src/drafter/machine/terminal.rs
+@@ -26,13 +26,10 @@ where
+     /// backend and must not be invented for a scheduler refusal.
+     pub(super) fn record_cleanup_admission_failure(&self, deadline: bool) {
+         if deadline {
+-            self.record(
+-                DrafterEventKind::OperationDeadlineExceeded,
+-                None,
+-                Some(DrafterOperation::Cleanup),
+-            );
++            self.record_cleanup_timeout();
++        } else {
++            self.record(DrafterEventKind::CleanupError, None, Some(DrafterOperation::Cleanup));
+         }
+-        self.record(DrafterEventKind::CleanupError, None, Some(DrafterOperation::Cleanup));
+     }
+ 
+     async fn run_failed_terminal_cleanup(

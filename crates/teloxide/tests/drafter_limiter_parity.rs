@@ -287,29 +287,30 @@ async fn two_chats_share_global_budget_but_not_chat_budget() {
     assert_eq!(outbound.grants, expected);
 }
 
-/// Divergence (pinned): the first candidate blocked by a full window
-/// reserves that window in the core scheduler and is granted first at
-/// expiry, ahead of later higher-priority waiters (parked as
-/// `Reserved`). The legacy limiter re-evaluates nominal priority among
-/// all available waiters at the deadline, so the later `Final` wins.
-/// After the reservation owner grants, parked candidates compete by
-/// priority in both implementations (4 before 3). FIFO among equals
-/// holds in both.
+/// Cross-lane parity at expiry: an active reservation protects its owner,
+/// but expired holds do not override current priority. The final request
+/// wins the first refill, then equal-priority previews retain FIFO.
+/// This deliberately supersedes the owner-first divergence in v0.21.1;
+/// strict same-lane FIFO remains independently covered below.
 #[tokio::test(start_paused = true)]
-async fn priority_arrival_diverges_due_to_reservation_owner() {
+async fn priority_arrival_agrees_at_reservation_expiry() {
     let cfg = Cfg::std();
     let steps = vec![
         Step::req(1, 1, DrafterPriority::ChangedPreview),
         Step::req(2, 1, DrafterPriority::ChangedPreview),
         Step::req(3, 1, DrafterPriority::ChangedPreview),
         Step::req(4, 1, DrafterPriority::Final),
-        Step::Advance(S),
+        Step::Advance(Duration::from_millis(999)),
+        Step::Advance(Duration::from_millis(1)),
         Step::Advance(S),
         Step::Advance(S),
     ];
     let (legacy, outbound) = both(cfg, &steps).await;
-    assert_eq!(legacy.grants, grants(&[(1, 0), (4, 1000), (2, 2000), (3, 3000)]));
-    assert_eq!(outbound.grants, grants(&[(1, 0), (2, 1000), (4, 2000), (3, 3000)]));
+    let expected = grants(&[(1, 0), (4, 1000), (2, 2000), (3, 3000)]);
+    assert_eq!(legacy.grants, expected);
+    assert_eq!(outbound.grants, expected);
+    assert!(legacy.denied.is_empty());
+    assert!(outbound.denied.is_empty());
 }
 
 #[tokio::test(start_paused = true)]

@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide/src/dispatching/event_ops.rs b/crates/teloxide/src/dispatching/event_ops.rs
+index ca91a763e4ee1892101d4ddd393ca9c9512f8084..855982f3c53a0a637d297a42f7ae615d4be89142 100644
+--- a/crates/teloxide/src/dispatching/event_ops.rs
++++ b/crates/teloxide/src/dispatching/event_ops.rs
+@@ -319,7 +319,7 @@ pub fn fold_text(text: &str) -> String {
+     // Filtering may join previously separated composable characters
+     // (e.g. Hangul Jamo). Finish in the same normalization form used at
+     // entry so callers may safely pass a prepared needle to the predicate.
+-    out.nfkc().collect()
++    out
+ }
+ 
+ /// Validates and folds a `text.fold_contains` needle at publication.

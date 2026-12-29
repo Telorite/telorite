@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide/src/dispatching/event_ops_policy.rs b/crates/teloxide/src/dispatching/event_ops_policy.rs
+index 9667e5d38b25433e84a3aa2d8b38b0c28425df3e..7aa49327af1fa92f20d45bdd29391bfebcf097dc 100644
+--- a/crates/teloxide/src/dispatching/event_ops_policy.rs
++++ b/crates/teloxide/src/dispatching/event_ops_policy.rs
+@@ -135,7 +135,7 @@ pub enum FoldClass {
+ pub const fn fold_keeps(have_base: bool, class: FoldClass) -> bool {
+     match class {
+         FoldClass::Letter => true,
+-        FoldClass::Mark => have_base,
++        FoldClass::Mark => true,
+         FoldClass::Other => false,
+     }
+ }

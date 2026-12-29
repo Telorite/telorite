@@ -1,0 +1,7 @@
+'FlushDemandContract.retained_are_live' depends on axioms: [propext]
+'FlushDemandContract.live_observations_retained' depends on axioms: [propext]
+'FlushDemandContract.prune_preserves_live_demand' depends on axioms: [propext, Quot.sound]
+'FlushDemandContract.abandoned_urgency_withdrawn' does not depend on any axioms
+'FlushDemandContract.ordinary_admission_preserved' does not depend on any axioms
+'FlushDemandContract.any_live_demand_preserved' does not depend on any axioms
+'FlushDemandContract.coalesced_demand_preserved' does not depend on any axioms

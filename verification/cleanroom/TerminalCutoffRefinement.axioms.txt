@@ -1,0 +1,13 @@
+'PrimaryCutoff.deadline_unused_no_start' depends on axioms: [propext]
+'PrimaryCutoff.deadline_unused_one_completion' depends on axioms: [propext]
+'PrimaryCutoff.repeated_deadline_no_second_completion' depends on axioms: [propext]
+'PrimaryCutoff.cutoff_preserves_history' depends on axioms: [propext]
+'PrimaryCutoff.no_history_is_not_attempted' depends on axioms: [propext]
+'PrimaryCutoff.known_rejection_preserved' depends on axioms: [propext]
+'PrimaryCutoff.unresolved_sticky' depends on axioms: [propext, Quot.sound]
+'PrimaryCutoff.actual_start_is_unresolved' depends on axioms: [propext, Quot.sound]
+'PrimaryCutoff.unknown_disallows_known_no_effect_cleanup' depends on axioms: [propext, Quot.sound]
+'PrimaryCutoff.unrelated_receipt_preserves' does not depend on any axioms
+'ObservationClock.readiness_cannot_change_observation' does not depend on any axioms
+'ObservationClock.actual_late_even_if_ready_early' depends on axioms: [propext]
+'ObservationClock.actual_equal_observation_admitted' depends on axioms: [propext, Quot.sound]

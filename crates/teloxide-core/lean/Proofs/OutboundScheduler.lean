@@ -102,4 +102,57 @@ theorem model_outbound_live_window_retained (remainingDebits : Usize)
   simpa [outbound_scheduler_spec.retireWindow,
     Teloxide.OutboundScheduler.windowRetirable, live] using h
 
+unseal Result in
+@[utf16_audit]
+theorem model_outbound_reuse_ticket.proof.refines :
+    model_outbound_reuse_ticket.obligation.refines := by
+  intro delayed samePriority
+  cases delayed <;> cases samePriority <;> rfl
+
+unseal Result in
+@[utf16_audit]
+theorem model_outbound_capacity_fits.proof.refines :
+    model_outbound_capacity_fits.obligation.refines := by
+  intro capacity maximum
+  simp [model_outbound_capacity_fits, outbound_scheduler_policy.capacity_fits,
+    outbound_scheduler_spec.capacityFits, Nat.not_lt]
+
+
+unseal Result in
+@[utf16_audit]
+theorem model_outbound_live_promoted_weight.proof.refines :
+    model_outbound_live_promoted_weight.obligation.refines := by
+  intro parked inHeap canStart exactIdentity weight
+  cases parked <;> cases inHeap <;> cases canStart <;> cases exactIdentity <;> rfl
+
+unseal Result in
+@[utf16_audit]
+theorem model_outbound_retire_reservation.proof.refines :
+    model_outbound_retire_reservation.obligation.refines := by
+  intro stale queued ownerMissing
+  have heq : (stale = queued) ↔ stale.val = queued.val := by
+    constructor
+    · intro h
+      rw [h]
+    · intro h
+      exact UScalar.eq_of_val_eq h
+  cases ownerMissing <;> by_cases h : stale.val = queued.val <;>
+    simp [model_outbound_retire_reservation, outbound_scheduler_policy.retire_reservation,
+      outbound_scheduler_spec.retireReservation, Teloxide.OutboundScheduler.reservationRetirable,
+      heq, h, eq_comm]
+
+unseal Result in
+@[utf16_audit]
+theorem model_outbound_reservation_weight.proof.refines :
+    model_outbound_reservation_weight.obligation.refines := by
+  intro promoted parkedHead
+  cases promoted <;> cases parkedHead <;> rfl
+
+unseal Result in
+@[utf16_audit]
+theorem model_outbound_owns_reservation.proof.refines :
+    model_outbound_owns_reservation.obligation.refines := by
+  intro sameIdentity exactTicket
+  cases sameIdentity <;> cases exactTicket <;> rfl
+
 end teloxide_utf16_verification

@@ -27,6 +27,15 @@ theorem model_message_target_observable.proof.refines :
 
 unseal Result in
 @[utf16_audit]
+theorem model_new_interaction_allowed.proof.refines :
+    model_new_interaction_allowed.obligation.refines := by
+  intro is_edit
+  unfold model_new_interaction_allowed event_ops_policy.new_interaction_allowed
+    event_ops_spec.new_interaction_allowed Teloxide.EventOpsPolicy.newInteractionAllowed
+  cases is_edit <;> simp
+
+unseal Result in
+@[utf16_audit]
 theorem model_member_transition.proof.refines :
     model_member_transition.obligation.refines := by
   intro was_present is_present

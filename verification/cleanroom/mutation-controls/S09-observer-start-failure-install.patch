@@ -1,0 +1,16 @@
+diff --git a/crates/teloxide-core/src/outbound/actor.rs b/crates/teloxide-core/src/outbound/actor.rs
+index 51f429539f24cd048b8b63afd44c164e3227cfec..8fe443098acab73736fc67f00bc20929a39ab651 100644
+--- a/crates/teloxide-core/src/outbound/actor.rs
++++ b/crates/teloxide-core/src/outbound/actor.rs
+@@ -1152,7 +1152,10 @@ impl OutboundActor {
+         });
+         match spawn(consumer) {
+             Ok(()) => self.observer = Some(sender),
+-            Err(_) => log::warn!("failed to start outbound observer consumer"),
++            Err(_) => {
++                self.observer = Some(sender);
++                log::warn!("failed to start outbound observer consumer");
++            }
+         }
+     }
+ 

@@ -2,7 +2,8 @@ use super::limiter::DrafterAcquireError;
 
 use std::{fmt, time::Duration};
 
-/// A monotonically increasing source revision.
+/// A monotonically increasing source revision within the current segment.
+/// A successful segment commit resets this ordinal for the new segment.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub struct DraftRevision(pub u64);
 
@@ -153,6 +154,12 @@ pub enum DraftFlushError {
     },
     WorkerStopped,
     PreviewDisabled,
+    /// The requested preview revision belonged to a segment that was
+    /// retired before the worker handled this flush. A receipt from the
+    /// next segment cannot certify the requested revision.
+    SegmentChanged {
+        requested_revision: DraftRevision,
+    },
     RateLimiter(DrafterAcquireError),
 }
 
@@ -166,6 +173,11 @@ impl fmt::Display for DraftFlushError {
             ),
             Self::WorkerStopped => f.write_str("drafter worker stopped"),
             Self::PreviewDisabled => f.write_str("preview delivery is disabled"),
+            Self::SegmentChanged { requested_revision } => write!(
+                f,
+                "preview revision {} belonged to a retired segment",
+                requested_revision.get()
+            ),
             Self::RateLimiter(error) => write!(f, "drafter rate limiter failed: {error}"),
         }
     }
@@ -179,6 +191,11 @@ impl std::error::Error for DraftFlushError {}
 pub enum DraftCommitError<E> {
     /// No terminal request was sent after a preview was accepted without an ID.
     AcceptedWithoutId,
+    /// Delivery was acknowledged, but the API did not return a current
+    /// output object. Do not retry delivery on the basis of this result.
+    AcknowledgedWithoutOutput {
+        message_id: teloxide_core::types::MessageId,
+    },
     WorkerStoppedBeforeCommand,
     RateLimiter(DrafterAcquireError),
     WorkerStoppedAfterCommand {
@@ -202,6 +219,11 @@ impl<E: fmt::Display> fmt::Display for DraftCommitError<E> {
         match self {
             Self::AcceptedWithoutId => f.write_str(
                 "segment not sent: an earlier preview was accepted without a message identifier",
+            ),
+            Self::AcknowledgedWithoutOutput { message_id } => write!(
+                f,
+                "delivery acknowledged for message {}, but no current output was returned",
+                message_id.0,
             ),
             Self::WorkerStoppedBeforeCommand => {
                 f.write_str("drafter worker stopped before segment commit command")
@@ -231,6 +253,11 @@ impl<E: std::error::Error + 'static> std::error::Error for DraftCommitError<E> {
 pub enum DraftFinishError<E> {
     /// No terminal request was sent after a preview was accepted without an ID.
     AcceptedWithoutId,
+    /// Delivery was acknowledged, but the API did not return a current
+    /// output object. Do not retry delivery on the basis of this result.
+    AcknowledgedWithoutOutput {
+        message_id: teloxide_core::types::MessageId,
+    },
     WorkerStoppedBeforeCommand,
     RateLimiter(DrafterAcquireError),
     WorkerStoppedAfterCommand {
@@ -255,6 +282,11 @@ impl<E: fmt::Display> fmt::Display for DraftFinishError<E> {
             Self::AcceptedWithoutId => f.write_str(
                 "final payload not sent: an earlier preview was accepted without a message \
                  identifier",
+            ),
+            Self::AcknowledgedWithoutOutput { message_id } => write!(
+                f,
+                "delivery acknowledged for message {}, but no current output was returned",
+                message_id.0,
             ),
             Self::WorkerStoppedBeforeCommand => {
                 f.write_str("drafter worker stopped before final command")

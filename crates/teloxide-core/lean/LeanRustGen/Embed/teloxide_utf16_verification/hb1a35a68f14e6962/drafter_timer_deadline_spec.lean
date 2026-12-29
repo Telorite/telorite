@@ -8,4 +8,7 @@ def choose (candidate : Option U64) (roundingFits : Bool) (enclosing : U64) :
     Option U64 × U64 :=
   Teloxide.DrafterTimerDeadline.choose candidate roundingFits enclosing
 
+def allowStart (elapsed : Option Bool) : Bool :=
+  Teloxide.DrafterTimerDeadline.allowStart elapsed
+
 end drafter_timer_deadline_spec

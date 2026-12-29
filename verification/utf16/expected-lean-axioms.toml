@@ -15,6 +15,7 @@ generated_external_axioms = [
 # refinement theorems below; their axiom dependencies therefore flow into
 # those theorem results.
 transitively_audited_private_theorems = [
+  "teloxide_utf16_verification.saturating_preview_increment_refines",
   "Teloxide.RendererLiteral.backslashReserved",
   "Teloxide.RendererLiteral.markdownStep",
   "Teloxide.RendererLiteral.htmlStep",
@@ -322,6 +323,18 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_discriminator_slot.proof.refines"
 axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.UpdatePolicy.webhook_last_producer_drain"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.UpdatePolicy.webhook_server_retains_sender"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.UpdatePolicy.webhook_stop_drain"
+axioms = ["propext"]
 
 [[theorem]]
 name = "teloxide_utf16_verification.model_update_id_may_be_set.proof.refines"
@@ -796,6 +809,10 @@ name = "Teloxide.EventOpsPolicy.messageActor_user_iff"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
+name = "Teloxide.EventOpsPolicy.messageActor_senderChat_iff"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
 name = "Teloxide.EventOpsPolicy.messageTargetObservable_iff"
 axioms = []
 
@@ -885,4 +902,283 @@ axioms = ["Quot.sound", "propext"]
 
 [[theorem]]
 name = "teloxide_utf16_verification.model_polling_admission_ack.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbox_terminal_outcome.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.scoped_wait_preserves_release"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_reuse_ticket.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_capacity_fits.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+# Independently executed pinned Lean4.35.0: exact observed kernel reports.
+[[theorem]]
+name = "Teloxide.OutboundScheduler.livePromotedWeight_exact_identity"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.livePromotedWeight_parked"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.livePromotedWeight_ready"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.reservationRetirable_live_tail"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.reservationRetirable_dead_owner_empty"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.reservationRetirable_waiting_owner"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.reservationWeight_live_front"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.reservationWeight_absent_front"
+axioms = []
+
+# Scheduler source-link PROPOSAL: provisional refinement axiom rows until actual extraction/kernel audit.
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_live_promoted_weight.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_retire_reservation.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_reservation_weight.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+# F1 PROPOSAL: provisional until actual generated proof and kernel audit.
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_owns_reservation.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbox_executor_admission.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboxHeartbeat.executor_admission_requires_fresh_fence"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbox_executor_poll_retained.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboxHeartbeat.executor_poll_retained_iff"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.OutboxHeartbeat.executor_poll_closed_interval_is_sticky"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.unknown_never_reused"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.payload_only_no_output"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.matching_response_reusable"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_confirmation.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.no_restore_on_unknown"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.no_restore_without_receipt"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.matching_receipt_survives_rejection"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_restore_on_rejection.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.abort_delete_ack_clears"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.abort_delete_refusal_restores"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.abort_delete_unknown_forgets"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.abort_delete_no_prior_receipt"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_abort_delete.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.confirmation_independent_of_origin"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.reset_after_arbitrary_prefix"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.count_repeated_failures"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.disabled_sticky"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.neutral_preserves_streak"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.nonconsecutive_rejection_remains_enabled"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.threshold_reached_without_confirmation"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.unlimited_failures_do_not_disable"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.represented_threshold_equivalence"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.represented_failure_step"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterFailureStreak.represented_confirmation_step"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_preview_failure_count.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_preview_failure_limit.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.EventOpsPolicy.newInteractionAllowed_iff"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_new_interaction_allowed.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.mandatory_refresh_never_skipped"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.ordinary_skip_preserves_scheduler_opt_in"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_refresh_noop.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.definite_rate_limit_budget_exhausted"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.definite_rate_limit_with_budget_retries"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.unknown_rate_limit_never_retries"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_rate_limit_retry.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.retired_flush_never_confirms"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.same_segment_confirmed_flush_completes"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.same_segment_unconfirmed_flush_waits"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_flush_scope.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterTimerDeadline.absent_enclosing_no_new_restriction"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterTimerDeadline.elapsed_enclosing_denies_start"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterTimerDeadline.future_enclosing_allows_start"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_enclosing_start.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.cutoff_retains_definite_rejection"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.observed_empty_history_means_non_attempt"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.possible_effect_dominates_rejection"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.unobserved_cutoff_does_not_infer_certainty"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_terminal_cutoff.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]

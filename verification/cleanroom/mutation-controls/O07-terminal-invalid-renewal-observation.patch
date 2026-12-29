@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide-core/src/outbound/outbox.rs b/crates/teloxide-core/src/outbound/outbox.rs
+index 754f8c3b219a380223d366ac8809da393e8c9ed5..4c73e65b2098f253f88da572a7e58a0743421828 100644
+--- a/crates/teloxide-core/src/outbound/outbox.rs
++++ b/crates/teloxide-core/src/outbound/outbox.rs
+@@ -644,7 +644,7 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
+         match self.drive(&mut mutation).await {
+             Ok(reply) => reply.map_err(OutboxWorkerError::Store),
+             Err(
+-                error @ (OutboxWorkerError::Store(_) | OutboxWorkerError::InvalidLeaseDuration),
++                error @ OutboxWorkerError::Store(_),
+             ) => {
+                 // Commit may already have retired the lease. Observe only
+                 // this same issued, fenced write, never issue it again.

@@ -128,7 +128,8 @@ where
     ///
     /// `teloxide` normally (when using [`Dispatcher`] or a REPL) sets this
     /// automatically via [`hint_allowed_updates`], so you rarely need to use
-    /// `allowed_updates` explicitly.
+    /// `allowed_updates` explicitly. When a list is explicitly configured
+    /// (including an empty list), it takes precedence over dispatcher hints.
     ///
     /// The stream repeats the list until it receives a successful response.
     /// After that, it omits the field so Telegram keeps the existing setting.
@@ -217,6 +218,7 @@ where
             bot,
             timeout,
             limit,
+            explicit_allowed_updates: allowed_updates.is_some(),
             allowed_updates,
             drop_pending_updates,
             flag: Some(flag),
@@ -241,9 +243,10 @@ where
     /// unchanged. This does not guarantee completion of downstream handlers
     /// or exactly-once external effects. Every received update (including
     /// unknown kinds) must be admitted, even if the application records
-    /// only a durable discard disposition. The existing allowed-update
-    /// subscription policy is unchanged; configure it to match the
-    /// application's admission policy.
+    /// only a durable discard disposition. Configure the allowed-update
+    /// list to match the application's admission policy. An explicit list
+    /// takes precedence over dispatcher hints, including an explicit empty
+    /// list.
     ///
     /// This does not persist the offset independently of the hook's storage.
     /// A fresh listener requires idempotent durable admission and an
@@ -512,6 +515,11 @@ where
 ///     P->>C: None
 /// ```
 ///
+/// Ordinary polling yields unique fresh update IDs in increasing order. An
+/// out-of-order batch is sorted before yielding anything. A duplicate or
+/// stale ID makes the stream stop without acknowledging that batch; durable
+/// polling rejects invalid order before admission as before.
+///
 /// [get_updates]: crate::requests::Requester::get_updates
 /// [`Dispatcher`]: crate::dispatching::Dispatcher
 #[must_use = "`Polling` is an update listener and does nothing unless used"]
@@ -520,6 +528,8 @@ pub struct Polling<B: Requester> {
     timeout: Option<Duration>,
     limit: Option<u8>,
     allowed_updates: Option<Vec<AllowedUpdate>>,
+    // Distinguish an explicit list from one derived from the dispatcher.
+    explicit_allowed_updates: bool,
     drop_pending_updates: bool,
     flag: Option<StopFlag>,
     token: StopToken,
@@ -852,9 +862,9 @@ impl<B: Requester + Send + 'static> UpdateListener for Polling<B> {
     }
 
     fn hint_allowed_updates(&mut self, hint: &mut dyn Iterator<Item = AllowedUpdate>) {
-        // TODO: we should probably warn if there already were different allowed updates
-        // before
-        self.allowed_updates = Some(hint.collect());
+        if !self.explicit_allowed_updates {
+            self.allowed_updates = Some(hint.collect());
+        }
     }
 }
 
@@ -1058,33 +1068,41 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
 
                     return Ready(Some(Err(err)));
                 }
-                Ok(updates) => {
+                Ok(mut updates) => {
                     // Once we got the update the backoff reconnection strategy worked
                     *this.error_count = 0;
 
                     if initial_drop {
-                        // Successful destructive drop: discard the batch
-                        // and acknowledge through its last update only
-                        // (the drop's purpose), never re-derive the
-                        // watermark from ordinary buffered receipts.
-                        if let Some(upd) = updates.last() {
-                            this.polling.last_issued_offset = upd.id.as_offset();
+                        // Successful destructive drop: all received items are
+                        // discarded, so acknowledge through the highest ID,
+                        // without regressing an existing watermark.
+                        if let Some(offset) = updates.iter().map(|upd| upd.id.as_offset()).max() {
+                            this.polling.last_issued_offset =
+                                this.polling.last_issued_offset.max(offset);
                         }
                     } else {
-                        // An invalid batch order could acknowledge a later,
-                        // unadmitted lower ID. Reject before admitting anything.
+                        // Ordinary polling can recover from a non-ordered
+                        // batch of unique, fresh IDs before yielding any item.
+                        // Merely taking max(offset, yielded_id) would discard an
+                        // unissued lower ID if this stream were dropped early.
+                        // Durable polling preserves its stricter admission rule.
+                        if this.polling.admission.is_none()
+                            && updates.windows(2).any(|pair| pair[0].id.0 > pair[1].id.0)
+                        {
+                            updates.sort_unstable_by_key(|upd| upd.id.0);
+                        }
+                        let invalid = updates.first().is_some_and(|upd| {
+                            !admission_policy::strictly_increasing(
+                                this.polling.last_issued_offset,
+                                upd.id.as_offset(),
+                            )
+                        }) || updates.windows(2).any(|pair| {
+                            !admission_policy::strictly_increasing(
+                                pair[0].id.as_offset(),
+                                pair[1].id.as_offset(),
+                            )
+                        });
                         if let Some(admission) = &this.polling.admission {
-                            let invalid = updates.first().is_some_and(|upd| {
-                                !admission_policy::strictly_increasing(
-                                    this.polling.last_issued_offset,
-                                    upd.id.as_offset(),
-                                )
-                            }) || updates.windows(2).any(|pair| {
-                                !admission_policy::strictly_increasing(
-                                    pair[0].id.as_offset(),
-                                    pair[1].id.as_offset(),
-                                )
-                            });
                             if invalid {
                                 admission.on_event(EVENT_INVALID_BATCH);
                                 *this.force_stop = true;
@@ -1100,6 +1118,13 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                                         ordered_ids: updates.iter().map(|upd| upd.id).collect(),
                                     });
                             }
+                        } else if invalid {
+                            log::error!(
+                                "invalid polling batch: duplicate or stale update ID; no update \
+                                 \n                                 from the batch acknowledged"
+                            );
+                            *this.force_stop = true;
+                            return Ready(None);
                         }
                         // Buffer only; watermark advances on yield above.
                         *this.buffer = updates.into_iter();
@@ -1285,4 +1310,26 @@ fn builder_build_accepts_boundary_values() {
         .timeout(Duration::from_secs(u32::MAX as u64))
         .build();
     let _ = Polling::builder(crate::Bot::new("TOKEN")).limit(100).build();
+}
+
+#[test]
+fn polling_explicit_subscription_has_priority_over_hints() {
+    for configured in [None, Some(vec![]), Some(vec![AllowedUpdate::MessageReaction])] {
+        let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+        builder.allowed_updates = configured.clone();
+        let mut polling = builder.build();
+        for hint in [AllowedUpdate::Message, AllowedUpdate::CallbackQuery] {
+            polling.hint_allowed_updates(&mut std::iter::once(hint));
+            let expected = configured.clone().unwrap_or_else(|| vec![hint]);
+            assert_eq!(polling.allowed_updates, Some(expected));
+        }
+        let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+        builder.allowed_updates = configured.clone();
+        let mut durable = builder.try_build_durable(|_| async { Ok(()) }).unwrap();
+        for hint in [AllowedUpdate::Message, AllowedUpdate::CallbackQuery] {
+            durable.hint_allowed_updates(&mut std::iter::once(hint));
+            let expected = configured.clone().unwrap_or_else(|| vec![hint]);
+            assert_eq!(durable.polling.allowed_updates, Some(expected));
+        }
+    }
 }

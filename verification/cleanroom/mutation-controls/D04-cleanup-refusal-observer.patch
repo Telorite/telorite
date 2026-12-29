@@ -1,0 +1,25 @@
+diff --git a/crates/teloxide/src/drafter/machine/terminal.rs b/crates/teloxide/src/drafter/machine/terminal.rs
+index d9ed60407c828b191e239c4b86d44e240d95c8f0..8f0638ec44cf3c9f344a1e7811c6705f7eafc695 100644
+--- a/crates/teloxide/src/drafter/machine/terminal.rs
++++ b/crates/teloxide/src/drafter/machine/terminal.rs
+@@ -32,7 +32,19 @@ where
+                 Some(DrafterOperation::Cleanup),
+             );
+         }
+-        self.record(DrafterEventKind::CleanupError, None, Some(DrafterOperation::Cleanup));
++        if !deadline {
++            self.record_error(
++                DrafterEventKind::BackendTimeout,
++                None,
++                Some(DrafterOperation::Cleanup),
++                DrafterErrorDisposition {
++                    class: DrafterErrorClass::Ambiguous,
++                    delivery: DeliveryCertainty::Unknown,
++                },
++            );
++        } else {
++            self.record(DrafterEventKind::CleanupError, None, Some(DrafterOperation::Cleanup));
++        }
+     }
+ 
+     async fn run_failed_terminal_cleanup(

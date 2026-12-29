@@ -16,3 +16,9 @@ pub(crate) fn enclosed_deadline<T>(request: Option<T>, enclosing: T) -> T {
         None => enclosing,
     }
 }
+
+/// An absent enclosing deadline adds no restriction. Equality is expired:
+/// external callbacks require an enclosing deadline strictly in the future.
+pub(crate) fn allow_enclosing_start(elapsed: Option<bool>) -> bool {
+    !matches!(elapsed, Some(true))
+}

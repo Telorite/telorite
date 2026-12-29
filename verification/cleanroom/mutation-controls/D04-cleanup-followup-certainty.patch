@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide/src/drafter/machine.rs b/crates/teloxide/src/drafter/machine.rs
+index 5e685dc188c1626db9a37d960de602be9ed70d8b..edfe94e5beb36a7cc8205dcae2fe787d014ff7ee 100644
+--- a/crates/teloxide/src/drafter/machine.rs
++++ b/crates/teloxide/src/drafter/machine.rs
+@@ -1516,7 +1516,7 @@ where
+         }) {
+             return;
+         }
+-        if progress.is_some_and(|receipt| !receipt.has_unconfirmed_request()) {
++        if false && progress.is_some_and(|receipt| !receipt.has_unconfirmed_request()) {
+             // Every started typed request was resolved, or none reached
+             // invocation. This is a local operation deadline, not a lost
+             // response. The public timeout result and existing cleanup

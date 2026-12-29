@@ -113,4 +113,79 @@ theorem terminal_retry_at_deadline (observed duration deadline : Nat)
     min (observed + duration) deadline = deadline :=
   Nat.min_eq_right late
 
+/-- Reusing an existing position requires both ordering keys to survive. -/
+def ticketStable (delayed samePriority : Bool) : Bool :=
+  if samePriority then !delayed else false
+
+/-- Instants are monotone offsets. The first failing window is rechecked
+when its own debt clears, even when the candidate also has a later pause.
+The later pause remains an admission constraint on that recheck. -/
+@[utf16_audit]
+theorem scoped_wait_preserves_release (window pause : Nat) :
+    min window (max window pause) = window ∧ pause ≤ max window pause := by
+  omega
+
+
+/-- An eligible promotion has an exact live identity, a ready heap entry,
+available lane capacity and no parked state. The state owner supplies these
+observations; this policy does not prove a map lookup. -/
+def livePromotedWeight {α : Type} (parked inHeap canStart exactIdentity : Bool)
+    (weight : α) : Option α :=
+  if exactIdentity then
+    if canStart then
+      if inHeap then
+        if parked then none else some weight
+      else none
+    else none
+  else none
+
+/-- The promoted ticket is deliberately absent from the retirement rule. -/
+def reservationRetirable (stale queued : Nat) (ownerMissing : Bool) : Bool :=
+  if ownerMissing then decide (queued = stale) else false
+
+/-- An eligible promoted head logically precedes the remaining parked tail. -/
+def reservationWeight {α : Type} (promoted parkedHead : Option α) : Option α :=
+  if promoted.isSome then promoted else parkedHead
+
+@[utf16_audit]
+theorem livePromotedWeight_exact_identity {α : Type} (p h c : Bool) (weight : α) :
+    livePromotedWeight p h c false weight = none := by rfl
+
+@[utf16_audit]
+theorem livePromotedWeight_parked {α : Type} (h c e : Bool) (weight : α) :
+    livePromotedWeight true h c e weight = none := by
+  cases h <;> cases c <;> cases e <;> rfl
+
+@[utf16_audit]
+theorem livePromotedWeight_ready {α : Type} (weight : α) :
+    livePromotedWeight false true true true weight = some weight := by rfl
+
+@[utf16_audit]
+theorem reservationRetirable_live_tail (stale queued : Nat) (ownerMissing : Bool)
+    (live : stale < queued) : reservationRetirable stale queued ownerMissing = false := by
+  have different : queued ≠ stale := Nat.ne_of_gt live
+  cases ownerMissing <;> simp [reservationRetirable, different]
+
+@[utf16_audit]
+theorem reservationRetirable_dead_owner_empty (stale : Nat) :
+    reservationRetirable stale stale true = true := by simp [reservationRetirable]
+
+@[utf16_audit]
+theorem reservationRetirable_waiting_owner (stale queued : Nat) :
+    reservationRetirable stale queued false = false := by rfl
+
+@[utf16_audit]
+theorem reservationWeight_live_front {α : Type} (weight : α) (tail : Option α) :
+    reservationWeight (some weight) tail = some weight := by rfl
+
+@[utf16_audit]
+theorem reservationWeight_absent_front {α : Type} (tail : Option α) :
+    reservationWeight none tail = tail := by rfl
+
+/-- Exact owner ticket and live scheduling identity are both required.
+The state owner supplies these observations; no map or lane lookup is
+claimed by this pure relation. -/
+def reservationOwns (sameIdentity exactTicket : Bool) : Bool :=
+  if exactTicket then sameIdentity else false
+
 end Teloxide.OutboundScheduler

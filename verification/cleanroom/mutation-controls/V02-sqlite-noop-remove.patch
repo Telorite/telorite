@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide-storage/src/sqlite_v2.rs b/crates/teloxide-storage/src/sqlite_v2.rs
+index 8e799bb54eb125c0b55b62775dfc790df52ecb0a..4a18a7057120490a97759984943a55e2facef32d 100644
+--- a/crates/teloxide-storage/src/sqlite_v2.rs
++++ b/crates/teloxide-storage/src/sqlite_v2.rs
+@@ -170,7 +170,7 @@ impl KvStorage for SqliteKvStorage {
+             // absent key is a no-op (matches the InMem backend).
+             sqlx::query(
+                 "UPDATE teloxide_storage_v2 SET value = NULL, version = version + 1 WHERE scope = \
+-                 ? AND key = ? AND value IS NOT NULL",
++                 ? AND key = ? AND value IS NOT NULL AND 0",
+             )
+             .bind(scope)
+             .bind(raw_key)

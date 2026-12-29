@@ -1,0 +1,21 @@
+diff --git a/crates/teloxide-core/src/outbound/outbox.rs b/crates/teloxide-core/src/outbound/outbox.rs
+index 754f8c3b219a380223d366ac8809da393e8c9ed5..63d99921ae6eb68bb6b30eb7caa452cab1b2a111 100644
+--- a/crates/teloxide-core/src/outbound/outbox.rs
++++ b/crates/teloxide-core/src/outbound/outbox.rs
+@@ -666,6 +666,7 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
+                 // Each clock sample may tighten, but never reopen, this
+                 // terminal observation interval. Observe after Pending too:
+                 // a poll can consume time or observe an earlier wall bound.
++                let initially_effective_deadline = deadline;
+                 let sample = |deadline: &mut tokio::time::Instant| {
+                     let Some(current) = terminal_observation_deadline(
+                         self.lease,
+@@ -674,7 +675,7 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
+                     ) else {
+                         return false;
+                     };
+-                    *deadline = (*deadline).min(current);
++                    *deadline = initially_effective_deadline.min(current);
+                     tokio::time::Instant::now() <= *deadline
+                 };
+                 let reply = std::future::poll_fn(|cx| {

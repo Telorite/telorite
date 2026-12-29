@@ -4256,7 +4256,7 @@ checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
 
 [[package]]
 name = "telorite"
-version = "0.21.1"
+version = "0.21.2"
 dependencies = [
  "axum",
  "deadpool-redis",
@@ -4315,7 +4315,7 @@ dependencies = [
 
 [[package]]
 name = "telorite-core"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "aho-corasick",
  "bitflags",
@@ -4409,7 +4409,7 @@ dependencies = [
 
 [[package]]
 name = "telorite-storage"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bincode",
  "criterion",

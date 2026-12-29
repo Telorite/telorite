@@ -1,0 +1,27 @@
+diff --git a/crates/teloxide/src/drafter/machine.rs b/crates/teloxide/src/drafter/machine.rs
+index 5e685dc188c1626db9a37d960de602be9ed70d8b..581dee8216da0be1b93d6ded3d7052e1f1bc01d9 100644
+--- a/crates/teloxide/src/drafter/machine.rs
++++ b/crates/teloxide/src/drafter/machine.rs
+@@ -838,6 +838,13 @@ where
+         } else {
+             DrafterPriority::RefreshPreview
+         };
++        if refresh_due {
++            self.record(
++                DrafterEventKind::Refresh,
++                Some(current_revision),
++                Some(DrafterOperation::Refresh),
++            );
++        }
+         let Some(backend) = self.backend.as_ref() else {
+             return PreviewRunResult::Idle;
+         };
+@@ -1059,7 +1066,7 @@ where
+         // Refresh denotes an operation actually starting to perform due
+         // maintenance, even when that operation is admitted as Preview.
+         // An abandoned/refused acquire must not count as a refresh request.
+-        if refresh_due_after_grant {
++        if refresh_due_after_grant && !refresh_due {
+             self.record(
+                 DrafterEventKind::Refresh,
+                 Some(snapshot.revision),

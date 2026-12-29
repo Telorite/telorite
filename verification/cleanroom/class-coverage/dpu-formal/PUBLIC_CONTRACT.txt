@@ -1,0 +1,22 @@
+Frozen public trait documentation, comments only: crates/teloxide/src/drafter/backend.rs
+    /// Whether this backend can identify a preview update that performs no
+    /// external request before admission. This is an optimization for
+    /// scheduler-aware backends; the default keeps the existing behavior.
+    /// Returns whether this particular preview is a local no-op. Called only
+    /// when [`Self::may_skip_preview`] returns `true`.
+    /// Whether this backend consumes a request context and schedules every
+    /// underlying Bot API request separately.
+    ///
+    /// The default is `false`: custom backends retain the legacy
+    /// operation-level permit contract until they opt into per-request
+    /// accounting explicitly. A backend that opts in and can issue a real
+    /// request from [`Self::abort`] must also return `true` from
+    /// [`Self::abort_request_possible`] while that request is possible.
+    /// Installs the context for the next backend operation. Standard Telegram
+    /// backends consume it at the operation boundary and schedule every typed
+    /// request. Custom backends must override this together with
+    /// [`Self::supports_request_scheduler`] to use per-request accounting.
+    /// Runs best-effort cleanup after a segment or final delivery has already
+    /// succeeded. Scheduler-aware backends must keep this cleanup separate
+    /// from [`Self::commit_segment`] and [`Self::finish`], so cleanup admission
+    /// cannot change the primary delivery result.

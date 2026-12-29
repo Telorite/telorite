@@ -3,10 +3,11 @@
 //! Every classification decision `event_ops::NormalizedEvent::from_update`
 //! makes about *whose* id may appear in the envelope lives here as a total
 //! function over observable presence flags — no Telegram types, no I/O.
+//! Event operations also use the pure new-interaction eligibility rule here.
 //! The invariants are the contract: an anonymous sender is never replaced
-//! by an observable user, a self-reply has no observable target, a member
-//! event's actor is the subject (never the inviter in `from`), a reaction
-//! aggregate attributes nobody, and an orphan combining mark is never
+//! by an observable user, a self-reply retains its observable author as target,
+//! a member event's actor is the subject (never the inviter in `from`), a
+//! reaction aggregate attributes nobody, and an orphan combining mark is never
 //! folded into a needle. The same file is compiled unchanged in the
 //! source-linked verification workspace (`verification/utf16`), where the
 //! decisions are refined against an independent Lean specification.
@@ -14,7 +15,7 @@
 /// Who may be recorded as the actor of a message-shaped event.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MessageActor {
-    /// A user id is observable (`from` present).
+    /// A user id is observable (`from` present, `sender_chat` absent).
     User,
     /// No user is observable, but the message was sent as a chat
     /// (`sender_chat` present); the actor stays `None`.
@@ -24,22 +25,34 @@ pub enum MessageActor {
 }
 
 /// Selects the message actor shape from presence flags.
+///
+/// Telegram can populate `from` with a compatibility fake user when
+/// `sender_chat` is set. The chat is authoritative in that case.
 #[must_use]
 pub const fn message_actor(from_present: bool, sender_chat_present: bool) -> MessageActor {
-    if from_present {
-        MessageActor::User
-    } else if sender_chat_present {
+    if sender_chat_present {
         MessageActor::AnonymousViaSenderChat
+    } else if from_present {
+        MessageActor::User
     } else {
         MessageActor::None
     }
 }
 
-/// Whether a reply's author is an observable, distinct target: the reply
-/// author must be present and must not be the actor themself.
+/// Whether a reply's author is observable as target: the normalized reply
+/// author (not a raw compatibility `from` field) must be present.
+/// Self-replies retain their target; distinctness is an independent guard.
 #[must_use]
-pub const fn message_target_observable(reply_author_present: bool, is_self_reply: bool) -> bool {
-    reply_author_present && !is_self_reply
+pub const fn message_target_observable(reply_author_present: bool, _is_self_reply: bool) -> bool {
+    reply_author_present
+}
+
+/// Edits preserve observable reply relationships, but do not represent a new
+/// interaction. This guard leaves all non-edit attribution and text checks
+/// to the caller.
+#[must_use]
+pub const fn new_interaction_allowed(is_edit: bool) -> bool {
+    !is_edit
 }
 
 /// The membership transition a chat-member update represents.
@@ -115,8 +128,8 @@ pub enum FoldClass {
 }
 
 /// Whether a character of `class` is emitted by the fold, given whether an
-/// alphabetic base has already been emitted. Orphan marks — those with no
-/// preceding base, such as the variation selector of a dropped emoji —
+/// adjacent alphabetic base (possibly followed by marks) is present.
+/// Orphan marks — such as the variation selector of a dropped emoji —
 /// are never emitted.
 #[must_use]
 pub const fn fold_keeps(have_base: bool, class: FoldClass) -> bool {
@@ -127,11 +140,16 @@ pub const fn fold_keeps(have_base: bool, class: FoldClass) -> bool {
     }
 }
 
-/// The `have_base` state after processing one character: only an emitted
-/// letter establishes a base for following marks.
+/// The `have_base` state after processing one character: only a letter
+/// establishes a base, marks preserve it, and discarded characters break
+/// adjacency.
 #[must_use]
 pub const fn fold_base_after(have_base: bool, class: FoldClass) -> bool {
-    have_base || matches!(class, FoldClass::Letter)
+    match class {
+        FoldClass::Letter => true,
+        FoldClass::Mark => have_base,
+        FoldClass::Other => false,
+    }
 }
 
 #[cfg(test)]
@@ -140,13 +158,14 @@ mod tests {
 
     #[test]
     fn actor_shapes_follow_the_contract() {
-        assert_eq!(message_actor(true, true), MessageActor::User);
+        assert_eq!(message_actor(true, true), MessageActor::AnonymousViaSenderChat);
         assert_eq!(message_actor(true, false), MessageActor::User);
         assert_eq!(message_actor(false, true), MessageActor::AnonymousViaSenderChat);
         assert_eq!(message_actor(false, false), MessageActor::None);
         assert!(message_target_observable(true, false));
-        assert!(!message_target_observable(true, true));
+        assert!(message_target_observable(true, true));
         assert!(!message_target_observable(false, false));
+        assert!(!message_target_observable(false, true));
     }
 
     #[test]
@@ -171,7 +190,10 @@ mod tests {
         assert!(fold_keeps(false, FoldClass::Letter));
         assert!(!fold_keeps(true, FoldClass::Other));
         assert!(fold_base_after(false, FoldClass::Letter));
+        assert!(fold_base_after(true, FoldClass::Letter));
         assert!(!fold_base_after(false, FoldClass::Mark));
+        assert!(fold_base_after(true, FoldClass::Mark));
         assert!(!fold_base_after(false, FoldClass::Other));
+        assert!(!fold_base_after(true, FoldClass::Other));
     }
 }

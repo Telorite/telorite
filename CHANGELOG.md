@@ -9,6 +9,135 @@ public-contract breaks use minor releases.
 
 ## Unreleased
 
+## 0.21.2
+
+*Draft hotfix; not a publication notice.*
+
+### Fixed
+
+- With opt-in `event-ops`, select `sender_chat` before the compatibility
+  `from` user for created and edited messages; use the same normalized author
+  policy for reply targets. Keep the reply message reference without
+  attributing a fake user or creating a false interaction. Retain the
+  observable author of self-replies as `target`, without treating them
+  as interactions. Edited replies retain the observable original author and
+  reply target (not an inferred editor) and preserve `reply_other`, but
+  `interaction` no longer treats an edit as another send.
+- In text-fold operations, discard orphan combining marks, break mark
+  adjacency across discarded characters, classify marks before alphabetic
+  letters using the normalization crate's Unicode data, and normalize the
+  filtered result again so prepared needles can match newly composable
+  character sequences.
+
+- Axum webhook listeners drain and finish after the last router and handler
+  disappear. A rejected POST during managed shutdown can no longer end the
+  stream while the webhook deletion attempt is still pending (#975).
+- Correct core outbound reservation scope, lifecycle prefix ordering,
+  penalty timestamps, queue/lane validation and durable outbox heartbeat
+  progress (#973, #974). The facade requires core ^0.17.2.
+
+- When an enclosing terminal deadline rejects a typed callback before it
+  starts, preserve the actual prior delivery evidence. Report the operation
+  deadline, return a genuinely unused permit and allow the existing cleanup
+  policy only for known no-effect outcomes. A previous unresolved or
+  acknowledged effect remains conservatively unknown.
+- Establish the conservative terminal observation horizon at acknowledged
+  lease adoption. Renewal failure and subsequent clock samples cannot move
+  that original horizon later; an observed earlier wall expiry only tightens
+  the bound. Preserve every observed tightening before and after each poll
+  of the same terminal write, including Pending, and rearm its one timer at
+  the earlier cutoff. Refuse a malformed same-fence acknowledgement that shortens the
+  already confirmed raw lease expiry, distinct from a conservative local
+  observation cutoff that can tighten when clocks are sampled.
+- Observe an already-issued terminal write only at or before the original
+  acknowledged observation horizon, even if its reply and timer are both
+  ready after a delayed poll. Late observation retains the original renewal
+  error and does not issue another write or adopt an invalid lease.
+- Retain the already-issued Outbox terminal write observation after either
+  renewal error, including an invalid renewal acknowledgement; do not adopt
+  the invalid lease or repeat the write. A returned store error is an observed
+  result, not a guarantee of no external effect.
+- If outbound observer setup fails, retain the previous working observer or
+  remain unset rather than replacing it with a disconnected sender.
+- Reclassify an independently coalesced changed preview when it becomes due
+  during refresh admission. Count refresh only at actual preview request start;
+  cancelled admission is not a request. Keep current dirty state when a stale
+  or future revision is passed to the built-in source acknowledgement.
+
+- Keep an explicit `allowed_updates` subscription (including an empty list)
+  for both ordinary and durable polling; handler-inferred subscriptions
+  remain automatic. Preserve delivery and acknowledgement behavior across
+  dispatcher cycles on stable and nightly.
+- Preserve confirmed Drafter content and message receipts across definite
+  rejections, distinguish ambiguous delivery from confirmed delivery, bound
+  retry budgets, and avoid blocking a source on cancelled segment admission.
+  Terminal outcomes can explicitly acknowledge delivery without an output
+  message when the server does not return a current object.
+- Reset the consecutive preview failure streak on both confirmed no-request paths, without changing request admission, cadence or the failure limit.
+- Mandatory Drafter refreshes bypass both local identical-payload shortcuts, including for scheduler-aware custom backends. Ordinary no-op confirmation and unused-permit refunds remain unchanged.
+- Drafter terminal cleanup distinguishes local scheduler refusal and expiration while waiting for admission from timeout after a backend request starts. The original terminal result and existing public error types are preserved.
+- Preserve the operation-level request deadline when a scheduler-aware
+  backend receives a returned permit instead of a request context; refund
+  an unused cleanup-context permit, and classify the first request anew
+  on every terminal retry.
+- Native text and rich draft segments do not reuse their initial explicit
+  draft identity during normal automatic rotation. `DrafterHandle::clone`
+  no longer requires the source or backend to implement `Clone`.
+- Preserve the prior confirmed Drafter receipt when a preview edit is definitely rejected; never reuse it after ambiguous delivery, cancellation or loss of the target.
+- Refund an internal Outbox grant dropped before the worker receives or uses it; retain ordinary public permit cancellation behavior. Reject lease renewal acknowledgements when the returned lease is already expired or the elapsed-time budget, measured from the renewal request, is exhausted.
+- Pause cooperative Outbox executor polling past the last confirmed lease interval until a valid renewal is confirmed; storage operations remain independently driven. This does not revoke already-started external effects.
+- Apply a finite captured lifecycle prefix before admission of waiting work, and preserve the live promoted reservation head without retaining a retired reservation.
+- After an Outbound reservation expires, eligible requests across distinct
+  lanes compete by current effective priority and original FIFO order on ties.
+  This intentionally replaces the owner-first Drafter behavior observed in
+  0.21.1; active holds and strict FIFO within a serial lane are unchanged.
+- Propagate cleanup retry guidance through the existing single completion owner and invalidate deleted or uncertain Drafter preview receipts.
+- Align the event-ops normalization minimum with Unicode 18 and reject classification of characters unassigned in the selected normalization data.
+- Keep lease deadlines consistent across Redis, SQLite and Turso storage;
+  use the backend's admitted transaction or server clock and retain conservative
+  acknowledgement bounds. The facade requires storage ^0.1.2.
+- Storage V2 renewals never shorten a live lease on any backend or transaction.
+  A zero TTL retains the existing deadline; use `release` to relinquish it.
+- Ordinary polling orders distinct fresh IDs before yielding, refuses duplicate
+  or stale batches without advancing the watermark, and initial destructive
+  drop acknowledges the highest returned ID. Durable admission is unchanged.
+- A locally settled empty Drafter snapshot is not backend confirmation and
+  does not reset consecutive backend failures.
+- Retry `RetryAfter` only when delivery is definitely not attempted or
+  rejected; an uncertain result is not retried as if no effect occurred.
+- Send a due Drafter maintenance refresh even while a dirty revision is
+  coalescing. A flush for a retired segment now returns the additive
+  `DraftFlushError::SegmentChanged` rather than confirming a different segment.
+- Distinguish cleanup callbacks that have actually started from follow-up
+  requests waiting for admission, retaining uncertainty from earlier requests.
+  Reject new cleanup callbacks at or after their sampled enclosing deadline,
+  including simultaneous permit readiness, and refund only a held unstarted
+  permit. A stored best-effort cleanup timeout preserves the primary result
+  and previous unresolved uncertainty. This is a cooperative sampled boundary.
+- Preserve unexpired rate-window debits across removal and re-addition,
+  without double-counting or resurrecting expired debits; exact refunds
+  remain possible. Reject exhausted outbound job identities before replacing
+  pending work instead of wrapping or aliasing tickets.
+- Once an expired reservation no longer protects a foreign-window owner,
+  reconsider eligible peers using current rank and original queue order.
+
+### Tests
+
+- Add class-level independent contract and integration regressions for
+  attribution, Unicode folding, scheduler scopes and Outbox lifecycle,
+  webhook ownership, Drafter delivery, and ordinary/durable polling.
+- Require 203 frozen named regression scenarios and 67 additional named
+  async regressions across the native compiler lanes, including every facade
+  limiter parity case; separately require native Storage V2 renewal tests.
+  Generate 122 asynchronous trace identities and audit 44 independent Lean theorem reports;
+  check independent Lean models, source-linked proofs and negative proof gates.
+
+See the [draft release notes](docs/releases/0.21.2.md). Core 0.17.2 and
+storage 0.1.2 must be published and verified before facade 0.21.2. No
+unrelated package or default feature changes are proposed. Integrated #976
+CI passed; the versioned release candidate, archive and final platform gates
+remain distinct and pending.
+
 ## 0.21.1
 
 ### Added

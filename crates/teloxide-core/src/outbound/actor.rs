@@ -140,6 +140,8 @@ enum OutboundCommand {
         lane_mode: Option<OutboundLaneMode>,
         mode: OutboundEnqueueMode,
         correlation_id: Option<OutboundCorrelationId>,
+        /// Internal outbox permits can prove no request began until start().
+        refund_unstarted: bool,
         /// Unique cancellation identity of the acquire future. The caller
         /// can cancel a job with `Cancel { token }` BEFORE the actor has
         /// mapped the token to a `JobId` (the enqueue command may still be
@@ -183,6 +185,7 @@ enum OutboundCommand {
     Penalize {
         scope: OutboundScope,
         duration: Duration,
+        observed_at: tokio::time::Instant,
     },
     GetLimits {
         response: oneshot::Sender<OutboundLimits>,
@@ -211,8 +214,8 @@ enum OutboundCommand {
 enum AcquireResult {
     /// The job was granted; the permit is owned by whoever holds this
     /// message. If the acquire future dies before polling it, the buffered
-    /// permit is dropped and its `Drop` reports `CancelledAfterGrant` —
-    /// an in-flight slot or lane lock can never leak.
+    /// permit is dropped and its `Drop` completes the job, refunding only
+    /// internal pre-start outbox grants — an in-flight slot cannot leak.
     Granted(OutboundPermit),
     /// The job was superseded by a latest-wins replacement.
     Superseded,
@@ -245,6 +248,12 @@ impl OutboundQueueHandle {
             // tokio's bounded channels require a positive buffer; a zero
             // capacity queue could admit nothing anyway.
             return Err(SchedulerConfigError::ZeroQueueCapacity);
+        }
+        if !super::scheduler::policy::capacity_fits(
+            settings.queue_capacity,
+            tokio::sync::Semaphore::MAX_PERMITS,
+        ) {
+            return Err(SchedulerConfigError::QueueCapacityTooLarge);
         }
         let scheduler =
             SchedulerState::new_with_class_limits(settings.limits, class_limits, settings.aging)?;
@@ -301,6 +310,23 @@ impl OutboundQueueHandle {
         self.acquire_inner(metadata, None, None, OutboundEnqueueMode::Fifo, Some(correlation_id))
     }
 
+    /// Internal outbox path: a dropped grant before start() proves NoRequest,
+    /// including when the grant is still buffered in the actor channel.
+    pub(super) fn acquire_unstarted_with_correlation(
+        &self,
+        metadata: OutboundMetadata,
+        correlation_id: OutboundCorrelationId,
+    ) -> OutboundAcquire {
+        self.acquire_with_policy(
+            metadata,
+            None,
+            None,
+            OutboundEnqueueMode::Fifo,
+            Some(correlation_id),
+            true,
+        )
+    }
+
     /// Starts a TWO-PHASE acquire for an independent request (no ordering
     /// lane): the returned future resolves once the ACTOR ACCEPTED the job
     /// into the scheduler backlog — before any rate-limit wait — and hands
@@ -315,7 +341,7 @@ impl OutboundQueueHandle {
     /// when a second caller appears.
     #[cfg(any(feature = "throttle", test))]
     pub(crate) fn enqueue(&self, metadata: OutboundMetadata) -> OutboundEnqueue {
-        self.enqueue_inner(metadata, None, None, OutboundEnqueueMode::Fifo, None)
+        self.enqueue_inner(metadata, None, None, OutboundEnqueueMode::Fifo, None, false)
     }
 
     /// Acquires a permit for a latest-wins slot: while the job is still
@@ -377,6 +403,18 @@ impl OutboundQueueHandle {
         mode: OutboundEnqueueMode,
         correlation_id: Option<OutboundCorrelationId>,
     ) -> OutboundAcquire {
+        self.acquire_with_policy(metadata, lane, lane_mode, mode, correlation_id, false)
+    }
+
+    fn acquire_with_policy(
+        &self,
+        metadata: OutboundMetadata,
+        lane: Option<OutboundLaneKey>,
+        lane_mode: Option<OutboundLaneMode>,
+        mode: OutboundEnqueueMode,
+        correlation_id: Option<OutboundCorrelationId>,
+        refund_unstarted: bool,
+    ) -> OutboundAcquire {
         OutboundAcquire {
             inner: AcquireInner::Enqueuing(Box::new(self.enqueue_inner(
                 metadata,
@@ -384,6 +422,7 @@ impl OutboundQueueHandle {
                 lane_mode,
                 mode,
                 correlation_id,
+                refund_unstarted,
             ))),
         }
     }
@@ -395,6 +434,7 @@ impl OutboundQueueHandle {
         lane_mode: Option<OutboundLaneMode>,
         mode: OutboundEnqueueMode,
         correlation_id: Option<OutboundCorrelationId>,
+        refund_unstarted: bool,
     ) -> OutboundEnqueue {
         let (response, response_rx) = oneshot::channel();
         let (granted, granted_rx) = oneshot::channel();
@@ -409,6 +449,7 @@ impl OutboundQueueHandle {
             lane_mode,
             mode,
             correlation_id,
+            refund_unstarted,
             token,
             token_state: token_state.clone(),
             response,
@@ -450,7 +491,11 @@ impl OutboundQueueHandle {
 
     /// Replaces the rate windows. The command wakes the actor immediately,
     /// so newly admissible candidates are granted without waiting for the
-    /// next deadline.
+    /// next deadline. Previously debited, still-live history is retained
+    /// across temporary removal and re-addition; removed windows impose no
+    /// limit and do not charge grants while absent. Existing history is
+    /// carried prospectively into new overlapping durations until its
+    /// prior horizon, never resurrected after expiration.
     pub async fn set_limits(&self, limits: OutboundLimits) -> Result<(), OutboundSetLimitsError> {
         let (response, response_rx) = oneshot::channel();
         self.lifecycle
@@ -464,7 +509,8 @@ impl OutboundQueueHandle {
     }
 
     /// Replaces optional class-specific windows without changing ordinary
-    /// global or per-chat limits.
+    /// global or per-chat limits. The same still-live debit retention
+    /// policy as set_limits applies within each class/scope.
     pub async fn set_class_limits(
         &self,
         limits: OutboundClassLimits,
@@ -506,9 +552,14 @@ impl OutboundQueueHandle {
 
     /// Reports a `RetryAfter`-style penalty for a scope without an in-flight
     /// permit (e.g. after a retry sequence exhausted). The scope is blocked
-    /// for the given duration.
+    /// for the given duration starting at this call, including any time
+    /// spent waiting for the actor to process the command.
     pub fn penalize(&self, scope: OutboundScope, duration: Duration) {
-        let _ = self.lifecycle.send(OutboundCommand::Penalize { scope, duration });
+        let _ = self.lifecycle.send(OutboundCommand::Penalize {
+            scope,
+            duration,
+            observed_at: tokio::time::Instant::now(),
+        });
     }
 
     /// Shuts the queue down: all pending waiters resolve with
@@ -539,6 +590,10 @@ pub struct OutboundLane {
 }
 
 impl OutboundLane {
+    pub(super) fn belongs_to(&self, queue: &OutboundQueue) -> bool {
+        self.handle.enqueue.same_channel(&queue.handle().enqueue)
+    }
+
     /// Acquires a permit for a request of this lane. Requests are granted
     /// strictly in enqueue order. A serial lane waits for completion; an
     /// ordered-start lane waits until the previous permit is explicitly
@@ -565,6 +620,21 @@ impl OutboundLane {
             Some(self.mode),
             OutboundEnqueueMode::Fifo,
             Some(correlation_id),
+        )
+    }
+
+    pub(super) fn acquire_unstarted_with_correlation(
+        &self,
+        metadata: OutboundMetadata,
+        correlation_id: OutboundCorrelationId,
+    ) -> OutboundAcquire {
+        self.handle.acquire_with_policy(
+            metadata,
+            Some(self.key),
+            Some(self.mode),
+            OutboundEnqueueMode::Fifo,
+            Some(correlation_id),
+            true,
         )
     }
 
@@ -595,6 +665,10 @@ pub struct OutboundOrderedStartLane {
 }
 
 impl OutboundOrderedStartLane {
+    pub(super) fn belongs_to(&self, queue: &OutboundQueue) -> bool {
+        self.handle.enqueue.same_channel(&queue.handle().enqueue)
+    }
+
     /// Acquires the next permit in this lane's FIFO grant order.
     pub fn acquire(&self, metadata: OutboundMetadata) -> OutboundAcquire {
         self.handle.acquire_inner(
@@ -858,6 +932,7 @@ pub struct OutboundPermit {
     correlation_id: Option<OutboundCorrelationId>,
     completed: bool,
     started: bool,
+    refund_unstarted: bool,
 }
 
 impl OutboundPermit {
@@ -866,8 +941,17 @@ impl OutboundPermit {
         lifecycle: mpsc::UnboundedSender<OutboundCommand>,
         token_state: Arc<AtomicU8>,
         correlation_id: Option<OutboundCorrelationId>,
+        refund_unstarted: bool,
     ) -> Self {
-        Self { job_id, lifecycle, token_state, correlation_id, completed: false, started: false }
+        Self {
+            job_id,
+            lifecycle,
+            token_state,
+            correlation_id,
+            completed: false,
+            started: false,
+            refund_unstarted,
+        }
     }
 
     /// Confirms that the actual outbound request is about to start.
@@ -958,7 +1042,11 @@ impl Drop for OutboundPermit {
                 job_id: self.job_id,
                 correlation_id: self.correlation_id,
                 token_state: self.token_state.clone(),
-                outcome: OutboundCompletion::CancelledAfterGrant,
+                outcome: if self.refund_unstarted && !self.started {
+                    OutboundCompletion::NoRequest
+                } else {
+                    OutboundCompletion::CancelledAfterGrant
+                },
                 observed_at: tokio::time::Instant::now(),
                 ack: None,
             });
@@ -966,11 +1054,16 @@ impl Drop for OutboundPermit {
     }
 }
 
+struct GrantWaiter {
+    sender: oneshot::Sender<AcquireResult>,
+    refund_unstarted: bool,
+}
+
 /// The actor: sole owner of the mutable scheduling state.
 pub(crate) struct OutboundActor {
     scheduler: SchedulerState,
     /// Waiters of enqueued jobs: resolved on grant, supersede or shutdown.
-    waiters: HashMap<JobId, oneshot::Sender<AcquireResult>>,
+    waiters: HashMap<JobId, GrantWaiter>,
     /// Client token -> job id of every accepted, still-pending acquire.
     /// Lets a `Cancel { token }` find the job BEFORE the grant; the token
     /// is the cancellation identity known to the caller from the moment
@@ -993,12 +1086,6 @@ pub(crate) struct OutboundActor {
     base: Instant,
     started_at: tokio::time::Instant,
 }
-
-/// Maximum number of lifecycle commands drained per actor loop iteration.
-/// The drain gives already-arrived completions/cancellations priority over
-/// new enqueues; the bound keeps a busy lifecycle producer from starving
-/// the enqueue ingress.
-const LIFECYCLE_DRAIN_BATCH: usize = 64;
 
 impl OutboundActor {
     fn now(&self) -> Instant {
@@ -1039,6 +1126,36 @@ impl OutboundActor {
         let _ = observer.try_send(event);
     }
 
+    /// Install a new consumer only after its startup succeeds. A failed
+    /// replacement must not orphan the current observer. Explicit None
+    /// remains the only unconditional removal.
+    fn replace_observer_with(
+        &mut self,
+        observer: Option<Arc<dyn OutboundObserver>>,
+        spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
+    ) {
+        let Some(observer) = observer else {
+            self.observer = None;
+            return;
+        };
+        let (sender, receiver) = std::sync::mpsc::sync_channel(OBSERVER_CHANNEL_CAPACITY);
+        let consumer = Box::new(move || {
+            while let Ok(event) = receiver.recv() {
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    observer.observe(event);
+                }))
+                .is_err()
+                {
+                    log::warn!("outbound observer panicked; event was dropped");
+                }
+            }
+        });
+        match spawn(consumer) {
+            Ok(()) => self.observer = Some(sender),
+            Err(_) => log::warn!("failed to start outbound observer consumer"),
+        }
+    }
+
     fn handle_command(&mut self, command: OutboundCommand) {
         match command {
             OutboundCommand::Enqueue {
@@ -1047,6 +1164,7 @@ impl OutboundActor {
                 lane_mode,
                 mode,
                 correlation_id,
+                refund_unstarted,
                 token,
                 token_state,
                 response,
@@ -1097,7 +1215,7 @@ impl OutboundActor {
                     Ok(outcome) => {
                         if let Some(superseded) = outcome.superseded {
                             if let Some(waiter) = self.waiters.remove(&superseded) {
-                                let _ = waiter.send(AcquireResult::Superseded);
+                                let _ = waiter.sender.send(AcquireResult::Superseded);
                             }
                             self.forget_job(superseded);
                         }
@@ -1116,7 +1234,12 @@ impl OutboundActor {
                             self.forget_job(outcome.job);
                             return;
                         }
-                        self.waiters.insert(outcome.job, granted);
+                        self.waiters
+                            .insert(outcome.job, GrantWaiter { sender: granted, refund_unstarted });
+                    }
+                    Err(EnqueueError::IdentityExhausted) => {
+                        token_state.store(TOKEN_TERMINAL, Ordering::Release);
+                        let _ = response.send(Err(OutboundQueueError::IdentityExhausted));
                     }
                     Err(EnqueueError::QueueFull) => {
                         token_state.store(TOKEN_TERMINAL, Ordering::Release);
@@ -1173,10 +1296,15 @@ impl OutboundActor {
                     let _ = ack.send(());
                 }
             }
-            OutboundCommand::Penalize { scope, duration } => {
+            OutboundCommand::Penalize { scope, duration, observed_at } => {
                 if !duration.is_zero() {
-                    let until = super::scheduler::saturating_add_instant(self.now(), duration);
-                    self.scheduler.penalize(scope, until);
+                    let until = super::scheduler::saturating_add_instant(
+                        self.to_std(observed_at),
+                        duration,
+                    );
+                    if until > self.now() {
+                        self.scheduler.penalize(scope, until);
+                    }
                 }
             }
             OutboundCommand::GetLimits { response } => {
@@ -1196,26 +1324,11 @@ impl OutboundActor {
                 let _ = response.send(self.scheduler.set_class_limits(limits, self.now()));
             }
             OutboundCommand::SetObserver { observer } => {
-                self.observer = observer.map(|observer| {
-                    let (sender, receiver) =
-                        std::sync::mpsc::sync_channel(OBSERVER_CHANNEL_CAPACITY);
-                    let thread = std::thread::Builder::new()
+                self.replace_observer_with(observer, |consumer| {
+                    std::thread::Builder::new()
                         .name("teloxide-outbound-observer".to_owned())
-                        .spawn(move || {
-                            while let Ok(event) = receiver.recv() {
-                                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                    observer.observe(event);
-                                }))
-                                .is_err()
-                                {
-                                    log::warn!("outbound observer panicked; event was dropped");
-                                }
-                            }
-                        });
-                    if thread.is_err() {
-                        log::warn!("failed to start outbound observer consumer");
-                    }
-                    sender
+                        .spawn(consumer)
+                        .map(|_| ())
                 });
             }
             OutboundCommand::GetSnapshot { response } => {
@@ -1231,8 +1344,8 @@ impl OutboundActor {
     /// waiter is gone (the acquire future was dropped in any state, whether
     /// the grant was already buffered in its channel or the waiter send
     /// fails here), the permit is dropped and its `Drop` reports
-    /// `CancelledAfterGrant` — the lane is released and the rate budget
-    /// stays consumed. A permit can therefore never be lost: it either
+    /// `CancelledAfterGrant` for ordinary requests; internal outbox grants
+    /// report `NoRequest` until start(). A permit therefore either
     /// reaches the caller or completes the job itself.
     fn deliver_grants(&mut self, grants: Vec<Grant>) {
         for grant in grants {
@@ -1242,31 +1355,53 @@ impl OutboundActor {
             let token = self.job_tokens.get(&grant.job).copied();
             let Some(token) = token else { continue };
             let Some(token_state) = self.token_states.get(&token).cloned() else { continue };
+            let waiter = self.waiters.remove(&grant.job);
             let permit = OutboundPermit::new(
                 grant.job,
                 self.lifecycle_tx.clone(),
                 token_state,
                 grant.correlation_id,
+                waiter.as_ref().is_some_and(|waiter| waiter.refund_unstarted),
             );
             self.observe(OutboundEventKind::Granted, grant.correlation_id);
-            if let Some(waiter) = self.waiters.remove(&grant.job) {
-                let _ = waiter.send(AcquireResult::Granted(permit));
+            if let Some(waiter) = waiter {
+                let _ = waiter.sender.send(AcquireResult::Granted(permit));
             }
         }
     }
 
     fn shutdown_waiters(&mut self) {
         for waiter in self.waiters.drain() {
-            let _ = waiter.1.send(AcquireResult::Closed);
+            let _ = waiter.1.sender.send(AcquireResult::Closed);
         }
     }
 
-    /// Runs one admission pass and returns the next scheduler deadline.
-    fn run_admission(&mut self) -> SchedulerWakeup {
+    /// Applies a finite FIFO prefix captured by the caller. Commands arriving
+    /// after that capture cannot extend this pass. Returns false on shutdown.
+    async fn drain_lifecycle_prefix(&mut self, count: usize) -> bool {
+        for _ in 0..count {
+            match self.lifecycle.recv().await {
+                Some(OutboundCommand::Shutdown) | None => {
+                    self.shutdown_waiters();
+                    return false;
+                }
+                Some(command) => self.handle_command(command),
+            }
+        }
+        true
+    }
+
+    /// Runs one admission pass after applying its captured lifecycle prefix.
+    /// Returns None on shutdown.
+    async fn run_admission(&mut self) -> Option<SchedulerWakeup> {
+        let count = self.lifecycle.len();
+        if !self.drain_lifecycle_prefix(count).await {
+            return None;
+        }
         let now = self.now();
         let grants = self.scheduler.grant_ready(now);
         self.deliver_grants(grants);
-        self.scheduler.next_deadline(now)
+        Some(self.scheduler.next_deadline(now))
     }
 
     fn timer_deadline(&self, wakeup: SchedulerWakeup) -> tokio::time::Instant {
@@ -1300,37 +1435,6 @@ impl OutboundActor {
             let timer = tokio::time::sleep(Duration::from_secs(0));
             tokio::pin!(timer);
             loop {
-                // Bounded lifecycle drain. Lifecycle commands ride their
-                // own unbounded channel so that completions, cancellations
-                // and shutdown can never be blocked by a saturated enqueue
-                // ingress. Draining the already-arrived lifecycle commands
-                // BEFORE the `select!` below makes a completion (and its
-                // RetryAfter penalty) that was sent before a subsequent
-                // acquire from the same caller apply first: both sends are
-                // synchronous, so by the time the caller yields both are in
-                // their channels, and the drain sees the completion before
-                // the acquire is even considered.
-                //
-                // The drain is BOUNDED: the `select!` below polls the
-                // channels fairly, so a busy lifecycle producer (the public
-                // handle exposes `penalize`/`snapshot`/`limits` with no
-                // admission) can delay but never starve the enqueue
-                // ingress.
-                let mut drained = 0;
-                while drained < LIFECYCLE_DRAIN_BATCH {
-                    match self.lifecycle.try_recv() {
-                        Ok(OutboundCommand::Shutdown) => {
-                            self.shutdown_waiters();
-                            return;
-                        }
-                        Ok(command) => {
-                            self.handle_command(command);
-                            drained += 1;
-                        }
-                        Err(_) => break,
-                    }
-                }
-
                 // Admission AFTER the drain and BEFORE waiting for the
                 // next event: drained commands change scheduler state
                 // (a completion frees its lane, a cancel wakes the next
@@ -1342,7 +1446,7 @@ impl OutboundActor {
                 // first is handled by the `select!`, the second by the
                 // drain, and the second lane's tail would never be granted
                 // until some unrelated event woke the actor.
-                let wakeup = self.run_admission();
+                let Some(wakeup) = self.run_admission().await else { return };
                 timer.as_mut().reset(self.timer_deadline(wakeup));
 
                 tokio::select! {
@@ -1364,7 +1468,17 @@ impl OutboundActor {
                     }
                     command = self.enqueue.recv() => {
                         match command {
-                            Some(command) => self.handle_command(command),
+                            Some(command) => {
+                                // A completion sent before this enqueue may be
+                                // deeper than one drain batch. Observe the finite
+                                // prefix already queued at receipt. Later producers
+                                // cannot extend this wait. recv cooperates with Tokio.
+                                let count = self.lifecycle.len();
+                                if !self.drain_lifecycle_prefix(count).await {
+                                    return;
+                                }
+                                self.handle_command(command);
+                            }
                             None => {
                                 // Every external enqueue sender is gone:
                                 // the caller cannot submit new work any
@@ -1390,6 +1504,8 @@ impl OutboundActor {
 
 #[cfg(test)]
 mod tests {
+    mod ordering;
+
     use std::{
         num::{NonZeroU32, NonZeroUsize},
         sync::{
@@ -1877,6 +1993,113 @@ mod tests {
                 let _ = release.recv();
             }
         }
+    }
+
+    #[tokio::test]
+    async fn actor_reports_identity_exhaustion_and_drains_existing_permit() {
+        let (handle, mut actor) =
+            OutboundQueueHandle::new_with_class_limits(settings(), OutboundClassLimits::default())
+                .unwrap();
+        actor.scheduler.set_next_job_id_for_test(u64::MAX - 1);
+        let task = tokio::spawn(actor.run());
+        let last = handle.acquire(metadata(OutboundPriority::NORMAL)).await.unwrap();
+        let error = match handle.acquire(metadata(OutboundPriority::NORMAL)).await {
+            Err(error) => error,
+            Ok(_) => panic!("expected identity exhaustion, but acquire succeeded"),
+        };
+        assert_eq!(error, OutboundAcquireError::IdentityExhausted);
+        assert_eq!(handle.snapshot().await.unwrap().in_flight, 1);
+        last.complete_and_await(OutboundCompletion::Success).await;
+        assert_eq!(handle.snapshot().await.unwrap().in_flight, 0);
+        let error = match handle.acquire(metadata(OutboundPriority::NORMAL)).await {
+            Err(error) => error,
+            Ok(_) => panic!("expected identity exhaustion, but acquire succeeded"),
+        };
+        assert_eq!(error, OutboundAcquireError::IdentityExhausted);
+        assert_eq!(handle.snapshot().await.unwrap().pending, 0);
+        handle.shutdown();
+        tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn observer_start_failure_preserves_working_sink_and_allows_reinstall() {
+        let (handle, mut actor) =
+            OutboundQueueHandle::new_with_class_limits(settings(), OutboundClassLimits::default())
+                .unwrap();
+        let initial_failure = Arc::new(RecordingObserver::default());
+        let reject = |_: Box<dyn FnOnce() + Send>| {
+            Err(std::io::Error::other("synthetic observer start rejection"))
+        };
+        actor.replace_observer_with(Some(initial_failure.clone()), reject);
+        assert!(actor.observer.is_none(), "failed first install must remain unset");
+
+        let first = Arc::new(RecordingObserver::default());
+        let rejected = Arc::new(RecordingObserver::default());
+        let mut consumer = None;
+        actor.replace_observer_with(Some(first.clone()), |run| {
+            consumer = Some(run);
+            Ok(())
+        });
+        assert!(actor.observer.is_some());
+        // Deterministic factory ownership: the rejected factory drops
+        // the new consumer without touching the old one.
+        actor.replace_observer_with(Some(rejected.clone()), reject);
+        assert!(actor.observer.is_some(), "failed replacement must preserve old sink");
+
+        let id = OutboundCorrelationId::new(301);
+        let acquire = handle.acquire_with_correlation(metadata(OutboundPriority::NORMAL), id);
+        let command = actor.enqueue.try_recv().expect("one enqueue");
+        actor.handle_command(command);
+        actor.run_admission().await.unwrap();
+        let mut permit = acquire.await.unwrap();
+        permit.start();
+        permit.complete(OutboundCompletion::Success);
+        actor.run_admission().await.unwrap();
+        assert_eq!(actor.scheduler.snapshot().pending, 0);
+        assert_eq!(actor.scheduler.snapshot().in_flight, 0);
+
+        actor.replace_observer_with(None, |_| panic!("explicit clear needs no consumer"));
+        assert!(actor.observer.is_none());
+        // Only after dropping the sender do we execute this finite
+        // test consumer: it drains exactly the queued events then exits.
+        consumer.take().unwrap()();
+        {
+            let events = first.events.lock().unwrap();
+            let kinds: Vec<_> = events.iter().map(|event| event.kind.clone()).collect();
+            assert_eq!(
+                kinds,
+                vec![
+                    OutboundEventKind::Enqueued,
+                    OutboundEventKind::Granted,
+                    OutboundEventKind::Started,
+                    OutboundEventKind::Completed { outcome: OutboundCompletion::Success },
+                ]
+            );
+            assert!(events.iter().all(|event| event.correlation_id == Some(id)));
+            assert!(initial_failure.events.lock().unwrap().is_empty());
+            assert!(rejected.events.lock().unwrap().is_empty());
+        }
+
+        let next = Arc::new(RecordingObserver::default());
+        actor.replace_observer_with(Some(next.clone()), |run| {
+            consumer = Some(run);
+            Ok(())
+        });
+        let id = OutboundCorrelationId::new(302);
+        let acquire = handle.acquire_with_correlation(metadata(OutboundPriority::NORMAL), id);
+        let command = actor.enqueue.try_recv().expect("one later enqueue");
+        actor.handle_command(command);
+        actor.run_admission().await.unwrap();
+        let mut permit = acquire.await.unwrap();
+        permit.start();
+        permit.complete(OutboundCompletion::Success);
+        actor.run_admission().await.unwrap();
+        actor.replace_observer_with(None, |_| panic!("explicit clear needs no consumer"));
+        consumer.take().unwrap()();
+        let events = next.events.lock().unwrap();
+        assert_eq!(events.len(), 4);
+        assert!(events.iter().all(|event| event.correlation_id == Some(id)));
+        assert_eq!(actor.scheduler.snapshot().in_flight, 0);
     }
 
     #[tokio::test]
@@ -2528,6 +2751,69 @@ mod tests {
         let permit =
             tokio::time::timeout(Duration::from_secs(1), replacement).await.unwrap().unwrap();
         permit.complete(OutboundCompletion::Success);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn latest_wins_ingress_refusal_does_not_supersede_accepted_slot() {
+        let mut cfg = settings_with(vec![window(1, Duration::from_secs(60))], Vec::new());
+        cfg.queue_capacity = 1;
+        let (handle, mut actor) =
+            OutboundQueueHandle::new_with_class_limits(cfg, OutboundClassLimits::default())
+                .unwrap();
+
+        let holder = handle.acquire(metadata(OutboundPriority::NORMAL));
+        let command = actor.enqueue.try_recv().expect("holder ingress command");
+        actor.handle_command(command);
+        actor.run_admission().await.unwrap();
+        let holder = holder.await.unwrap();
+        let original = handle.acquire_latest_wins(metadata(OutboundPriority::NORMAL), 7);
+        let command = actor.enqueue.try_recv().expect("accepted latest-wins ingress command");
+        actor.handle_command(command);
+        actor.run_admission().await.unwrap();
+        tokio::pin!(original);
+        assert!(futures::poll!(original.as_mut()).is_pending());
+        assert_eq!(actor.scheduler.snapshot().pending, 1);
+
+        // A separate command occupies the ingress, not the scheduler.
+        let unrelated = handle.acquire(metadata(OutboundPriority::NORMAL));
+        let rejected = handle.acquire_latest_wins(metadata(OutboundPriority::NORMAL), 7);
+        let error = match rejected.await {
+            Err(error) => error,
+            Ok(_) => panic!("a full ingress must reject before reaching the actor"),
+        };
+        assert_eq!(error, OutboundAcquireError::QueueFull);
+        assert!(futures::poll!(original.as_mut()).is_pending());
+        assert_eq!(actor.scheduler.snapshot().pending, 1);
+        assert_eq!(actor.scheduler.snapshot().in_flight, 1);
+
+        // Drain only the one ingress command; it is a brand-new job at
+        // full scheduler backlog and is rejected by that separate bound.
+        let command = actor.enqueue.try_recv().expect("ordinary queued ingress command");
+        actor.handle_command(command);
+        let error = match unrelated.await {
+            Err(error) => error,
+            Ok(_) => panic!("ordinary job cannot grow full scheduler backlog"),
+        };
+        assert_eq!(error, OutboundAcquireError::QueueFull);
+        let replacement = handle.acquire_latest_wins(metadata(OutboundPriority::NORMAL), 7);
+        let command = actor.enqueue.try_recv().expect("replacement now reaches actor");
+        actor.handle_command(command);
+        let error = match original.await {
+            Err(error) => error,
+            Ok(_) => panic!("accepted replacement must supersede original slot"),
+        };
+        assert_eq!(error, OutboundAcquireError::Superseded);
+        assert_eq!(actor.scheduler.snapshot().pending, 1);
+
+        holder.complete(OutboundCompletion::Success);
+        tokio::time::advance(Duration::from_secs(60)).await;
+        actor.run_admission().await.unwrap();
+        let replacement = replacement.await.unwrap();
+        assert_eq!(actor.scheduler.snapshot().pending, 0);
+        assert_eq!(actor.scheduler.snapshot().in_flight, 1);
+        replacement.complete(OutboundCompletion::Success);
+        actor.run_admission().await.unwrap();
+        assert_eq!(actor.scheduler.snapshot().in_flight, 0);
     }
 
     #[tokio::test(start_paused = true)]

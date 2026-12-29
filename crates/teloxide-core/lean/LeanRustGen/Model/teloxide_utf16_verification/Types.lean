@@ -46,6 +46,47 @@ inductive dispatcher_worker_owner.WorkerEnd where
 | Joined : dispatcher_worker_owner.WorkerEnd
 | Abandoned : dispatcher_worker_owner.WorkerEnd
 
+/-- [teloxide_utf16_verification::drafter_confirmation_policy::Confirmation]
+    Source: 'src/drafter_confirmation_policy.rs', lines 3:0-7:1 -/
+@[discriminant isize]
+inductive drafter_confirmation_policy.Confirmation where
+| Unknown : drafter_confirmation_policy.Confirmation
+| PayloadOnly : drafter_confirmation_policy.Confirmation
+| WithOutput : drafter_confirmation_policy.Confirmation
+
+/-- [teloxide_utf16_verification::drafter_confirmation_policy::FlushScopeDecision]
+    Source: 'src/drafter_confirmation_policy.rs', lines 12:0-16:1 -/
+@[discriminant isize]
+inductive drafter_confirmation_policy.FlushScopeDecision where
+| Retired : drafter_confirmation_policy.FlushScopeDecision
+| Waiting : drafter_confirmation_policy.FlushScopeDecision
+| Confirmed : drafter_confirmation_policy.FlushScopeDecision
+
+/-- [teloxide_utf16_verification::drafter_confirmation_policy::AbortDeleteTransition]
+    Source: 'src/drafter_confirmation_policy.rs', lines 53:0-57:1 -/
+@[discriminant isize]
+inductive drafter_confirmation_policy.AbortDeleteTransition where
+| ClearAddressAndReceipt : drafter_confirmation_policy.AbortDeleteTransition
+| RestorePrevious : drafter_confirmation_policy.AbortDeleteTransition
+| InvalidateConfirmation : drafter_confirmation_policy.AbortDeleteTransition
+
+/-- [teloxide_utf16_verification::drafter_confirmation_policy::RateLimitRetryDecision]
+    Source: 'src/drafter_confirmation_policy.rs', lines 83:0-87:1 -/
+@[discriminant isize]
+inductive drafter_confirmation_policy.RateLimitRetryDecision where
+| Uncertain : drafter_confirmation_policy.RateLimitRetryDecision
+| Exhausted : drafter_confirmation_policy.RateLimitRetryDecision
+| Retry : drafter_confirmation_policy.RateLimitRetryDecision
+
+/-- [teloxide_utf16_verification::drafter_confirmation_policy::TerminalCutoff]
+    Source: 'src/drafter_confirmation_policy.rs', lines 105:0-110:1 -/
+@[discriminant isize]
+inductive drafter_confirmation_policy.TerminalCutoff where
+| Unobserved : drafter_confirmation_policy.TerminalCutoff
+| Unknown : drafter_confirmation_policy.TerminalCutoff
+| Rejected : drafter_confirmation_policy.TerminalCutoff
+| NotAttempted : drafter_confirmation_policy.TerminalCutoff
+
 /-- [teloxide_utf16_verification::drafter_preview_address_policy::PreviewAddress]
     Source: 'src/drafter_preview_address_policy.rs', lines 3:0-7:1 -/
 @[discriminant isize]
@@ -64,7 +105,7 @@ inductive ephemeral_address_policy.EphemeralSendMode where
 | Receiver : ephemeral_address_policy.EphemeralSendMode
 
 /-- [teloxide_utf16_verification::event_ops_policy::MessageActor]
-    Source: 'src/event_ops_policy.rs', lines 16:0-24:1
+    Source: 'src/event_ops_policy.rs', lines 17:0-25:1
     Visibility: public -/
 @[discriminant isize]
 inductive event_ops_policy.MessageActor where
@@ -73,7 +114,7 @@ inductive event_ops_policy.MessageActor where
 | None : event_ops_policy.MessageActor
 
 /-- [teloxide_utf16_verification::event_ops_policy::MemberTransition]
-    Source: 'src/event_ops_policy.rs', lines 47:0-54:1
+    Source: 'src/event_ops_policy.rs', lines 60:0-67:1
     Visibility: public -/
 @[discriminant isize]
 inductive event_ops_policy.MemberTransition where
@@ -82,7 +123,7 @@ inductive event_ops_policy.MemberTransition where
 | Left : event_ops_policy.MemberTransition
 
 /-- [teloxide_utf16_verification::event_ops_policy::ReactionActor]
-    Source: 'src/event_ops_policy.rs', lines 77:0-85:1
+    Source: 'src/event_ops_policy.rs', lines 90:0-98:1
     Visibility: public -/
 @[discriminant isize]
 inductive event_ops_policy.ReactionActor where
@@ -91,7 +132,7 @@ inductive event_ops_policy.ReactionActor where
 | AnonymousAggregate : event_ops_policy.ReactionActor
 
 /-- [teloxide_utf16_verification::event_ops_policy::FoldClass]
-    Source: 'src/event_ops_policy.rs', lines 108:0-115:1
+    Source: 'src/event_ops_policy.rs', lines 121:0-128:1
     Visibility: public -/
 @[discriminant isize]
 inductive event_ops_policy.FoldClass where

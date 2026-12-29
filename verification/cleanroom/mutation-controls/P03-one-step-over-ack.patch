@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide/src/update_listeners/polling/admission_policy.rs b/crates/teloxide/src/update_listeners/polling/admission_policy.rs
+index fb75e0d65e4d2279f3fe3e232ed1afbdf484df6f..29599454a29999b248fb50091d8783b53211f657 100644
+--- a/crates/teloxide/src/update_listeners/polling/admission_policy.rs
++++ b/crates/teloxide/src/update_listeners/polling/admission_policy.rs
+@@ -72,7 +72,7 @@ pub(crate) const fn offset_after(previous: i64, candidate: i64, confirmed: bool)
+ #[inline]
+ pub(crate) const fn ack_offset(phase: u8, admitted: i64) -> Option<i64> {
+     if phase == 0 {
+-        Some(admitted)
++        Some(if admitted > 0 { admitted + 1 } else { admitted })
+     } else {
+         None
+     }

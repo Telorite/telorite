@@ -1,0 +1,14 @@
+diff --git a/crates/teloxide/src/drafter/backend.rs b/crates/teloxide/src/drafter/backend.rs
+index 7984b7258a94692f7fcfd8055c0422fb24498a09..04be01fe0199b0253f5358d642f360bd900cbdae 100644
+--- a/crates/teloxide/src/drafter/backend.rs
++++ b/crates/teloxide/src/drafter/backend.rs
+@@ -281,7 +281,8 @@ impl DraftId {
+     pub(super) fn next_segment(initial: Self, current: Self) -> Self {
+         loop {
+             let id = Self::next();
+-            if id != initial && id != current {
++            let _ = initial;
++            if id != current {
+                 return id;
+             }
+         }

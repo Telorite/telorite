@@ -347,6 +347,9 @@ pub(crate) struct EnqueueOutcome {
 /// Why an enqueue was rejected. The scheduler state is left unchanged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum EnqueueError {
+    /// No fresh scheduler job identity can be allocated. Existing jobs and
+    /// latest-wins slots remain untouched.
+    IdentityExhausted,
     /// The pending backlog is at capacity and this enqueue would grow it
     /// (a latest-wins replacement does not grow the backlog and is admitted
     /// even at capacity).
@@ -385,6 +388,8 @@ pub enum SchedulerConfigError {
     /// A zero queue capacity cannot bound an ingress channel (tokio's
     /// bounded channels require a positive buffer).
     ZeroQueueCapacity,
+    /// The ingress buffer exceeds the Tokio semaphore limit.
+    QueueCapacityTooLarge,
     /// A pending job would not fit any new window: lowering the limits
     /// below the weight of a pending job would make it ungrantable. The
     /// update is rejected as a whole and the previous limits stay in
@@ -412,6 +417,9 @@ impl std::fmt::Display for SchedulerConfigError {
                 write!(f, "outbound aging max_boost {max_boost} cannot reach the highest priority")
             }
             Self::ZeroQueueCapacity => f.write_str("outbound queue capacity must be positive"),
+            Self::QueueCapacityTooLarge => {
+                f.write_str("outbound queue capacity exceeds the semaphore limit")
+            }
             Self::PendingWeightExceedsWindow { scope, weight, capacity } => write!(
                 f,
                 "pending outbound weight {weight} for {scope:?} exceeds window capacity {capacity}"
@@ -585,6 +593,9 @@ impl Default for OutboundSettings {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OutboundQueueError {
+    /// No fresh scheduler job identity remains. Already accepted jobs can
+    /// drain.
+    IdentityExhausted,
     /// The queue actor is shut down or dead; the operation was not
     /// performed.
     Closed,
@@ -602,6 +613,9 @@ pub enum OutboundQueueError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OutboundAcquireError {
+    /// No fresh scheduler job identity remains. Recreate the queue to admit
+    /// additional jobs; already accepted jobs remain valid.
+    IdentityExhausted,
     /// The queue actor is shut down or dead.
     Closed,
     /// The backlog was at capacity when the acquire was enqueued.
@@ -611,6 +625,8 @@ pub enum OutboundAcquireError {
     /// A latest-wins acquire changed the accounting weight of an existing
     /// slot; the slot was left untouched.
     IncompatibleCoalesceMetadata,
+    /// The selected ordering lane belongs to a different outbound queue.
+    ForeignLane,
     /// The pending job was replaced by a latest-wins acquire of the same
     /// slot; it is neither granted nor silently dropped.
     Superseded,
@@ -649,6 +665,9 @@ impl std::fmt::Display for OutboundAcquireError {
         match self {
             Self::Closed => write!(f, "the outbound queue is shut down or dead"),
             Self::QueueFull => write!(f, "the outbound queue backlog is at capacity"),
+            Self::IdentityExhausted => {
+                write!(f, "the outbound queue job identity space is exhausted")
+            }
             Self::WeightExceedsWindow { scope, weight, capacity } => write!(
                 f,
                 "request weight {weight} exceeds the capacity {capacity} of a window that applies \
@@ -658,6 +677,9 @@ impl std::fmt::Display for OutboundAcquireError {
                 f,
                 "a latest-wins acquire changed the accounting metadata of an existing slot"
             ),
+            Self::ForeignLane => {
+                f.write_str("the ordering lane belongs to a different outbound queue")
+            }
             Self::Superseded => write!(f, "the pending job was replaced by a latest-wins acquire"),
         }
     }
@@ -669,6 +691,7 @@ impl From<OutboundQueueError> for OutboundAcquireError {
     fn from(error: OutboundQueueError) -> Self {
         match error {
             OutboundQueueError::Closed => Self::Closed,
+            OutboundQueueError::IdentityExhausted => Self::IdentityExhausted,
             OutboundQueueError::QueueFull => Self::QueueFull,
             OutboundQueueError::WeightExceedsWindow { scope, weight, capacity } => {
                 Self::WeightExceedsWindow { scope, weight, capacity }

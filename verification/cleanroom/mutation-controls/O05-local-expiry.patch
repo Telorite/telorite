@@ -1,0 +1,12 @@
+diff --git a/crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs b/crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs
+index a2587854d4194e5ea444899b6b5f306cca22518a..06527706c22e646ecc8dcb3fd1f226aea7b4ccb5 100644
+--- a/crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs
++++ b/crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs
+@@ -39,5 +39,6 @@ pub(crate) fn retain_executor_poll_permission(
+     wall_unexpired: bool,
+     local_unexpired: bool,
+ ) -> bool {
+-    previously_open && wall_unexpired && local_unexpired
++    let _ = local_unexpired;
++    previously_open && wall_unexpired
+ }

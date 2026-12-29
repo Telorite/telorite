@@ -1,0 +1,44 @@
+'reachInvariant' does not depend on any axioms
+'LeaseProtocol.initOK' depends on axioms: [propext, Quot.sound]
+'LeaseProtocol.preserves' depends on axioms: [propext, Quot.sound]
+'LeaseProtocol.safeStart' depends on axioms: [propext, Quot.sound]
+'LeaseProtocol.expiredAckCannotBeFresh' depends on axioms: [propext, Quot.sound]
+'LeaseProtocol.oldAckTrace' depends on axioms: [propext]
+'LeaseProtocol.epochOnlyAckInsufficient' does not depend on any axioms
+'LeaseProtocol.renewalNeverShortens' depends on axioms: [propext]
+'LeaseProtocol.zeroRenewalRetainsLiveDeadline' depends on axioms: [propext]
+'LeaseProtocol.repeatedRenewalsNeverShorten' depends on axioms: [propext]
+'LeaseProtocol.replacementAtZeroViolatesExtension' depends on axioms: [propext, Quot.sound]
+'PollingProtocol.initOK' depends on axioms: [propext, Quot.sound]
+'PollingProtocol.preserves' depends on axioms: [propext, Classical.choice, Quot.sound]
+'PollingProtocol.noAckBeyondDurable' depends on axioms: [propext, Classical.choice, Quot.sound]
+'PollingProtocol.trackedPrefixMonotone' depends on axioms: [propext, Quot.sound]
+'PollingProtocol.partialFailureTrace' does not depend on any axioms
+'PollingProtocol.batchAckInsufficient' does not depend on any axioms
+'PollingProtocol.orderedPrefixDoesNotAckUnissued' does not depend on any axioms
+'PollingProtocol.discardWatermarkNeverRegresses' depends on axioms: [propext, Quot.sound]
+'PollingProtocol.discardWatermarkCoversAll' depends on axioms: [propext, Quot.sound]
+'WebhookProtocol.initOK' depends on axioms: [propext]
+'WebhookProtocol.preserves' depends on axioms: [propext]
+'WebhookProtocol.noRestartBeforeDelete' does not depend on any axioms
+'WebhookProtocol.pendingNotRunning' depends on axioms: [propext]
+'WebhookProtocol.lateDeleteTrace' depends on axioms: [propext]
+'WebhookProtocol.listenerStoppedAloneInsufficient' depends on axioms: [propext]
+'DrafterProtocol.initOK' depends on axioms: [propext, Quot.sound]
+'DrafterProtocol.preserves' depends on axioms: [propext, Quot.sound]
+'DrafterProtocol.flushIsSound' depends on axioms: [propext, Quot.sound]
+'DrafterProtocol.lostEditTrace' does not depend on any axioms
+'DrafterProtocol.staleReceiptCannotConfirm' depends on axioms: [propext]
+'PermitProtocol.initOK' depends on axioms: [propext]
+'PermitProtocol.preserves' depends on axioms: [propext, Quot.sound]
+'PermitProtocol.noChargeWithoutStart' depends on axioms: [propext, Quot.sound]
+'PermitProtocol.bufferedCancellationTrace' does not depend on any axioms
+'PermitProtocol.chargeOnBufferedCancelInvalid' depends on axioms: [propext]
+'SegmentProtocol.initOK' depends on axioms: [propext, Quot.sound]
+'SegmentProtocol.preserves' depends on axioms: [propext, Quot.sound]
+'SegmentProtocol.pendingBeforeNextTicket' depends on axioms: [propext, Quot.sound]
+'SegmentProtocol.cancelledBeforeAdmissionRemainsUsable' depends on axioms: [propext]
+'SegmentProtocol.newTicketDiffersFromCancelled' depends on axioms: [propext, Quot.sound]
+'SegmentProtocol.cancelThenRetry' depends on axioms: [propext]
+'SegmentProtocol.lateTicketCannotCommit' does not depend on any axioms
+'TraceManifest.lateRowsNotFresh' depends on axioms: [propext]

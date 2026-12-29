@@ -1,6 +1,6 @@
 [package]
 name = "telorite"
-version = "0.21.1"
+version = "0.21.2"
 description = "An elegant Telegram bots framework for Rust"
 
 rust-version.workspace = true
@@ -131,7 +131,7 @@ full = [
 
 [dependencies]
 # Keep workspace paths for local builds and versions for crates.io publishing.
-teloxide-core = { package = "telorite-core", path = "../teloxide-core", version = "0.17.1", default-features = false }
+teloxide-core = { package = "telorite-core", path = "../teloxide-core", version = "0.17.2", default-features = false }
 teloxide-renderer = { package = "telorite-renderer", path = "../teloxide-renderer", version = "0.1.1" }
 teloxide-url = { package = "telorite-url", path = "../teloxide-url", version = "0.1.0" }
 teloxide-macros = { package = "telorite-macros", path = "../teloxide-macros", version = "0.11.2", optional = true }
@@ -151,7 +151,7 @@ futures = "0.3.15"
 pin-project = "1.0"
 either = "1.9.0"
 
-teloxide-storage = { package = "telorite-storage", path = "../teloxide-storage", version = "0.1.1", default-features = false, features = ["dialogue"] }
+teloxide-storage = { package = "telorite-storage", path = "../teloxide-storage", version = "0.1.2", default-features = false, features = ["dialogue"] }
 axum = { version = "0.8.0", optional = true }
 tower = { version = "0.5.0", optional = true }
 tower-http = { version = "0.6.2", features = ["trace"], optional = true }
@@ -162,10 +162,10 @@ rand = { version = "0.10", default-features = false, features = [
 tracing = { version = "0.1", optional = true }
 jiff = { version = "1", optional = true }
 unicode-general-category = { version = "1.1.0", optional = true }
-# Minimum version on purpose: downstream consumers pinned below 0.1.26
-# (teloxide-antispam) must still resolve this feature; the used API is
-# identical in 0.1.25 and 0.1.26, so standalone resolution may float up.
-unicode-normalization = { version = "0.1.25", optional = true }
+# Unicode 18 mark data is required even for consumers resolving the floor.
+# 0.1.25 has Unicode 17 data and can misclassify newer alphabetic marks
+# when Rust uses Unicode 18. Keep the minimum consumer conformance gate.
+unicode-normalization = { version = "0.1.26", optional = true }
 
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]
 tokio = { version = "1.39", features = ["fs", "rt-multi-thread"] }

@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide/src/drafter/confirmation_policy.rs b/crates/teloxide/src/drafter/confirmation_policy.rs
+index 881d7319a11f19a9064ddbcd8daff3f1adb077f7..641a75ef0faa289dd0b2cbd73389485cfc2eba7b 100644
+--- a/crates/teloxide/src/drafter/confirmation_policy.rs
++++ b/crates/teloxide/src/drafter/confirmation_policy.rs
+@@ -19,7 +19,7 @@ pub(super) fn classify_flush_scope(
+     same_segment: bool,
+     target_delivered: bool,
+ ) -> FlushScopeDecision {
+-    if !same_segment {
++    if false && !same_segment {
+         FlushScopeDecision::Retired
+     } else if target_delivered {
+         FlushScopeDecision::Confirmed

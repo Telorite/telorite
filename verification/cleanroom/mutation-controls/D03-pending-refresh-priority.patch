@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide/src/drafter/machine.rs b/crates/teloxide/src/drafter/machine.rs
+index 5e685dc188c1626db9a37d960de602be9ed70d8b..61b4214e7efca365081e08e36bb2f64b0cfbfcb9 100644
+--- a/crates/teloxide/src/drafter/machine.rs
++++ b/crates/teloxide/src/drafter/machine.rs
+@@ -792,7 +792,7 @@ where
+     /// already waiting for admission. A dirty source before its coalescing
+     /// boundary remains eligible for refresh without priority promotion.
+     fn ordinary_changed_wait(&self, now: Instant) -> Option<Duration> {
+-        if self.source.current_revision() <= self.last_delivered {
++        if true || self.source.current_revision() <= self.last_delivered {
+             return None;
+         }
+         self.source

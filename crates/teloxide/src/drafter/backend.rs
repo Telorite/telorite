@@ -33,6 +33,10 @@ pub enum DrafterTerminalOutcome<T> {
     /// The terminal operation itself was acknowledged. This is not a
     /// guarantee of immediate visibility or an addressable output message.
     Acknowledged(T),
+    /// Telegram confirmed the requested state of an addressed message, but
+    /// supplied no fresh output object. This is delivery success, not a
+    /// reason to repeat the operation.
+    AcknowledgedWithoutOutput { message_id: MessageId },
     /// An earlier preview was accepted without an identifier. No new
     /// terminal operation was sent and the payload was not acknowledged.
     AcceptedWithoutId,
@@ -126,6 +130,8 @@ pub trait DrafterBackend: Send + 'static {
     }
 
     /// Finalizes the draft with the same outcome contract as segment commit.
+    /// Prefer the outcome-aware operation when the backend can acknowledge
+    /// delivery without returning a current output object.
     fn finish_outcome(
         &mut self,
         final_payload: &Self::Final,
@@ -189,6 +195,9 @@ pub trait DrafterBackend: Send + 'static {
     /// Whether this backend can identify a preview update that performs no
     /// external request before admission. This is an optimization for
     /// scheduler-aware backends; the default keeps the existing behavior.
+    /// Mandatory refreshes bypass this optimization. A backend whose
+    /// preview expires without refresh must perform the refresh through
+    /// its update operation even when the payload has not changed.
     fn may_skip_preview(&self) -> bool {
         false
     }
@@ -232,10 +241,16 @@ pub trait DrafterBackend: Send + 'static {
     ) -> DrafterErrorDisposition;
 
     /// Takes a best-effort cleanup failure observed after a successful
-    /// delivery.
+    /// delivery or a best-effort abort.
     ///
     /// Cleanup must not turn an already confirmed final delivery into a retry,
-    /// but schedulers can still expose the failure through observability.
+    /// or change a best-effort abort into a public error. Schedulers can still
+    /// observe this failure and apply request-specific retry guidance.
+    /// The hook reports a suppressed error, not a second copy of an error
+    /// returned by the same cleanup call. A scheduler-aware backend must
+    /// conduct cleanup requests through its cleanup operation context.
+    /// The worker applies guidance itself if no matching completed-request
+    /// receipt exists for the observed cleanup failure.
     fn take_cleanup_failure(&mut self) -> Option<CleanupFailure<Self::Error>> {
         None
     }
@@ -257,6 +272,19 @@ impl DraftId {
     #[must_use]
     pub const fn get(self) -> i32 {
         self.0.get()
+    }
+
+    // A caller-selected initial ID is outside the automatic allocation
+    // sequence. Never reissue it (or the current ID) during this backend's
+    // segment rotation, even when the sequence reaches it later.
+    #[must_use]
+    pub(super) fn next_segment(initial: Self, current: Self) -> Self {
+        loop {
+            let id = Self::next();
+            if id != initial && id != current {
+                return id;
+            }
+        }
     }
 
     #[must_use]

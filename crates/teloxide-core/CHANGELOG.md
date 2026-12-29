@@ -10,6 +10,29 @@ public-contract breaks use minor releases.
 
 ## Unreleased
 
+## 0.17.2
+
+*Draft hotfix; not a publication notice.*
+
+### Fixed
+
+- Isolate scoped outbound waits, preserve parked latest-wins positions and
+  apply earlier completions before admitting new requests under backlog.
+  Standalone penalties now start at the call even when the actor is busy.
+- Reject oversized queue capacities and scheduled requests with foreign
+  ordering lanes. A foreign Outbox lane disables claims and logs an error.
+- Skip idle chat ledger sweeps before the earliest possible retirement.
+- Keep outbox writes progressing during lease renewal, respect delayed
+  acknowledgements of fenced writes and refund unused rate budget when a
+  worker exits before invoking the executor.
+
+### Tests
+
+- Add scheduler, actor, adaptor and outbox regression cases covering
+  interacting scope deadlines, backlog and queue ownership, lease progress
+  and cancellation before or after executor invocation (#973, #974).
+  Integrated runtime and Formal verification are pending.
+
 ## 0.17.1
 
 ### Fixed

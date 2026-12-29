@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide/src/dispatching/event_ops_policy.rs b/crates/teloxide/src/dispatching/event_ops_policy.rs
+index 9667e5d38b25433e84a3aa2d8b38b0c28425df3e..52a71b95f285c8e32774b5322ff43b9d61877e7b 100644
+--- a/crates/teloxide/src/dispatching/event_ops_policy.rs
++++ b/crates/teloxide/src/dispatching/event_ops_policy.rs
+@@ -52,7 +52,7 @@ pub const fn message_target_observable(reply_author_present: bool, _is_self_repl
+ /// to the caller.
+ #[must_use]
+ pub const fn new_interaction_allowed(is_edit: bool) -> bool {
+-    !is_edit
++    is_edit || !is_edit
+ }
+ 
+ /// The membership transition a chat-member update represents.

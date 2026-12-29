@@ -3,7 +3,7 @@
     any(feature = "sqlite-storage-nativetls", feature = "sqlite-storage-rustls")
 ))]
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use teloxide_storage::{
     v2::{LeaseStorage, Scope, ScopedKey, Transaction, TransactionalStorage},
@@ -15,23 +15,20 @@ async fn waiting_renewal_must_not_revive_a_lease_expired_by_the_writer() {
     let store = SqliteKvStorage::open(":memory:").await.unwrap();
     let key = ScopedKey::new(Scope::new("jobs").unwrap(), "one").unwrap();
     let ttl = Duration::from_secs(60);
-    let lease = store.acquire(key.clone(), ttl).await.unwrap().unwrap();
+    let lease = store.acquire(key.clone(), Duration::from_secs(1)).await.unwrap().unwrap();
     let writer = store.begin().await.unwrap();
     let mut pending = store.renew(&lease, ttl);
     assert!(futures::poll!(&mut pending).is_pending());
 
-    // SQLite deadlines use wall-clock milliseconds. Order the two samples
-    // explicitly, then confirm expiry inside the transaction before commit.
-    let now_ms = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis();
-    let started = now_ms();
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while now_ms() <= started {
-            tokio::task::yield_now().await;
+    // A zero renewal must preserve a live lease. Wait for its actual expiry
+    // inside the transaction rather than shortening it to manufacture expiry.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while writer.renew(&lease, Duration::ZERO).await.unwrap() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await
     .unwrap();
-    assert!(writer.renew(&lease, Duration::ZERO).await.unwrap());
     assert!(!writer.renew(&lease, ttl).await.unwrap());
     writer.commit().await.unwrap();
 

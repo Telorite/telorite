@@ -1,0 +1,15 @@
+'RefreshContract.equalSkipNeedsNoRefresh' depends on axioms: [propext]
+'RefreshContract.dueCannotSkip' depends on axioms: [propext]
+'RefreshContract.dueEqualStillNeedsWork' does not depend on any axioms
+'RefreshContract.dueDecisionProgress' depends on axioms: [propext, Quot.sound]
+'RefreshContract.dueReadyCanResolve' depends on axioms: [propext, Quot.sound]
+'RefreshContract.dueDecisionChangesPhase' depends on axioms: [propext]
+'RefreshContract.decisionRequiresReady' does not depend on any axioms
+'RefreshContract.dueNoSecondImmediateCut' depends on axioms: [propext]
+'RefreshContract.decisionsDontInventConfirmation' does not depend on any axioms
+'RefreshContract.onlyConfirmationMovesBase' depends on axioms: [propext]
+'RefreshContract.confirmedClearsDue' depends on axioms: [propext, Quot.sound]
+'RefreshContract.uncertainRetainsBase' depends on axioms: [propext]
+'RefreshContract.noEarlyBackoffWake' depends on axioms: [propext, Quot.sound]
+'RefreshContract.timerNeverChangesConfirmation' does not depend on any axioms
+'RefreshContract.timerMonotone' depends on axioms: [propext, Quot.sound]

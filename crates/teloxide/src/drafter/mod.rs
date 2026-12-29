@@ -20,18 +20,30 @@
 //! must not re-enter the source or block indefinitely; aborting panics and
 //! arbitrary panicking user destructors are outside this containment contract.
 //!
+//! For addressed edit-in-place messages, a lost edit response invalidates
+//! the cached confirmation but retains the address. A later acknowledged
+//! edit may restore the payload. Telegram's `MessageNotModified` confirms
+//! the requested content without returning a new message object: when no
+//! matching response is available, `AcknowledgedWithoutOutput` carries the
+//! message ID. A committed segment still rotates and a finished draft still
+//! closes; neither result invites another send. The old backend methods
+//! requiring a full `Message` return the existing `MessageNotModified` error;
+//! use `commit_segment_outcome` or `finish_outcome` for the precise outcome.
+//!
 //! Distributed rate limiting, persistence/recovery, automatic native-to-edit
 //! fallback, rich pagination and automatic semantic segment splitting are
 //! intentionally outside this local runtime's MVP boundary.
 
 mod backend;
 mod config;
+mod confirmation_policy;
 mod error;
 mod limiter;
 mod machine;
 mod observer;
 mod outbound;
 mod preview_address_policy;
+mod preview_failure_policy;
 mod source;
 mod telegram;
 

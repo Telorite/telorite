@@ -1,0 +1,70 @@
+'LaneLifetime.setSlotExact' does not depend on any axioms
+'LaneLifetime.setSlotFrame' depends on axioms: [propext]
+'LaneLifetime.matchingIff' depends on axioms: [propext, Quot.sound]
+'LaneLifetime.validCurrent' depends on axioms: [propext, Quot.sound]
+'LaneLifetime.originCreate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.originRetire' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.originRehead' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.installOrigin' does not depend on any axioms
+'LaneLifetime.originIssue' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.setSlotOrigin' does not depend on any axioms
+'LaneLifetime.originConsume' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.originCompact' depends on axioms: [propext]
+'LaneLifetime.traceOriginBound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.floorModify' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.floorCreate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.floorRetire' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.floorRehead' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.floorIssue' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.floorConsume' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.floorCompact' does not depend on any axioms
+'LaneLifetime.traceFloor' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.oldOriginCannotReturn' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.retirementInvalidates' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.createFreshLive' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.createRetainsRecords' does not depend on any axioms
+'LaneLifetime.previousRecordCannotWakeFresh' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.issueCurrentValid' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.sameHeadRearmNoReset' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.issueCurrentPublished' depends on axioms: [propext]
+'LaneLifetime.freshLocalBound' depends on axioms: [propext]
+'LaneLifetime.installLocalBound' depends on axioms: [propext, Quot.sound]
+'LaneLifetime.issueInvalidatesPriorSameKind' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.clearLocalBound' depends on axioms: [propext]
+'LaneLifetime.localModify' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.localCreate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.localRetire' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.localRehead' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.localIssue' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.localConsume' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.traceLocalBound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.mismatchHeadInvalid' depends on axioms: [propext, Quot.sound]
+'LaneLifetime.mismatchOriginInvalid' depends on axioms: [propext, Quot.sound]
+'LaneLifetime.staleConsumeStutters' depends on axioms: [propext]
+'LaneLifetime.futureConsumeStutters' depends on axioms: [propext, Quot.sound]
+'LaneLifetime.validDueConsume' depends on axioms: [propext]
+'LaneLifetime.consumedRecordInvalid' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.filterStale' depends on axioms: [propext]
+'LaneLifetime.stalePrefixNoEffect' depends on axioms: [propext]
+'LaneLifetime.staleMiddleNoEffect' depends on axioms: [propext]
+'LaneLifetime.staleMiddleNoDeadline' depends on axioms: [propext]
+'LaneLifetime.stalePrefixNoDeadline' depends on axioms: [propext]
+'LaneLifetime.oldOriginCannotConsume' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.oldHistoryNoDeadline' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LaneLifetime.compactionNoDeadline' depends on axioms: [propext, Quot.sound]
+'LaneLifetime.reviewFreshOrigin' does not depend on any axioms
+'LaneLifetime.reviewFreshOriginNoWake' does not depend on any axioms
+'LaneLifetime.reviewHeadJob' does not depend on any axioms
+'LaneLifetime.reviewHeadMember' does not depend on any axioms
+'LaneLifetime.reviewGeneration' does not depend on any axioms
+'LaneLifetime.reviewCurrent' does not depend on any axioms
+'LaneLifetime.reviewCurrentDue' does not depend on any axioms
+'LaneLifetime.reviewCurrentFuture' does not depend on any axioms
+'LaneLifetime.reviewMinorityInitial' does not depend on any axioms
+'LaneLifetime.reviewMinorityAfterFirst' does not depend on any axioms
+'LaneLifetime.reviewMinorityNoWake' does not depend on any axioms
+'LaneLifetime.reviewWrongDeadline' does not depend on any axioms
+'LaneLifetime.reviewWrongKind' does not depend on any axioms
+'LaneLifetime.reviewSameHeadKeepsCurrent' does not depend on any axioms
+'LaneLifetime.reviewCandidateNoTimer' does not depend on any axioms
+PASS: 648 fresh/reused lifetime histories, 324 head/generation histories, 21 single-field wrong token controls (all three record kinds)

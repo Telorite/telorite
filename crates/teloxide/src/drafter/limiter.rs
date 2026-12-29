@@ -90,6 +90,10 @@ pub enum DrafterPermitCompletion {
 }
 
 pub(crate) trait DrafterPermitLease: Send {
+    fn owns_retry_after_completion(&self) -> bool {
+        false
+    }
+
     fn complete(
         self: Box<Self>,
         completion: DrafterPermitCompletion,
@@ -131,6 +135,10 @@ impl DrafterPermit {
         Self { lease: Some(Box::new(lease)) }
     }
 
+    pub(super) fn owns_retry_after_completion(&self) -> bool {
+        self.lease.as_ref().is_some_and(|lease| lease.owns_retry_after_completion())
+    }
+
     pub async fn complete(mut self, completion: DrafterPermitCompletion) {
         if let Some(lease) = self.lease.take() {
             lease.complete(completion).await;
@@ -155,13 +163,18 @@ pub trait DrafterRateLimiter: Send + Sync + 'static {
 
     fn penalize(&self, scope: DrafterRateLimitScope, retry_after: Duration);
 
+    /// Legacy capability hint. The Drafter worker now determines feedback
+    /// ownership from the actual permit and matching operation receipts,
+    /// rather than using this declaration to suppress feedback.
     fn completion_handles_retry_after(&self) -> bool {
         false
     }
 
     /// Transfers a granted operation permit to a per-request scheduler when
     /// the backend can account each underlying Bot API request separately.
-    /// Legacy limiters keep ownership of the permit in the Drafter worker.
+    /// Returning the permit in Err preserves operation-level ownership and
+    /// its request timeout for primary operations. Context-only cleanup
+    /// rejects the transfer before the backend call and refunds the permit.
     fn request_context(
         &self,
         permit: DrafterPermit,

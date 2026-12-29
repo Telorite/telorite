@@ -38,6 +38,8 @@ import Proofs.DispatcherWorker
 import Proofs.DurableObjectCas
 import Proofs.OutboundScheduler
 import Proofs.DrafterPreviewAddress
+import Proofs.DrafterConfirmation
+import Proofs.DrafterFailureStreak
 import Spec.RendererLiteral
 import Spec.NedoBotUnblock
 
@@ -57,6 +59,8 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.DurableObjectCas, `Proofs.DurableObjectCas,
     `Spec.OutboundScheduler, `Proofs.OutboundScheduler,
     `Spec.DrafterPreviewAddress, `Proofs.DrafterPreviewAddress,
+    `Spec.DrafterConfirmation, `Proofs.DrafterConfirmation,
+    `Spec.DrafterFailureStreak, `Proofs.DrafterFailureStreak,
     `Spec.CommandRoute, `Proofs.CommandRoute,
     `Spec.OutboxHeartbeat, `Proofs.OutboxHeartbeat,
     `Spec.MultipartOccurrence, `Proofs.MultipartOccurrence,
@@ -98,6 +102,35 @@ Python gate checks both sets so deleting an audit command cannot silently
 narrow coverage.
 -/
 
+#print axioms Teloxide.DrafterConfirmation.unknown_never_reused
+#print axioms Teloxide.DrafterConfirmation.payload_only_no_output
+#print axioms Teloxide.DrafterConfirmation.matching_response_reusable
+#print axioms teloxide_utf16_verification.model_drafter_confirmation.proof.refines
+#print axioms Teloxide.DrafterConfirmation.retired_flush_never_confirms
+#print axioms Teloxide.DrafterConfirmation.same_segment_unconfirmed_flush_waits
+#print axioms Teloxide.DrafterConfirmation.same_segment_confirmed_flush_completes
+#print axioms teloxide_utf16_verification.model_drafter_flush_scope.proof.refines
+#print axioms Teloxide.DrafterConfirmation.mandatory_refresh_never_skipped
+#print axioms Teloxide.DrafterConfirmation.ordinary_skip_preserves_scheduler_opt_in
+#print axioms teloxide_utf16_verification.model_drafter_refresh_noop.proof.refines
+#print axioms Teloxide.DrafterConfirmation.unknown_rate_limit_never_retries
+#print axioms Teloxide.DrafterConfirmation.definite_rate_limit_budget_exhausted
+#print axioms Teloxide.DrafterConfirmation.definite_rate_limit_with_budget_retries
+#print axioms teloxide_utf16_verification.model_drafter_rate_limit_retry.proof.refines
+#print axioms Teloxide.DrafterConfirmation.unobserved_cutoff_does_not_infer_certainty
+#print axioms Teloxide.DrafterConfirmation.possible_effect_dominates_rejection
+#print axioms Teloxide.DrafterConfirmation.cutoff_retains_definite_rejection
+#print axioms Teloxide.DrafterConfirmation.observed_empty_history_means_non_attempt
+#print axioms teloxide_utf16_verification.model_drafter_terminal_cutoff.proof.refines
+#print axioms Teloxide.DrafterConfirmation.no_restore_on_unknown
+#print axioms Teloxide.DrafterConfirmation.no_restore_without_receipt
+#print axioms Teloxide.DrafterConfirmation.matching_receipt_survives_rejection
+#print axioms teloxide_utf16_verification.model_drafter_restore_on_rejection.proof.refines
+#print axioms Teloxide.DrafterConfirmation.abort_delete_ack_clears
+#print axioms Teloxide.DrafterConfirmation.abort_delete_refusal_restores
+#print axioms Teloxide.DrafterConfirmation.abort_delete_unknown_forgets
+#print axioms Teloxide.DrafterConfirmation.abort_delete_no_prior_receipt
+#print axioms teloxide_utf16_verification.model_drafter_abort_delete.proof.refines
 #print axioms Teloxide.DrafterPreviewAddress.ordinary_iff_unaddressed
 #print axioms Teloxide.DrafterPreviewAddress.business_diagnostic_wins
 #print axioms Teloxide.DrafterPreviewAddress.legacy_and_modern_rejected_without_business
@@ -191,6 +224,9 @@ narrow coverage.
 #print axioms teloxide_utf16_verification.model_select_input_content_shape.proof.refines
 #print axioms teloxide_utf16_verification.model_json_number_reconstruction.proof.refines
 #print axioms teloxide_utf16_verification.model_discriminator_slot.proof.refines
+#print axioms Teloxide.UpdatePolicy.webhook_last_producer_drain
+#print axioms Teloxide.UpdatePolicy.webhook_server_retains_sender
+#print axioms Teloxide.UpdatePolicy.webhook_stop_drain
 #print axioms teloxide_utf16_verification.model_update_id_may_be_set.proof.refines
 #print axioms teloxide_utf16_verification.model_observe_update_id.proof.refines
 #print axioms teloxide_utf16_verification.model_update_id_value.proof.refines
@@ -305,6 +341,12 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_command_route_step.proof.refines
 
 #print axioms teloxide_utf16_verification.model_outbox_heartbeat.proof.refines
+#print axioms teloxide_utf16_verification.model_outbox_terminal_outcome.proof.refines
+#print axioms teloxide_utf16_verification.model_outbox_executor_admission.proof.refines
+#print axioms Teloxide.OutboxHeartbeat.executor_admission_requires_fresh_fence
+#print axioms teloxide_utf16_verification.model_outbox_executor_poll_retained.proof.refines
+#print axioms Teloxide.OutboxHeartbeat.executor_poll_retained_iff
+#print axioms Teloxide.OutboxHeartbeat.executor_poll_closed_interval_is_sticky
 #print axioms Teloxide.MultipartOccurrence.keeps_iff_capacity_and_new
 #print axioms Teloxide.MultipartOccurrence.collision_rebinds
 #print axioms Teloxide.MultipartOccurrence.overflow_rebinds
@@ -313,6 +355,10 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_keep_attachment_name.proof.refines
 
 #print axioms teloxide_utf16_verification.model_drafter_timer_deadline.proof.refines
+#print axioms Teloxide.DrafterTimerDeadline.elapsed_enclosing_denies_start
+#print axioms Teloxide.DrafterTimerDeadline.future_enclosing_allows_start
+#print axioms Teloxide.DrafterTimerDeadline.absent_enclosing_no_new_restriction
+#print axioms teloxide_utf16_verification.model_drafter_enclosing_start.proof.refines
 
 #print axioms teloxide_utf16_verification.model_url_leading_scheme_colon.proof.refines
 
@@ -324,13 +370,45 @@ run_cmd do
 #print axioms teloxide_utf16_verification.floor_signed_split
 #print axioms teloxide_utf16_verification.model_timestamp_floor.proof.refines
 #print axioms Teloxide.EventOpsPolicy.messageActor_user_iff
+#print axioms Teloxide.EventOpsPolicy.messageActor_senderChat_iff
 #print axioms Teloxide.EventOpsPolicy.messageTargetObservable_iff
+#print axioms Teloxide.EventOpsPolicy.newInteractionAllowed_iff
 #print axioms Teloxide.EventOpsPolicy.reactionActor_aggregate_is_anonymous
 #print axioms Teloxide.EventOpsPolicy.foldKeeps_mark_needs_base
 #print axioms teloxide_utf16_verification.model_message_actor.proof.refines
 #print axioms teloxide_utf16_verification.model_message_target_observable.proof.refines
+#print axioms teloxide_utf16_verification.model_new_interaction_allowed.proof.refines
 #print axioms teloxide_utf16_verification.model_member_transition.proof.refines
 #print axioms teloxide_utf16_verification.model_member_kind_present.proof.refines
 #print axioms teloxide_utf16_verification.model_reaction_actor.proof.refines
 #print axioms teloxide_utf16_verification.model_fold_keeps.proof.refines
 #print axioms teloxide_utf16_verification.model_fold_base_after.proof.refines
+#print axioms Teloxide.OutboundScheduler.scoped_wait_preserves_release
+#print axioms teloxide_utf16_verification.model_outbound_reuse_ticket.proof.refines
+#print axioms teloxide_utf16_verification.model_outbound_capacity_fits.proof.refines
+#print axioms Teloxide.OutboundScheduler.livePromotedWeight_exact_identity
+#print axioms Teloxide.OutboundScheduler.livePromotedWeight_parked
+#print axioms Teloxide.OutboundScheduler.livePromotedWeight_ready
+#print axioms Teloxide.OutboundScheduler.reservationRetirable_live_tail
+#print axioms Teloxide.OutboundScheduler.reservationRetirable_dead_owner_empty
+#print axioms Teloxide.OutboundScheduler.reservationRetirable_waiting_owner
+#print axioms Teloxide.OutboundScheduler.reservationWeight_live_front
+#print axioms Teloxide.OutboundScheduler.reservationWeight_absent_front
+#print axioms teloxide_utf16_verification.model_outbound_live_promoted_weight.proof.refines
+#print axioms teloxide_utf16_verification.model_outbound_retire_reservation.proof.refines
+#print axioms teloxide_utf16_verification.model_outbound_reservation_weight.proof.refines
+#print axioms teloxide_utf16_verification.model_outbound_owns_reservation.proof.refines
+
+#print axioms Teloxide.DrafterFailureStreak.confirmation_independent_of_origin
+#print axioms Teloxide.DrafterFailureStreak.reset_after_arbitrary_prefix
+#print axioms Teloxide.DrafterFailureStreak.count_repeated_failures
+#print axioms Teloxide.DrafterFailureStreak.disabled_sticky
+#print axioms Teloxide.DrafterFailureStreak.neutral_preserves_streak
+#print axioms Teloxide.DrafterFailureStreak.nonconsecutive_rejection_remains_enabled
+#print axioms Teloxide.DrafterFailureStreak.threshold_reached_without_confirmation
+#print axioms Teloxide.DrafterFailureStreak.unlimited_failures_do_not_disable
+#print axioms Teloxide.DrafterFailureStreak.represented_threshold_equivalence
+#print axioms Teloxide.DrafterFailureStreak.represented_failure_step
+#print axioms Teloxide.DrafterFailureStreak.represented_confirmation_step
+#print axioms teloxide_utf16_verification.model_drafter_preview_failure_count.proof.refines
+#print axioms teloxide_utf16_verification.model_drafter_preview_failure_limit.proof.refines

@@ -1,0 +1,7 @@
+'ReservationProgress.successor_is_not_owner' does not depend on any axioms
+'ReservationProgress.owner_requires_lifetime' does not depend on any axioms
+'ReservationProgress.exact_owner_retains_exemption' does not depend on any axioms
+'ReservationProgress.prior_debits_expire' depends on axioms: [propext]
+'ReservationProgress.selected_ticket_fits_by_expiry' depends on axioms: [propext]
+'ReservationProgress.finite_selected_prefix_bound' depends on axioms: [propext, Quot.sound]
+'ReservationProgress.cancelled_prefix_not_later' depends on axioms: [propext]

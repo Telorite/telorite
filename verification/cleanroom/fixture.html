@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html><body>
+<h3>Handcrafted schema-format examples (NOT Telegram documentation)</h3>
+<h4><a href="#sampleobject"></a>SampleObject</h4>
+<table><thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody>
+<tr><td>id</td><td>Integer</td><td>Identifier in this invented object.</td></tr>
+<tr><td>owner</td><td><a href="#user">User</a></td><td>Example of a named type.</td></tr>
+<tr><td>name</td><td>String</td><td><em>Optional</em>. Conditional presence is deliberately unspecified.</td></tr>
+<tr><td>enabled</td><td>True</td><td><em>Optional.</em> Marker.</td></tr>
+<tr><td>items</td><td>Array of Array of <a href="#thing">Thing</a></td><td>Optional. Nested collection.</td></tr>
+<tr><td>unclear</td><td>Array of Integer or String</td><td>Optional when unspecified.</td></tr>
+</tbody></table>
+<h4>sampleMethod</h4>
+<table><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr>
+<tr><td>target</td><td>Integer or String</td><td>Yes</td><td>Example target.</td></tr>
+<tr><td>flag</td><td>Boolean</td><td>Optional</td><td>Example option.</td></tr>
+<tr><td>cursor</td><td>String</td><td>Conditional</td><td>Unparsed condition.</td></tr>
+</table>
+<h3>Unrelated</h3><table><tr><td>Example</td></tr></table>
+<h4>NoFields</h4><p>Example with no schema table.</p>
+</body></html>

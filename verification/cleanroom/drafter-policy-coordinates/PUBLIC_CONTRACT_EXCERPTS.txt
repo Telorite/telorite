@@ -1,0 +1,106 @@
+Frozen public API documentation/declaration excerpts, work/telorite-f1-f3-candidate-20261229; no method bodies.
+--- error.rs public classifier, delivery certainty, operation types ---
+pub enum DrafterOperation {
+    Preview,
+    PreviewFirstSend,
+    PreviewEdit,
+    Refresh,
+    SegmentCommit,
+    Final,
+    Cleanup,
+}
+pub enum DrafterErrorClass {
+    RetryAfter {
+        delay: Duration,
+        scope: super::DrafterRateLimitScope,
+    },
+    Transient {
+        retry_safe: bool,
+    },
+    /// The payload was rejected before it could have an external side effect.
+    /// Segment commits keep the worker alive so the caller can submit a
+    /// corrected payload.
+    InvalidPayload,
+    Permanent,
+    Ambiguous,
+}
+pub enum DeliveryCertainty {
+    /// The request was rejected locally and never reached the external API.
+    NotAttempted,
+    /// The remote API explicitly rejected the request.
+    Rejected,
+    /// The request may have been applied, but confirmation was lost.
+    Unknown,
+}
+pub struct DrafterErrorDisposition {
+    pub class: DrafterErrorClass,
+    pub delivery: DeliveryCertainty,
+}
+--- config.rs public DraftConfig ---
+pub struct DraftConfig {
+    /// Time to wait after the first dirty update before producing a preview.
+    pub coalesce_window: Duration,
+    /// Minimum time between preview attempts by one drafter.
+    pub min_update_interval: Duration,
+    /// Time between native-draft refreshes.
+    pub refresh_interval: Duration,
+    /// Maximum duration of one preview request.
+    pub request_timeout: Duration,
+    /// Initial delay used for retryable preview failures.
+    pub retry_initial: Duration,
+    /// Maximum delay used for retryable preview failures.
+    pub retry_max: Duration,
+    /// Maximum number of additional terminal attempts after the first one.
+    pub terminal_retry_budget: u32,
+    /// Overall deadline for one segment-commit or final-delivery operation.
+    pub terminal_timeout: Duration,
+    /// Number of consecutive preview failures after which previews are
+    /// disabled.
+    pub max_consecutive_preview_failures: Option<u32>,
+}
+--- backend.rs public capability/mode declarations ---
+pub struct DrafterCapabilities {
+    pub mode: DrafterMode,
+    pub expires_without_refresh: bool,
+    pub supports_draft_thinking: bool,
+    pub supports_rich_preview: bool,
+}
+pub enum DrafterMode {
+    NativeDraft,
+    EditInPlace,
+    StatusEditThenSendFinal,
+}
+--- docs/OUTBOUND_SCHEDULER.md operation-local retry owner ---
+For an observable typed retry classification, the Drafter worker uses the actual
+completed permit or a matching operation-local completion receipt as evidence
+that scheduler feedback was handled. A limiter capability flag or admission of a
+request context alone does not establish feedback ownership. Each primary retry
+attempt and each separate cleanup has its own receipt collector. If the
+observable classification has no matching completion owner, the worker applies
+the guidance directly. The public retry budget and result contract are unchanged.
+
+--- mod.rs public uncertain cancellation / acknowledged delivery description ---
+//! Built-in accumulator and preview-clone unwinds close the source and stop
+//! its worker; an already acknowledged commit remains acknowledged, but its
+//! failed segment reset cannot reopen the producer. In-flight external effects
+//! remain uncertain on cancellation, and no retry is implied. Source callbacks
+//! must not re-enter the source or block indefinitely; aborting panics and
+//! arbitrary panicking user destructors are outside this containment contract.
+//!
+//! For addressed edit-in-place messages, a lost edit response invalidates
+//! the cached confirmation but retains the address. A later acknowledged
+//! edit may restore the payload. Telegram's `MessageNotModified` confirms
+//! the requested content without returning a new message object: when no
+//! matching response is available, `AcknowledgedWithoutOutput` carries the
+//! message ID. A committed segment still rotates and a finished draft still
+//! closes; neither result invites another send. The old backend methods
+//! requiring a full `Message` return the existing `MessageNotModified` error;
+//! use `commit_segment_outcome` or `finish_outcome` for the precise outcome.
+//!
+//! Distributed rate limiting, persistence/recovery, automatic native-to-edit
+//! fallback, rich pagination and automatic semantic segment splitting are
+//! intentionally outside this local runtime's MVP boundary.
+--- backend.rs public no-op capability and classifier ---
+    /// Whether this backend can identify a preview update that performs no
+    /// external request before admission. This is an optimization for
+    /// scheduler-aware backends; the default keeps the existing behavior.

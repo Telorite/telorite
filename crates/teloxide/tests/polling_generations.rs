@@ -803,6 +803,123 @@ async fn durable_polling_pending_commit_is_poisoned_on_stop_or_drop() {
     }
 }
 
+// The offset is one more than the highest issued ID. Sorting must happen
+// before any yield so a cancelled generation cannot acknowledge a lower
+// update which it has not issued yet.
+#[tokio::test]
+async fn ordinary_polling_out_of_order_batch_preserves_prefix_across_drop() {
+    for ids in [[7, 10, 42], [7, 42, 10], [10, 7, 42], [10, 42, 7], [42, 7, 10], [42, 10, 7]] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut polling = build_polling(listener.local_addr().unwrap().to_string(), false);
+        let server = tokio::spawn(serve(
+            listener,
+            vec![Exchange::new(0, &ids), Exchange::new(8, &[10, 42]), Exchange::graceful(43, &[])],
+        ));
+        let mut stream = Box::pin(polling.as_stream());
+        assert_eq!(stream.next().await.unwrap().unwrap().id.0, 7);
+        drop(stream);
+        let stop = polling.stop_token();
+        let mut stream = Box::pin(polling.as_stream());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            for id in [10, 42] {
+                assert_eq!(stream.next().await.unwrap().unwrap().id.0, id);
+            }
+            stop.stop();
+            assert!(stream.next().await.is_none());
+        })
+        .await
+        .unwrap();
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn ordinary_polling_duplicate_batch_is_not_acknowledged() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut polling = build_polling(listener.local_addr().unwrap().to_string(), false);
+    let server = tokio::spawn(serve(
+        listener,
+        vec![
+            Exchange::new(0, &[10, 7, 7]),
+            Exchange::new(0, &[7, 10]),
+            Exchange::graceful(11, &[]),
+        ],
+    ));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        {
+            let mut stream = Box::pin(polling.as_stream());
+            assert!(
+                stream.next().await.is_none(),
+                "duplicate batch must not issue its first member"
+            );
+            assert!(stream.next().await.is_none());
+        }
+        let stop = polling.stop_token();
+        let mut stream = Box::pin(polling.as_stream());
+        for id in [7, 10] {
+            assert_eq!(stream.next().await.unwrap().unwrap().id.0, id);
+        }
+        stop.stop();
+        assert!(stream.next().await.is_none());
+    })
+    .await
+    .unwrap();
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn ordinary_polling_stale_batch_preserves_preexisting_watermark() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut polling = build_polling(listener.local_addr().unwrap().to_string(), false);
+    let server = tokio::spawn(serve(
+        listener,
+        vec![
+            Exchange::new(0, &[7]),
+            Exchange::new(8, &[10, 7]),
+            Exchange::new(8, &[10]),
+            Exchange::graceful(11, &[]),
+        ],
+    ));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        {
+            let mut first = Box::pin(polling.as_stream());
+            assert_eq!(first.next().await.unwrap().unwrap().id.0, 7);
+        }
+        {
+            let mut stale = Box::pin(polling.as_stream());
+            assert!(stale.next().await.is_none());
+        }
+        let stop = polling.stop_token();
+        let mut next = Box::pin(polling.as_stream());
+        assert_eq!(next.next().await.unwrap().unwrap().id.0, 10);
+        stop.stop();
+        assert!(next.next().await.is_none());
+    })
+    .await
+    .unwrap();
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn ordinary_polling_initial_drop_uses_highest_received_id() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut polling = build_polling(listener.local_addr().unwrap().to_string(), true);
+    let server = tokio::spawn(serve(
+        listener,
+        vec![Exchange::new(-1, &[10, 7]), Exchange::new(11, &[15]), Exchange::graceful(16, &[])],
+    ));
+    let stop = polling.stop_token();
+    let mut stream = Box::pin(polling.as_stream());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        assert_eq!(stream.next().await.unwrap().unwrap().id.0, 15);
+        stop.stop();
+        assert!(stream.next().await.is_none());
+    })
+    .await
+    .unwrap();
+    server.await.unwrap();
+}
+
 #[tokio::test]
 async fn durable_polling_rejects_non_monotonic_batch_before_hook() {
     use telorite::update_listeners::DurablePollingError;

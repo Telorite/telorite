@@ -2,14 +2,17 @@ use std::sync::atomic::Ordering;
 
 use tokio::{sync::oneshot, time::Instant};
 
+use super::super::confirmation_policy::{classify_rate_limit_retry, RateLimitRetryDecision};
+
 use super::{
-    acquire_request_context, await_terminal_call, checked_timer_deadline, complete_optional_permit,
-    request_scheduler_enabled, split_request_context, terminal_delivery_certainty,
-    wait_for_terminal_permit, DeliveryCertainty, DraftAbortError, DraftCommitError,
+    acquire_request_context, apply_retry_feedback, await_terminal_call, checked_timer_deadline,
+    complete_optional_permit, enclosing_deadline_allows_start, request_scheduler_enabled,
+    split_request_context, terminal_delivery_certainty, wait_for_terminal_permit,
+    CleanupOperationReceipts, DeliveryCertainty, DraftAbortError, DraftCommitError,
     DraftFinishError, DraftFlushError, DrafterBackend, DrafterErrorClass, DrafterErrorDisposition,
     DrafterEventKind, DrafterOperation, DrafterPermitCompletion, DrafterPriority,
-    DrafterRateLimiter, DrafterTerminalOutcome, PreviewSource, TerminalCall, TerminalFailure,
-    TerminalOutcome, TerminalWait, Worker,
+    DrafterRateLimitKey, DrafterRateLimiter, DrafterRequestContext, DrafterTerminalOutcome,
+    PreviewSource, TerminalCall, TerminalFailure, TerminalOutcome, TerminalWait, Worker,
 };
 
 impl<S, B, L> Worker<S, B, L>
@@ -18,6 +21,92 @@ where
     B: DrafterBackend<Preview = S::Preview>,
     L: DrafterRateLimiter,
 {
+    /// Admission failure is a local observation, not a backend disposition.
+    /// No request was attempted; retry/error classification belongs to the
+    /// backend and must not be invented for a scheduler refusal.
+    pub(super) fn record_cleanup_admission_failure(&self, deadline: bool) {
+        if deadline {
+            self.record(
+                DrafterEventKind::OperationDeadlineExceeded,
+                None,
+                Some(DrafterOperation::Cleanup),
+            );
+        }
+        self.record(DrafterEventKind::CleanupError, None, Some(DrafterOperation::Cleanup));
+    }
+
+    async fn run_failed_terminal_cleanup(
+        &mut self,
+        key: DrafterRateLimitKey,
+    ) -> Option<CleanupOperationReceipts> {
+        let mut receipts = None;
+        let request_scheduling = request_scheduler_enabled(&self.limiter, self.backend.as_ref())
+            && self.backend.as_ref().is_some_and(DrafterBackend::abort_request_possible);
+        if !request_scheduling {
+            self.backend.as_mut().expect("backend exists for cleanup").set_request_context(None);
+        }
+        let Some(deadline) = checked_timer_deadline(Instant::now(), self.config.request_timeout)
+        else {
+            self.record_cleanup_admission_failure(true);
+            return None;
+        };
+        if request_scheduling {
+            match tokio::time::timeout_at(
+                deadline,
+                acquire_request_context(
+                    &self.limiter,
+                    key,
+                    DrafterPriority::ChangedPreview,
+                    self.cleanup_request_class(),
+                    self.config.request_timeout,
+                ),
+            )
+            .await
+            {
+                Ok(Ok(mut context)) => {
+                    if !enclosing_deadline_allows_start(Some(deadline)) {
+                        context.cancel_unused().await;
+                        self.record_cleanup_admission_failure(true);
+                        return None;
+                    }
+                    receipts = Some(CleanupOperationReceipts {
+                        feedback: context.track_retry_feedback(),
+                        progress: context.track_request_progress(),
+                    });
+                    self.backend
+                        .as_mut()
+                        .expect("backend exists for cleanup")
+                        .set_request_context(Some(context.with_enclosing_deadline(deadline)));
+                }
+                Ok(Err(_)) => {
+                    self.record_cleanup_admission_failure(false);
+                    return None;
+                }
+                Err(_) => {
+                    self.record_cleanup_admission_failure(true);
+                    return None;
+                }
+            }
+        }
+        // Scheduler-aware contexts check again at the actual typed callback.
+        // For a legacy operation, this is its last observable start boundary.
+        if !request_scheduling && !enclosing_deadline_allows_start(Some(deadline)) {
+            self.record_cleanup_admission_failure(true);
+            return None;
+        }
+        // Backend entry alone is not evidence that a typed request started.
+        let result = {
+            let backend = self.backend.as_mut().expect("backend exists for cleanup");
+            tokio::time::timeout_at(deadline, backend.abort()).await
+        };
+        self.observe_success_cleanup_result(
+            result,
+            receipts.as_ref().map(|r| &r.feedback),
+            receipts.as_ref().map(|r| &r.progress),
+        );
+        receipts
+    }
+
     pub(super) async fn handle_commit(
         &mut self,
         final_payload: B::Final,
@@ -50,12 +139,16 @@ where
             checked_timer_deadline(Instant::now(), self.config.terminal_timeout);
         let mut retry_not_before = None;
         let mut retry_count = 0;
-        let request_class = self
-            .backend
-            .as_ref()
-            .expect("backend exists for commit")
-            .first_request_class(DrafterOperation::SegmentCommit);
+        let mut cleanup_feedback = None;
+        let mut primary_progress = None;
         let result = loop {
+            // A prior attempt can change the backend's first operation.
+            // Admission must describe this attempt, not the initial one.
+            let request_class = self
+                .backend
+                .as_ref()
+                .expect("backend exists for commit")
+                .first_request_class(DrafterOperation::SegmentCommit);
             let (permit, operation_deadline) = match wait_for_terminal_permit(
                 &self.limiter,
                 key,
@@ -98,7 +191,7 @@ where
             };
             let request_scheduling =
                 request_scheduler_enabled(&self.limiter, self.backend.as_ref());
-            let (mut permit, request_context) = if request_scheduling {
+            let (mut permit, mut request_context) = if request_scheduling {
                 split_request_context(
                     &self.limiter,
                     permit,
@@ -109,6 +202,13 @@ where
             } else {
                 (Some(permit), None)
             };
+            let operation_request_timeout =
+                request_context.is_none().then_some(self.config.request_timeout);
+            let primary_feedback =
+                request_context.as_mut().map(DrafterRequestContext::track_retry_feedback);
+            if let Some(context) = request_context.as_mut() {
+                context.share_request_progress(&mut primary_progress);
+            }
             if request_scheduling {
                 self.backend
                     .as_mut()
@@ -122,32 +222,40 @@ where
             let attempt = {
                 let backend = self.backend.as_mut().expect("backend exists for commit");
                 await_terminal_call(
-                    backend.commit_segment_outcome(&final_payload),
-                    (!request_scheduling).then_some(self.config.request_timeout),
+                    Box::pin(backend.commit_segment_outcome(&final_payload)),
+                    operation_request_timeout,
                     operation_deadline,
                     &mut reply,
                 )
                 .await
             };
             match attempt {
-                TerminalCall::Completed(Ok(DrafterTerminalOutcome::Acknowledged(output))) => {
+                TerminalCall::Completed(Ok(outcome)) => {
+                    let output = match outcome {
+                        DrafterTerminalOutcome::Acknowledged(output) => Ok(output),
+                        DrafterTerminalOutcome::AcknowledgedWithoutOutput { message_id } => {
+                            Err(message_id)
+                        }
+                        DrafterTerminalOutcome::AcceptedWithoutId => {
+                            complete_optional_permit(
+                                &self.limiter,
+                                &mut permit,
+                                DrafterPermitCompletion::NoRequest,
+                                primary_feedback.as_ref(),
+                            )
+                            .await;
+                            break TerminalOutcome::AcceptedWithoutId;
+                        }
+                    };
                     complete_optional_permit(
                         &self.limiter,
                         &mut permit,
                         DrafterPermitCompletion::Success,
+                        primary_feedback.as_ref(),
                     )
                     .await;
-                    self.run_success_cleanup(key).await;
+                    cleanup_feedback = self.run_success_cleanup(key).await;
                     break TerminalOutcome::Success(output);
-                }
-                TerminalCall::Completed(Ok(DrafterTerminalOutcome::AcceptedWithoutId)) => {
-                    complete_optional_permit(
-                        &self.limiter,
-                        &mut permit,
-                        DrafterPermitCompletion::NoRequest,
-                    )
-                    .await;
-                    break TerminalOutcome::AcceptedWithoutId;
                 }
                 TerminalCall::Completed(Err(error)) => {
                     if self
@@ -160,8 +268,29 @@ where
                             &self.limiter,
                             &mut permit,
                             DrafterPermitCompletion::Failed,
+                            primary_feedback.as_ref(),
                         )
                         .await;
+                        if let Some(delivery) = primary_progress.as_ref().and_then(|progress| {
+                            progress.terminal_deadline_delivery(
+                                last_failure_disposition.map(|d| d.delivery),
+                            )
+                        }) {
+                            let disposition = DrafterErrorDisposition {
+                                class: DrafterErrorClass::Ambiguous,
+                                delivery,
+                            };
+                            self.record_error(
+                                DrafterEventKind::OperationDeadlineExceeded,
+                                None,
+                                Some(DrafterOperation::SegmentCommit),
+                                disposition,
+                            );
+                            break TerminalOutcome::Synthetic {
+                                failure: TerminalFailure::Deadline(delivery),
+                                disposition,
+                            };
+                        }
                         let disposition = DrafterErrorDisposition {
                             class: DrafterErrorClass::Ambiguous,
                             delivery: DeliveryCertainty::Unknown,
@@ -188,7 +317,13 @@ where
                         }
                         _ => DrafterPermitCompletion::Failed,
                     };
-                    complete_optional_permit(&self.limiter, &mut permit, completion).await;
+                    complete_optional_permit(
+                        &self.limiter,
+                        &mut permit,
+                        completion,
+                        primary_feedback.as_ref(),
+                    )
+                    .await;
                     last_failure_disposition = Some(disposition);
                     if let DrafterErrorClass::RetryAfter { delay, scope: _scope } =
                         disposition.class
@@ -198,13 +333,25 @@ where
                             None,
                             Some(DrafterOperation::SegmentCommit),
                         );
-                        if retry_count >= self.config.terminal_retry_budget {
-                            self.record(
-                                DrafterEventKind::RetryExhausted,
-                                None,
-                                Some(DrafterOperation::SegmentCommit),
-                            );
-                            break TerminalOutcome::Backend { error, disposition };
+                        match classify_rate_limit_retry(
+                            matches!(
+                                disposition.delivery,
+                                DeliveryCertainty::NotAttempted | DeliveryCertainty::Rejected
+                            ),
+                            retry_count >= self.config.terminal_retry_budget,
+                        ) {
+                            RateLimitRetryDecision::Uncertain => {
+                                break TerminalOutcome::Backend { error, disposition };
+                            }
+                            RateLimitRetryDecision::Exhausted => {
+                                self.record(
+                                    DrafterEventKind::RetryExhausted,
+                                    None,
+                                    Some(DrafterOperation::SegmentCommit),
+                                );
+                                break TerminalOutcome::Backend { error, disposition };
+                            }
+                            RateLimitRetryDecision::Retry => {}
                         }
                         retry_count += 1;
                         // The overall deadline wins ties in the permit wait. A
@@ -224,6 +371,7 @@ where
                         &self.limiter,
                         &mut permit,
                         DrafterPermitCompletion::Failed,
+                        primary_feedback.as_ref(),
                     )
                     .await;
                     let disposition = DrafterErrorDisposition {
@@ -246,12 +394,19 @@ where
                         &self.limiter,
                         &mut permit,
                         DrafterPermitCompletion::Failed,
+                        primary_feedback.as_ref(),
                     )
                     .await;
-                    let disposition = DrafterErrorDisposition {
-                        class: DrafterErrorClass::Ambiguous,
-                        delivery: DeliveryCertainty::Unknown,
-                    };
+                    let delivery = primary_progress
+                        .as_ref()
+                        .and_then(|progress| {
+                            progress.terminal_deadline_delivery(
+                                last_failure_disposition.map(|d| d.delivery),
+                            )
+                        })
+                        .unwrap_or(DeliveryCertainty::Unknown);
+                    let disposition =
+                        DrafterErrorDisposition { class: DrafterErrorClass::Ambiguous, delivery };
                     self.record_error(
                         DrafterEventKind::OperationDeadlineExceeded,
                         None,
@@ -259,7 +414,7 @@ where
                         disposition,
                     );
                     break TerminalOutcome::Synthetic {
-                        failure: TerminalFailure::Deadline(DeliveryCertainty::Unknown),
+                        failure: TerminalFailure::Deadline(delivery),
                         disposition,
                     };
                 }
@@ -278,93 +433,24 @@ where
             cleanup_delivery,
             Some(DeliveryCertainty::NotAttempted | DeliveryCertainty::Rejected)
         ) && !payload_invalid;
-        let (failed_delivery_cleanup, cleanup_timed_out) = if should_cleanup {
-            let request_scheduling =
-                request_scheduler_enabled(&self.limiter, self.backend.as_ref())
-                    && self.backend.as_ref().is_some_and(DrafterBackend::abort_request_possible);
-            if !request_scheduling {
-                self.backend
-                    .as_mut()
-                    .expect("backend exists for cleanup")
-                    .set_request_context(None);
-            }
-            if let Some(cleanup_deadline) =
-                checked_timer_deadline(Instant::now(), self.config.request_timeout)
-            {
-                if request_scheduling {
-                    match tokio::time::timeout_at(
-                        cleanup_deadline,
-                        acquire_request_context(
-                            &self.limiter,
-                            key,
-                            DrafterPriority::ChangedPreview,
-                            self.cleanup_request_class(),
-                            self.config.request_timeout,
-                        ),
-                    )
-                    .await
-                    {
-                        Ok(Ok(context)) => {
-                            let backend =
-                                self.backend.as_mut().expect("backend exists for cleanup");
-                            backend.set_request_context(Some(
-                                context.with_enclosing_deadline(cleanup_deadline),
-                            ));
-                            match tokio::time::timeout_at(cleanup_deadline, backend.abort()).await {
-                                Ok(Ok(())) => (None, false),
-                                Ok(Err(error)) => (
-                                    Some((
-                                        backend.classify_error(DrafterOperation::Cleanup, &error),
-                                        backend.preview_message_id(),
-                                    )),
-                                    false,
-                                ),
-                                Err(_) => (None, true),
-                            }
-                        }
-                        Ok(Err(_)) | Err(_) => (None, true),
-                    }
-                } else {
-                    let backend = self.backend.as_mut().expect("backend exists for cleanup");
-                    match tokio::time::timeout_at(cleanup_deadline, backend.abort()).await {
-                        Ok(Ok(())) => (None, false),
-                        Ok(Err(error)) => (
-                            Some((
-                                backend.classify_error(DrafterOperation::Cleanup, &error),
-                                backend.preview_message_id(),
-                            )),
-                            false,
-                        ),
-                        Err(_) => (None, true),
-                    }
-                }
-            } else {
-                (None, true)
-            }
-        } else {
-            (None, false)
-        };
-        if cleanup_timed_out {
-            self.record_error(
-                DrafterEventKind::BackendTimeout,
-                None,
-                Some(DrafterOperation::Cleanup),
-                DrafterErrorDisposition {
-                    class: DrafterErrorClass::Ambiguous,
-                    delivery: DeliveryCertainty::Unknown,
-                },
-            );
+        if should_cleanup {
+            cleanup_feedback = self.run_failed_terminal_cleanup(key).await;
         }
         let cleanup_failure =
             self.backend.as_mut().expect("backend exists after commit").take_cleanup_failure();
-        if let Some((disposition, preview_message_id)) = failed_delivery_cleanup {
-            self.observe_cleanup_disposition(disposition, preview_message_id);
-        }
         if let Some(failure) = cleanup_failure {
-            self.observe_cleanup_failure(failure);
+            self.observe_cleanup_failure(
+                failure,
+                cleanup_feedback.as_ref().map(|r| &r.feedback),
+                cleanup_feedback.as_ref().map(|r| &r.progress),
+            );
         }
+        self.observe_unreported_cleanup_deadline(cleanup_feedback.as_ref().map(|r| &r.progress));
         match result {
             TerminalOutcome::Success(output) => {
+                let output = output.map_err(|message_id| {
+                    DraftCommitError::AcknowledgedWithoutOutput { message_id }
+                });
                 self.record(
                     DrafterEventKind::SegmentCommit,
                     None,
@@ -379,11 +465,11 @@ where
                     // The segment was acknowledged; a failed accumulator reset
                     // must stop future work without inviting a duplicate commit.
                     *self.generation.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-                    let _ = reply.send(Ok(output));
+                    let _ = reply.send(output);
                     return false;
                 }
                 self.sync_generation();
-                let _ = reply.send(Ok(output));
+                let _ = reply.send(output);
                 true
             }
             TerminalOutcome::AcceptedWithoutId => {
@@ -410,6 +496,10 @@ where
                 );
                 if !payload_invalid {
                     self.source.close();
+                } else {
+                    // A corrected commit can resume the source, but pending
+                    // preview flushes cannot complete during this transition.
+                    self.complete_flushes();
                 }
                 let _ = reply.send(Err(DraftCommitError::Backend {
                     source: error,
@@ -473,12 +563,16 @@ where
             checked_timer_deadline(Instant::now(), self.config.terminal_timeout);
         let mut retry_not_before = None;
         let mut retry_count = 0;
-        let request_class = self
-            .backend
-            .as_ref()
-            .expect("backend exists for finish")
-            .first_request_class(DrafterOperation::Final);
+        let mut cleanup_feedback = None;
+        let mut primary_progress = None;
         let result = loop {
+            // A prior attempt can change the backend's first operation.
+            // Admission must describe this attempt, not the initial one.
+            let request_class = self
+                .backend
+                .as_ref()
+                .expect("backend exists for finish")
+                .first_request_class(DrafterOperation::Final);
             let (permit, operation_deadline) = match wait_for_terminal_permit(
                 &self.limiter,
                 key,
@@ -521,7 +615,7 @@ where
             };
             let request_scheduling =
                 request_scheduler_enabled(&self.limiter, self.backend.as_ref());
-            let (mut permit, request_context) = if request_scheduling {
+            let (mut permit, mut request_context) = if request_scheduling {
                 split_request_context(
                     &self.limiter,
                     permit,
@@ -532,6 +626,13 @@ where
             } else {
                 (Some(permit), None)
             };
+            let operation_request_timeout =
+                request_context.is_none().then_some(self.config.request_timeout);
+            let primary_feedback =
+                request_context.as_mut().map(DrafterRequestContext::track_retry_feedback);
+            if let Some(context) = request_context.as_mut() {
+                context.share_request_progress(&mut primary_progress);
+            }
             if request_scheduling {
                 self.backend
                     .as_mut()
@@ -545,32 +646,40 @@ where
             let attempt = {
                 let backend = self.backend.as_mut().expect("backend exists for finish");
                 await_terminal_call(
-                    backend.finish_outcome(&final_payload),
-                    (!request_scheduling).then_some(self.config.request_timeout),
+                    Box::pin(backend.finish_outcome(&final_payload)),
+                    operation_request_timeout,
                     operation_deadline,
                     &mut reply,
                 )
                 .await
             };
             match attempt {
-                TerminalCall::Completed(Ok(DrafterTerminalOutcome::Acknowledged(output))) => {
+                TerminalCall::Completed(Ok(outcome)) => {
+                    let output = match outcome {
+                        DrafterTerminalOutcome::Acknowledged(output) => Ok(output),
+                        DrafterTerminalOutcome::AcknowledgedWithoutOutput { message_id } => {
+                            Err(message_id)
+                        }
+                        DrafterTerminalOutcome::AcceptedWithoutId => {
+                            complete_optional_permit(
+                                &self.limiter,
+                                &mut permit,
+                                DrafterPermitCompletion::NoRequest,
+                                primary_feedback.as_ref(),
+                            )
+                            .await;
+                            break TerminalOutcome::AcceptedWithoutId;
+                        }
+                    };
                     complete_optional_permit(
                         &self.limiter,
                         &mut permit,
                         DrafterPermitCompletion::Success,
+                        primary_feedback.as_ref(),
                     )
                     .await;
-                    self.run_success_cleanup(key).await;
+                    cleanup_feedback = self.run_success_cleanup(key).await;
                     break TerminalOutcome::Success(output);
-                }
-                TerminalCall::Completed(Ok(DrafterTerminalOutcome::AcceptedWithoutId)) => {
-                    complete_optional_permit(
-                        &self.limiter,
-                        &mut permit,
-                        DrafterPermitCompletion::NoRequest,
-                    )
-                    .await;
-                    break TerminalOutcome::AcceptedWithoutId;
                 }
                 TerminalCall::Completed(Err(error)) => {
                     if self
@@ -583,8 +692,29 @@ where
                             &self.limiter,
                             &mut permit,
                             DrafterPermitCompletion::Failed,
+                            primary_feedback.as_ref(),
                         )
                         .await;
+                        if let Some(delivery) = primary_progress.as_ref().and_then(|progress| {
+                            progress.terminal_deadline_delivery(
+                                last_failure_disposition.map(|d| d.delivery),
+                            )
+                        }) {
+                            let disposition = DrafterErrorDisposition {
+                                class: DrafterErrorClass::Ambiguous,
+                                delivery,
+                            };
+                            self.record_error(
+                                DrafterEventKind::OperationDeadlineExceeded,
+                                None,
+                                Some(DrafterOperation::Final),
+                                disposition,
+                            );
+                            break TerminalOutcome::Synthetic {
+                                failure: TerminalFailure::Deadline(delivery),
+                                disposition,
+                            };
+                        }
                         let disposition = DrafterErrorDisposition {
                             class: DrafterErrorClass::Ambiguous,
                             delivery: DeliveryCertainty::Unknown,
@@ -611,7 +741,13 @@ where
                         }
                         _ => DrafterPermitCompletion::Failed,
                     };
-                    complete_optional_permit(&self.limiter, &mut permit, completion).await;
+                    complete_optional_permit(
+                        &self.limiter,
+                        &mut permit,
+                        completion,
+                        primary_feedback.as_ref(),
+                    )
+                    .await;
                     last_failure_disposition = Some(disposition);
                     if let DrafterErrorClass::RetryAfter { delay, scope: _scope } =
                         disposition.class
@@ -621,13 +757,25 @@ where
                             None,
                             Some(DrafterOperation::Final),
                         );
-                        if retry_count >= self.config.terminal_retry_budget {
-                            self.record(
-                                DrafterEventKind::RetryExhausted,
-                                None,
-                                Some(DrafterOperation::Final),
-                            );
-                            break TerminalOutcome::Backend { error, disposition };
+                        match classify_rate_limit_retry(
+                            matches!(
+                                disposition.delivery,
+                                DeliveryCertainty::NotAttempted | DeliveryCertainty::Rejected
+                            ),
+                            retry_count >= self.config.terminal_retry_budget,
+                        ) {
+                            RateLimitRetryDecision::Uncertain => {
+                                break TerminalOutcome::Backend { error, disposition };
+                            }
+                            RateLimitRetryDecision::Exhausted => {
+                                self.record(
+                                    DrafterEventKind::RetryExhausted,
+                                    None,
+                                    Some(DrafterOperation::Final),
+                                );
+                                break TerminalOutcome::Backend { error, disposition };
+                            }
+                            RateLimitRetryDecision::Retry => {}
                         }
                         retry_count += 1;
                         // The overall deadline wins ties in the permit wait. A
@@ -645,6 +793,7 @@ where
                         &self.limiter,
                         &mut permit,
                         DrafterPermitCompletion::Failed,
+                        primary_feedback.as_ref(),
                     )
                     .await;
                     let disposition = DrafterErrorDisposition {
@@ -667,12 +816,19 @@ where
                         &self.limiter,
                         &mut permit,
                         DrafterPermitCompletion::Failed,
+                        primary_feedback.as_ref(),
                     )
                     .await;
-                    let disposition = DrafterErrorDisposition {
-                        class: DrafterErrorClass::Ambiguous,
-                        delivery: DeliveryCertainty::Unknown,
-                    };
+                    let delivery = primary_progress
+                        .as_ref()
+                        .and_then(|progress| {
+                            progress.terminal_deadline_delivery(
+                                last_failure_disposition.map(|d| d.delivery),
+                            )
+                        })
+                        .unwrap_or(DeliveryCertainty::Unknown);
+                    let disposition =
+                        DrafterErrorDisposition { class: DrafterErrorClass::Ambiguous, delivery };
                     self.record_error(
                         DrafterEventKind::OperationDeadlineExceeded,
                         None,
@@ -680,7 +836,7 @@ where
                         disposition,
                     );
                     break TerminalOutcome::Synthetic {
-                        failure: TerminalFailure::Deadline(DeliveryCertainty::Unknown),
+                        failure: TerminalFailure::Deadline(delivery),
                         disposition,
                     };
                 }
@@ -695,94 +851,22 @@ where
             }
         };
         let cleanup_delivery = terminal_delivery_certainty(&result);
-        let (failed_delivery_cleanup, cleanup_timed_out) = if matches!(
+        if matches!(
             cleanup_delivery,
             Some(DeliveryCertainty::NotAttempted | DeliveryCertainty::Rejected)
         ) {
-            let request_scheduling =
-                request_scheduler_enabled(&self.limiter, self.backend.as_ref())
-                    && self.backend.as_ref().is_some_and(DrafterBackend::abort_request_possible);
-            if !request_scheduling {
-                self.backend
-                    .as_mut()
-                    .expect("backend exists for cleanup")
-                    .set_request_context(None);
-            }
-            if let Some(cleanup_deadline) =
-                checked_timer_deadline(Instant::now(), self.config.request_timeout)
-            {
-                if request_scheduling {
-                    match tokio::time::timeout_at(
-                        cleanup_deadline,
-                        acquire_request_context(
-                            &self.limiter,
-                            key,
-                            DrafterPriority::ChangedPreview,
-                            self.cleanup_request_class(),
-                            self.config.request_timeout,
-                        ),
-                    )
-                    .await
-                    {
-                        Ok(Ok(context)) => {
-                            let backend =
-                                self.backend.as_mut().expect("backend exists for cleanup");
-                            backend.set_request_context(Some(
-                                context.with_enclosing_deadline(cleanup_deadline),
-                            ));
-                            match tokio::time::timeout_at(cleanup_deadline, backend.abort()).await {
-                                Ok(Ok(())) => (None, false),
-                                Ok(Err(error)) => (
-                                    Some((
-                                        backend.classify_error(DrafterOperation::Cleanup, &error),
-                                        backend.preview_message_id(),
-                                    )),
-                                    false,
-                                ),
-                                Err(_) => (None, true),
-                            }
-                        }
-                        Ok(Err(_)) | Err(_) => (None, true),
-                    }
-                } else {
-                    let backend = self.backend.as_mut().expect("backend exists for cleanup");
-                    match tokio::time::timeout_at(cleanup_deadline, backend.abort()).await {
-                        Ok(Ok(())) => (None, false),
-                        Ok(Err(error)) => (
-                            Some((
-                                backend.classify_error(DrafterOperation::Cleanup, &error),
-                                backend.preview_message_id(),
-                            )),
-                            false,
-                        ),
-                        Err(_) => (None, true),
-                    }
-                }
-            } else {
-                (None, true)
-            }
-        } else {
-            (None, false)
-        };
-        if cleanup_timed_out {
-            self.record_error(
-                DrafterEventKind::BackendTimeout,
-                None,
-                Some(DrafterOperation::Cleanup),
-                DrafterErrorDisposition {
-                    class: DrafterErrorClass::Ambiguous,
-                    delivery: DeliveryCertainty::Unknown,
-                },
-            );
+            cleanup_feedback = self.run_failed_terminal_cleanup(key).await;
         }
         let cleanup_failure =
             self.backend.as_mut().expect("backend exists after cleanup").take_cleanup_failure();
-        if let Some((disposition, preview_message_id)) = failed_delivery_cleanup {
-            self.observe_cleanup_disposition(disposition, preview_message_id);
-        }
         if let Some(failure) = cleanup_failure {
-            self.observe_cleanup_failure(failure);
+            self.observe_cleanup_failure(
+                failure,
+                cleanup_feedback.as_ref().map(|r| &r.feedback),
+                cleanup_feedback.as_ref().map(|r| &r.progress),
+            );
         }
+        self.observe_unreported_cleanup_deadline(cleanup_feedback.as_ref().map(|r| &r.progress));
         if matches!(&result, TerminalOutcome::Success(_)) {
             self.record(DrafterEventKind::FinalSuccess, None, Some(DrafterOperation::Final));
         } else if let Some(disposition) = result.disposition().or(last_failure_disposition) {
@@ -797,7 +881,8 @@ where
         }
         self.backend.take();
         let result = match result {
-            TerminalOutcome::Success(output) => Ok(output),
+            TerminalOutcome::Success(output) => output
+                .map_err(|message_id| DraftFinishError::AcknowledgedWithoutOutput { message_id }),
             TerminalOutcome::AcceptedWithoutId => Err(DraftFinishError::AcceptedWithoutId),
             TerminalOutcome::RateLimiter(error) => Err(DraftFinishError::RateLimiter(error)),
             TerminalOutcome::Backend { error: source, disposition } => {
@@ -841,73 +926,90 @@ where
         if !request_scheduling {
             self.backend.as_mut().expect("backend exists for abort").set_request_context(None);
         }
-        let cleanup_deadline = checked_timer_deadline(Instant::now(), self.config.request_timeout);
-        let timed_result = if let Some(cleanup_deadline) = cleanup_deadline {
-            if request_scheduling {
-                let key = self.backend.as_ref().expect("backend exists for abort").rate_limit_key();
-                match tokio::time::timeout_at(
-                    cleanup_deadline,
-                    acquire_request_context(
-                        &self.limiter,
-                        key,
-                        DrafterPriority::ChangedPreview,
-                        self.cleanup_request_class(),
-                        self.config.request_timeout,
-                    ),
-                )
-                .await
-                {
-                    Ok(Ok(context)) => {
-                        let backend = self.backend.as_mut().expect("backend exists for abort");
-                        backend.set_request_context(Some(
-                            context.with_enclosing_deadline(cleanup_deadline),
-                        ));
-                        Some(tokio::time::timeout_at(cleanup_deadline, backend.abort()).await)
-                    }
-                    Ok(Err(error)) => {
-                        let _ = reply.send(Err(DraftAbortError::RateLimiter(error)));
-                        self.backend.take();
-                        return false;
-                    }
-                    Err(_) => {
-                        self.record_error(
-                            DrafterEventKind::BackendTimeout,
-                            None,
-                            Some(DrafterOperation::Cleanup),
-                            DrafterErrorDisposition {
-                                class: DrafterErrorClass::Ambiguous,
-                                delivery: DeliveryCertainty::Unknown,
-                            },
-                        );
+        let Some(cleanup_deadline) =
+            checked_timer_deadline(Instant::now(), self.config.request_timeout)
+        else {
+            self.record_cleanup_admission_failure(true);
+            let _ = reply.send(Err(DraftAbortError::RequestTimeout));
+            self.backend.take();
+            return false;
+        };
+        let mut cleanup_feedback = None;
+        let mut cleanup_progress = None;
+        if request_scheduling {
+            let key = self.backend.as_ref().expect("backend exists for abort").rate_limit_key();
+            match tokio::time::timeout_at(
+                cleanup_deadline,
+                acquire_request_context(
+                    &self.limiter,
+                    key,
+                    DrafterPriority::ChangedPreview,
+                    self.cleanup_request_class(),
+                    self.config.request_timeout,
+                ),
+            )
+            .await
+            {
+                Ok(Ok(mut context)) => {
+                    if !enclosing_deadline_allows_start(Some(cleanup_deadline)) {
+                        context.cancel_unused().await;
+                        self.record_cleanup_admission_failure(true);
                         let _ = reply.send(Err(DraftAbortError::RequestTimeout));
                         self.backend.take();
                         return false;
                     }
+                    cleanup_feedback = Some(context.track_retry_feedback());
+                    cleanup_progress = Some(context.track_request_progress());
+                    self.backend.as_mut().expect("backend exists for abort").set_request_context(
+                        Some(context.with_enclosing_deadline(cleanup_deadline)),
+                    );
                 }
-            } else {
-                let backend = self.backend.as_mut().expect("backend exists for abort");
-                Some(tokio::time::timeout_at(cleanup_deadline, backend.abort()).await)
+                Ok(Err(error)) => {
+                    self.record_cleanup_admission_failure(false);
+                    let _ = reply.send(Err(DraftAbortError::RateLimiter(error)));
+                    self.backend.take();
+                    return false;
+                }
+                Err(_) => {
+                    self.record_cleanup_admission_failure(true);
+                    // Preserve the public timeout variant even though no
+                    // backend request was attempted. The observer records
+                    // the local deadline, not a backend timeout.
+                    let _ = reply.send(Err(DraftAbortError::RequestTimeout));
+                    self.backend.take();
+                    return false;
+                }
             }
-        } else {
-            None
+        }
+        if !request_scheduling && !enclosing_deadline_allows_start(Some(cleanup_deadline)) {
+            self.record_cleanup_admission_failure(true);
+            let _ = reply.send(Err(DraftAbortError::RequestTimeout));
+            self.backend.take();
+            return false;
+        }
+        let result = {
+            let backend = self.backend.as_mut().expect("backend exists for abort");
+            tokio::time::timeout_at(cleanup_deadline, backend.abort()).await
         };
-        let result = match timed_result {
-            Some(Ok(result)) => result,
-            Some(Err(_)) | None => {
-                self.record_error(
-                    DrafterEventKind::BackendTimeout,
-                    None,
-                    Some(DrafterOperation::Cleanup),
-                    DrafterErrorDisposition {
-                        class: DrafterErrorClass::Ambiguous,
-                        delivery: DeliveryCertainty::Unknown,
-                    },
-                );
+        let result = match result {
+            Ok(result) => result,
+            Err(_) => {
+                self.record_cleanup_operation_timeout(cleanup_progress.as_ref());
                 let _ = reply.send(Err(DraftAbortError::RequestTimeout));
                 self.backend.take();
                 return false;
             }
         };
+        if result
+            .as_ref()
+            .err()
+            .is_some_and(|error| self.cleanup_local_timeout(error, cleanup_progress.as_ref()))
+        {
+            self.record_cleanup_operation_timeout(cleanup_progress.as_ref());
+            let _ = reply.send(Err(DraftAbortError::RequestTimeout));
+            self.backend.take();
+            return false;
+        }
         let error_disposition = result.as_ref().err().map(|error| {
             self.backend
                 .as_ref()
@@ -927,9 +1029,7 @@ where
                 Some(DrafterOperation::Cleanup),
                 disposition,
             );
-            if !self.limiter.completion_handles_retry_after() {
-                self.limiter.penalize(scope, delay);
-            }
+            apply_retry_feedback(&self.limiter, scope, delay, cleanup_feedback.as_ref());
         }
         if result.is_err() {
             if let Some(disposition) = error_disposition {
@@ -947,6 +1047,20 @@ where
                 );
             }
         }
+        // The backend can deliberately return Ok for a best-effort cleanup.
+        // Consume its separate failure once, before dropping the backend.
+        if result.is_ok() {
+            if let Some(failure) =
+                self.backend.as_mut().expect("backend exists after abort").take_cleanup_failure()
+            {
+                self.observe_cleanup_failure(
+                    failure,
+                    cleanup_feedback.as_ref(),
+                    cleanup_progress.as_ref(),
+                );
+            }
+        }
+        self.observe_unreported_cleanup_deadline(cleanup_progress.as_ref());
         self.backend.take();
         let _ = reply.send(result.map_err(DraftAbortError::Backend));
         false

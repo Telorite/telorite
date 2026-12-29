@@ -159,11 +159,8 @@ pub fn model_select_actor_shape(user_present: bool, chat_present: bool) -> u8 {
     refines = nedobot_spec::actor_wire_key
 )]
 pub fn model_actor_wire_key(is_poll: bool, is_chat: bool) -> u8 {
-    let context = if is_poll {
-        wire_policy::ActorContext::Poll
-    } else {
-        wire_policy::ActorContext::Reaction
-    };
+    let context =
+        if is_poll { wire_policy::ActorContext::Poll } else { wire_policy::ActorContext::Reaction };
     match wire_policy::actor_wire_key(context, is_chat) {
         wire_policy::ActorWireKey::User => 0,
         wire_policy::ActorWireKey::VoterChat => 1,
@@ -881,6 +878,25 @@ lean_rust::lean! {
 
     def retireWindow (remainingDebits : Usize) : Bool :=
       Teloxide.OutboundScheduler.windowRetirable remainingDebits.val
+
+    def reuseTicket (delayed samePriority : Bool) : Bool :=
+      Teloxide.OutboundScheduler.ticketStable delayed samePriority
+
+    def capacityFits (capacity maximum : Usize) : Bool :=
+      decide (¬ maximum.val < capacity.val)
+
+    def livePromotedWeight (parked inHeap canStart exactIdentity : Bool)
+        (weight : U32) : Option U32 :=
+      Teloxide.OutboundScheduler.livePromotedWeight parked inHeap canStart exactIdentity weight
+
+    def retireReservation (stale queued : Usize) (ownerMissing : Bool) : Bool :=
+      Teloxide.OutboundScheduler.reservationRetirable stale.val queued.val ownerMissing
+
+    def reservationWeight (promoted parkedHead : Option U32) : Option U32 :=
+      Teloxide.OutboundScheduler.reservationWeight promoted parkedHead
+
+    def ownsReservation (sameIdentity exactTicket : Bool) : Bool :=
+      Teloxide.OutboundScheduler.reservationOwns sameIdentity exactTicket
     "#
 }
 
@@ -897,6 +913,51 @@ pub fn model_outbound_retire_lane(pending_empty: bool, active_permits: usize) ->
 #[lean_rust::model(refines = outbound_scheduler_spec::retire_window)]
 pub fn model_outbound_retire_window(remaining_debits: usize) -> bool {
     outbound_scheduler_policy::retire_window(remaining_debits)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::reuse_ticket)]
+pub fn model_outbound_reuse_ticket(delayed: bool, same_priority: bool) -> bool {
+    outbound_scheduler_policy::reuse_ticket(delayed, same_priority)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::capacity_fits)]
+pub fn model_outbound_capacity_fits(capacity: usize, maximum: usize) -> bool {
+    outbound_scheduler_policy::capacity_fits(capacity, maximum)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::live_promoted_weight)]
+pub fn model_outbound_live_promoted_weight(
+    parked: bool,
+    in_heap: bool,
+    can_start: bool,
+    exact_identity: bool,
+    weight: u32,
+) -> Option<u32> {
+    outbound_scheduler_policy::live_promoted_weight(
+        parked,
+        in_heap,
+        can_start,
+        exact_identity,
+        weight,
+    )
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::retire_reservation)]
+pub fn model_outbound_retire_reservation(stale: usize, queued: usize, owner_missing: bool) -> bool {
+    outbound_scheduler_policy::retire_reservation(stale, queued, owner_missing)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::reservation_weight)]
+pub fn model_outbound_reservation_weight(
+    promoted: Option<u32>,
+    parked_head: Option<u32>,
+) -> Option<u32> {
+    outbound_scheduler_policy::reservation_weight(promoted, parked_head)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::owns_reservation)]
+pub fn model_outbound_owns_reservation(same_identity: bool, exact_ticket: bool) -> bool {
+    outbound_scheduler_policy::owns_reservation(same_identity, exact_ticket)
 }
 
 #[path = "drafter_preview_address_policy.rs"]
@@ -1019,6 +1080,15 @@ lean_rust::lean! {
 
     def admit (candidate : Option U64) (roundingFits : Bool) : Option U64 :=
       Teloxide.OutboxHeartbeat.admit candidate roundingFits
+
+    def terminalOutcome (reply : Option U64) (renewalFailure : U64) : U64 :=
+      Teloxide.OutboxHeartbeat.terminalOutcome reply renewalFailure
+
+    def executorAdmitted (sameFence wallUnexpired localUnexpired : Bool) : Bool :=
+      Teloxide.OutboxHeartbeat.executorAdmitted sameFence wallUnexpired localUnexpired
+
+    def executorPollRetained (previouslyOpen wallUnexpired localUnexpired : Bool) : Bool :=
+      Teloxide.OutboxHeartbeat.executorPollRetained previouslyOpen wallUnexpired localUnexpired
     "#
 }
 
@@ -1026,6 +1096,37 @@ lean_rust::lean! {
 #[lean_rust::model(refines = outbox_heartbeat_spec::admit)]
 pub fn model_outbox_heartbeat(candidate: Option<u64>, rounding_fits: bool) -> Option<u64> {
     outbox_heartbeat_policy::admit_timer_deadline(candidate, rounding_fits)
+}
+
+/// Opaque identities represent the complete result, including errors.
+#[lean_rust::model(refines = outbox_heartbeat_spec::terminal_outcome)]
+pub fn model_outbox_terminal_outcome(reply: Option<u64>, renewal_failure: u64) -> u64 {
+    outbox_heartbeat_policy::terminal_outcome(reply, renewal_failure)
+}
+
+/// External observations sampled after the last pre-execution await.
+#[lean_rust::model(refines = outbox_heartbeat_spec::executor_admitted)]
+pub fn model_outbox_executor_admission(
+    same_fence: bool,
+    wall_unexpired: bool,
+    local_unexpired: bool,
+) -> bool {
+    outbox_heartbeat_policy::admit_executor_lease(same_fence, wall_unexpired, local_unexpired)
+}
+
+/// Pure continuation decision using the last acknowledged interval and
+/// fresh observations sampled immediately before polling the executor.
+#[lean_rust::model(refines = outbox_heartbeat_spec::executor_poll_retained)]
+pub fn model_outbox_executor_poll_retained(
+    previously_open: bool,
+    wall_unexpired: bool,
+    local_unexpired: bool,
+) -> bool {
+    outbox_heartbeat_policy::retain_executor_poll_permission(
+        previously_open,
+        wall_unexpired,
+        local_unexpired,
+    )
 }
 
 #[path = "drafter_timer_deadline_policy.rs"]
@@ -1040,6 +1141,9 @@ lean_rust::lean! {
     def choose (candidate : Option U64) (roundingFits : Bool) (enclosing : U64) :
         Option U64 × U64 :=
       Teloxide.DrafterTimerDeadline.choose candidate roundingFits enclosing
+
+    def allowStart (elapsed : Option Bool) : Bool :=
+      Teloxide.DrafterTimerDeadline.allowStart elapsed
     "#
 }
 
@@ -1053,6 +1157,11 @@ pub fn model_drafter_timer_deadline(
     use drafter_timer_deadline_policy::{admit_deadline, enclosed_deadline};
     let admitted = admit_deadline(candidate, rounding_fits);
     (admitted, enclosed_deadline(admitted, enclosing))
+}
+
+#[lean_rust::model(refines = drafter_timer_deadline_spec::allow_start)]
+pub fn model_drafter_enclosing_start(elapsed: Option<bool>) -> bool {
+    drafter_timer_deadline_policy::allow_enclosing_start(elapsed)
 }
 
 #[path = "url_prefix_policy.rs"]
@@ -1171,6 +1280,9 @@ lean_rust::lean! {
     def message_target_observable (reply_author_present self_reply : Bool) : Bool :=
       Teloxide.EventOpsPolicy.messageTargetObservable reply_author_present self_reply
 
+    def new_interaction_allowed (is_edit : Bool) : Bool :=
+      Teloxide.EventOpsPolicy.newInteractionAllowed is_edit
+
     def member_transition (was_present is_present : Bool) : Std.U8 :=
       Teloxide.EventOpsPolicy.memberTransition was_present is_present
 
@@ -1200,6 +1312,11 @@ pub fn model_message_actor(from_present: bool, sender_chat_present: bool) -> u8 
 #[lean_rust::model(refines = event_ops_spec::message_target_observable)]
 pub fn model_message_target_observable(reply_author_present: bool, self_reply: bool) -> bool {
     event_ops_policy::message_target_observable(reply_author_present, self_reply)
+}
+
+#[lean_rust::model(refines = event_ops_spec::new_interaction_allowed)]
+pub fn model_new_interaction_allowed(is_edit: bool) -> bool {
+    event_ops_policy::new_interaction_allowed(is_edit)
 }
 
 #[lean_rust::model(refines = event_ops_spec::member_transition)]
@@ -1248,7 +1365,6 @@ pub fn model_fold_base_after(have_base: bool, cls: u8) -> bool {
     };
     event_ops_policy::fold_base_after(have_base, class)
 }
-
 
 #[path = "polling_admission_policy.rs"]
 mod polling_admission_policy;
@@ -1299,4 +1415,135 @@ pub fn model_polling_admission_offset(previous: i64, candidate: i64, confirmed: 
 #[lean_rust::model(refines = polling_admission_spec::ack_offset)]
 pub fn model_polling_admission_ack(phase: u8, admitted: i64) -> Option<i64> {
     polling_admission_policy::ack_offset(phase, admitted)
+}
+
+#[path = "drafter_confirmation_policy.rs"]
+mod drafter_confirmation_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.DrafterConfirmation"])]
+    pub mod drafter_confirmation_spec;
+    r#"
+    open Aeneas Aeneas.Std
+    def flushScopeCode (sameSegment targetDelivered : Bool) : U8 :=
+      match Teloxide.DrafterConfirmation.flushScopeCode sameSegment targetDelivered with
+      | 0 => 0#u8
+      | 1 => 1#u8
+      | _ => 2#u8
+    def routeCode (matching retained : Bool) : U8 :=
+      match Teloxide.DrafterConfirmation.route matching retained with
+      | 0 => 0#u8
+      | 1 => 1#u8
+      | _ => 2#u8
+    def restoreOnRejection (rejected retained : Bool) : Bool :=
+      Teloxide.DrafterConfirmation.restoreOnRejection rejected retained
+    def mayCheckLocalPreviewNoop (scheduling refresh : Bool) : Bool :=
+      Teloxide.DrafterConfirmation.mayCheckLocalPreviewNoop scheduling refresh
+    def terminalCutoffCode (observed possibleEffect rejected : Bool) : U8 :=
+      match Teloxide.DrafterConfirmation.terminalCutoffCode observed possibleEffect rejected with
+      | 0 => 0#u8
+      | 1 => 1#u8
+      | 2 => 2#u8
+      | _ => 3#u8
+
+    def rateLimitRetryCode (definiteNoEffect exhausted : Bool) : U8 :=
+      match Teloxide.DrafterConfirmation.rateLimitRetryCode definiteNoEffect exhausted with
+      | 0 => 0#u8
+      | 1 => 1#u8
+      | _ => 2#u8
+    def abortDeleteCode (acknowledged refused retained : Bool) : U8 :=
+      match Teloxide.DrafterConfirmation.abortDeleteCode acknowledged refused retained with
+      | 0 => 0#u8
+      | 1 => 1#u8
+      | _ => 2#u8
+    "#
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::flush_scope_code)]
+pub fn model_drafter_flush_scope(same_segment: bool, target_delivered: bool) -> u8 {
+    use drafter_confirmation_policy::{classify_flush_scope, FlushScopeDecision};
+    match classify_flush_scope(same_segment, target_delivered) {
+        FlushScopeDecision::Retired => 0,
+        FlushScopeDecision::Waiting => 1,
+        FlushScopeDecision::Confirmed => 2,
+    }
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::route_code)]
+pub fn model_drafter_confirmation(matching: bool, retained: bool) -> u8 {
+    use drafter_confirmation_policy::{classify_confirmation, Confirmation};
+    match classify_confirmation(matching, retained) {
+        Confirmation::Unknown => 0,
+        Confirmation::PayloadOnly => 1,
+        Confirmation::WithOutput => 2,
+    }
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::restore_on_rejection)]
+pub fn model_drafter_restore_on_rejection(rejected: bool, retained: bool) -> bool {
+    drafter_confirmation_policy::restore_after_rejection(rejected, retained)
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::may_check_local_preview_noop)]
+pub fn model_drafter_refresh_noop(scheduling: bool, refresh: bool) -> bool {
+    drafter_confirmation_policy::may_check_local_preview_noop(scheduling, refresh)
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::terminal_cutoff_code)]
+pub fn model_drafter_terminal_cutoff(observed: bool, possible_effect: bool, rejected: bool) -> u8 {
+    use drafter_confirmation_policy::{classify_terminal_cutoff, TerminalCutoff};
+    match classify_terminal_cutoff(observed, possible_effect, rejected) {
+        TerminalCutoff::Unobserved => 0,
+        TerminalCutoff::Unknown => 1,
+        TerminalCutoff::Rejected => 2,
+        TerminalCutoff::NotAttempted => 3,
+    }
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::rate_limit_retry_code)]
+pub fn model_drafter_rate_limit_retry(definite_no_effect: bool, exhausted: bool) -> u8 {
+    use drafter_confirmation_policy::{classify_rate_limit_retry, RateLimitRetryDecision};
+    match classify_rate_limit_retry(definite_no_effect, exhausted) {
+        RateLimitRetryDecision::Uncertain => 0,
+        RateLimitRetryDecision::Exhausted => 1,
+        RateLimitRetryDecision::Retry => 2,
+    }
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::abort_delete_code)]
+pub fn model_drafter_abort_delete(acknowledged: bool, refused: bool, retained: bool) -> u8 {
+    use drafter_confirmation_policy::{classify_abort_delete, AbortDeleteTransition};
+    match classify_abort_delete(acknowledged, refused, retained) {
+        AbortDeleteTransition::ClearAddressAndReceipt => 0,
+        AbortDeleteTransition::RestorePrevious => 1,
+        AbortDeleteTransition::InvalidateConfirmation => 2,
+    }
+}
+
+#[path = "drafter_preview_failure_policy.rs"]
+mod drafter_preview_failure_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.DrafterFailureStreak"])]
+    pub mod drafter_preview_failure_spec;
+    r#"
+    open Aeneas Aeneas.Std
+    open Teloxide.DrafterFailureStreak
+    def countAfter (current : U32) (confirmed : Bool) : U32 :=
+      U32.ofNatCore (represented (2^32 - 1)
+        (countStep current.val (if confirmed then .confirmed .backend else .retryableFailure)))
+        (by unfold represented; change min _ (2^32 - 1) < 2^32; omega)
+    def limitReached (count : U32) (limit : Option U32) : Bool :=
+      cutoff (limit.map (fun h => h.val)) count.val
+    "#
+}
+
+#[lean_rust::model(refines = drafter_preview_failure_spec::count_after)]
+pub fn model_drafter_preview_failure_count(previous: u32, confirmed: bool) -> u32 {
+    drafter_preview_failure_policy::count_after_observation(previous, confirmed)
+}
+
+#[lean_rust::model(refines = drafter_preview_failure_spec::limit_reached)]
+pub fn model_drafter_preview_failure_limit(count: u32, limit: Option<u32>) -> bool {
+    drafter_preview_failure_policy::limit_reached(count, limit)
 }

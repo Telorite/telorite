@@ -43,7 +43,6 @@ use crate::version_admission_policy::admit_version;
     feature = "sqlite-storage-rustls",
     feature = "postgres-storage-nativetls",
     feature = "postgres-storage-rustls",
-    feature = "redis-storage",
     feature = "turso-storage",
     all(feature = "cloudflare-sqlite-storage", target_os = "emscripten")
 ))]
@@ -508,6 +507,11 @@ impl Lease {
         self.fencing
     }
 
+    /// Approximate process-local deadline of this acquisition. Persisted
+    /// millisecond rounding and backend clock differences mean this is not
+    /// a guaranteed lower bound on ownership. A successful renewal does not
+    /// mutate this handle, and an acknowledgement can arrive late. Check
+    /// freshness before work and use the fencing token at the effect boundary.
     pub fn expires_at(&self) -> Instant {
         self.deadline
     }
@@ -532,7 +536,10 @@ pub trait LeaseStorage: Send + Sync + 'static {
     ) -> BoxFuture<'static, Result<Option<Lease>, Self::Error>>;
 
     /// Extends the lease iff it is still ours (same fencing token, not
-    /// expired). `false` = lost; the caller must stop acting on the lease.
+    /// expired). The stored deadline never decreases: renewal retains the
+    /// later of the current deadline and the new deadline computed from TTL.
+    /// A zero TTL retains a live lease; use [`Self::release`] to relinquish it.
+    /// `false` = lost; the caller must stop acting on the lease.
     #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn renew(&self, lease: &Lease, ttl: Duration) -> BoxFuture<'static, Result<bool, Self::Error>>;
 
@@ -755,7 +762,7 @@ fn mem_renew(leases: &mut HashMap<ScopedKey, InMemLease>, lease: &Lease, ttl: Du
     let now = Instant::now();
     match leases.get_mut(lease.key()) {
         Some(current) if current.fencing == lease.fencing && current.deadline > now => {
-            current.deadline = add_duration(now, ttl);
+            current.deadline = current.deadline.max(add_duration(now, ttl));
             true
         }
         _ => false,
@@ -1249,6 +1256,88 @@ impl LeaseStorage for InMemTx {
     }
 }
 
+// Shared contract for every native LeaseStorage backend and transaction.
+// Observers deliberately use the public read/claim APIs after each mutation.
+// A successful return alone is not evidence that the effect took place.
+#[cfg(test)]
+pub(crate) async fn semantic_kv_post_state<S: KvStorage<Error = StorageError>>(
+    store: &S,
+    observer: &S,
+    a: ScopedKey,
+    neighbour: ScopedKey,
+    other_scope: ScopedKey,
+) {
+    assert_eq!(observer.get(&a).await.unwrap(), None);
+    store.put(neighbour.clone(), b"neighbour".to_vec()).await.unwrap();
+    store.put(other_scope.clone(), b"other scope".to_vec()).await.unwrap();
+    for value in [Vec::new(), vec![0, 0xff], b"replacement".to_vec()] {
+        store.put(a.clone(), value.clone()).await.unwrap();
+        assert_eq!(observer.get(&a).await.unwrap(), Some(value), "V02 put post-state");
+        assert_eq!(observer.get(&neighbour).await.unwrap(), Some(b"neighbour".to_vec()));
+        assert_eq!(observer.get(&other_scope).await.unwrap(), Some(b"other scope".to_vec()));
+    }
+    for _ in 0..2 {
+        store.remove(&a).await.unwrap();
+        assert_eq!(observer.get(&a).await.unwrap(), None, "V02 remove post-state");
+        assert_eq!(observer.get(&neighbour).await.unwrap(), Some(b"neighbour".to_vec()));
+        assert_eq!(observer.get(&other_scope).await.unwrap(), Some(b"other scope".to_vec()));
+    }
+}
+
+#[cfg(test)]
+pub(crate) async fn semantic_release_post_state<S: LeaseStorage<Error = StorageError>>(
+    store: &S,
+    observer: &S,
+    a: ScopedKey,
+    neighbour: ScopedKey,
+    other_scope: ScopedKey,
+) {
+    let ttl = Duration::from_secs(60);
+    let unrelated = store.acquire(neighbour.clone(), ttl).await.unwrap().unwrap();
+    let separate = store.acquire(other_scope.clone(), ttl).await.unwrap().unwrap();
+    let first = store.acquire(a.clone(), ttl).await.unwrap().unwrap();
+    assert!(observer.acquire(a.clone(), ttl).await.unwrap().is_none());
+    assert!(store.release(&first).await.unwrap());
+    let current =
+        observer.acquire(a.clone(), ttl).await.unwrap().expect("V06 released claim available");
+    assert!(current.fencing_token() > first.fencing_token());
+    assert!(!store.release(&first).await.unwrap());
+    assert!(store.acquire(a.clone(), ttl).await.unwrap().is_none(), "V06 stale release post-state");
+    assert!(observer.acquire(neighbour, ttl).await.unwrap().is_none());
+    assert!(observer.acquire(other_scope, ttl).await.unwrap().is_none());
+    assert!(observer.release(&current).await.unwrap());
+    let third = store.acquire(a, ttl).await.unwrap().expect("V06 current release post-state");
+    assert!(third.fencing_token() > current.fencing_token());
+    assert!(store.release(&third).await.unwrap());
+    assert!(store.release(&unrelated).await.unwrap());
+    assert!(store.release(&separate).await.unwrap());
+}
+
+// A short renewal can never give another claimant the live lease; release
+// remains the explicit hand-off operation. The only sleep is longer than
+// the intentionally tiny candidate deadline, far shorter than the live TTL.
+#[cfg(test)]
+pub(crate) async fn renewal_never_shortens_contract<S: LeaseStorage>(store: &S, key: ScopedKey) {
+    let ttl = Duration::from_secs(60);
+    let first = store.acquire(key.clone(), ttl).await.unwrap().unwrap();
+    for shorter in [Duration::ZERO, Duration::from_millis(1), Duration::ZERO] {
+        assert!(store.renew(&first, shorter).await.unwrap());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(
+            store.acquire(key.clone(), ttl).await.unwrap().is_none(),
+            "short renewal released an originally live lease: {shorter:?}"
+        );
+    }
+    assert!(store.renew(&first, ttl * 2).await.unwrap());
+    assert!(store.renew(&first, Duration::ZERO).await.unwrap());
+    assert!(store.acquire(key.clone(), ttl).await.unwrap().is_none());
+    assert!(store.release(&first).await.unwrap());
+    let second = store.acquire(key, ttl).await.unwrap().unwrap();
+    assert!(second.fencing_token() > first.fencing_token());
+    assert!(!store.renew(&first, ttl).await.unwrap());
+    assert!(store.release(&second).await.unwrap());
+}
+
 #[cfg(test)]
 pub(crate) mod capability_contract {
     use super::{Capabilities, KvStorage, LeaseStorage, TransactionalStorage, VersionedStorage};
@@ -1613,6 +1702,15 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn inmem_renewal_never_shortens_autocommit_or_transaction() {
+        let store = InMemKvStorage::new();
+        renewal_never_shortens_contract(&*store, key("renewal", "auto")).await;
+        let tx = store.begin().await.unwrap();
+        renewal_never_shortens_contract(&tx, key("renewal", "tx")).await;
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn lease_excludes_second_acquirer_and_fences_stale_holder() {
         let storage = InMemKvStorage::new();
         let k = key("jobs", "job-1");
@@ -1818,5 +1916,31 @@ mod tests {
         assert!(matches!(outcome, ConditionalOutcome::Applied));
         tx.commit().await.unwrap();
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"v2".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn inmem_semantic_v02_post_state() {
+        let storage = InMemKvStorage::new();
+        semantic_kv_post_state(
+            &*storage,
+            &*storage,
+            key("v02-a", "k"),
+            key("v02-a", "near"),
+            key("v02-b", "k"),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn inmem_semantic_v06_post_state() {
+        let storage = InMemKvStorage::new();
+        semantic_release_post_state(
+            &*storage,
+            &*storage,
+            key("v06-a", "k"),
+            key("v06-a", "near"),
+            key("v06-b", "k"),
+        )
+        .await;
     }
 }

@@ -1,0 +1,28 @@
+diff --git a/crates/teloxide/src/drafter/machine/terminal.rs b/crates/teloxide/src/drafter/machine/terminal.rs
+index d9ed60407c828b191e239c4b86d44e240d95c8f0..145805bff474cb05696c9495be4af60f0bdfa99a 100644
+--- a/crates/teloxide/src/drafter/machine/terminal.rs
++++ b/crates/teloxide/src/drafter/machine/terminal.rs
+@@ -334,10 +334,7 @@ where
+                             Some(DrafterOperation::SegmentCommit),
+                         );
+                         match classify_rate_limit_retry(
+-                            matches!(
+-                                disposition.delivery,
+-                                DeliveryCertainty::NotAttempted | DeliveryCertainty::Rejected
+-                            ),
++                            true,
+                             retry_count >= self.config.terminal_retry_budget,
+                         ) {
+                             RateLimitRetryDecision::Uncertain => {
+@@ -758,10 +755,7 @@ where
+                             Some(DrafterOperation::Final),
+                         );
+                         match classify_rate_limit_retry(
+-                            matches!(
+-                                disposition.delivery,
+-                                DeliveryCertainty::NotAttempted | DeliveryCertainty::Rejected
+-                            ),
++                            true,
+                             retry_count >= self.config.terminal_retry_budget,
+                         ) {
+                             RateLimitRetryDecision::Uncertain => {

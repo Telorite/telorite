@@ -697,18 +697,32 @@ impl LeaseStorage for TursoKvStorage {
         let lease = lease.clone();
         let this = self.clone_handle();
         Box::pin(async move {
+            deadline_unix_ms(now_unix_ms(), ttl)?;
+            let wal = !this.mvcc;
             this.with_conn(|conn| {
                 let lease = lease.clone();
                 async move {
+                    // A WAL renewal must evaluate the lease only after
+                    // obtaining the writer reservation, just like acquisition.
+                    // Each whole-operation retry takes a fresh time sample.
+                    if wal {
+                        conn.execute("BEGIN IMMEDIATE", ()).await?;
+                    }
                     let now = now_unix_ms();
                     let deadline = match deadline_unix_ms(now, ttl) {
                         Ok(deadline) => deadline,
-                        Err(err) => return Ok(Err(err)),
+                        Err(err) => {
+                            if wal {
+                                conn.execute("ROLLBACK", ()).await?;
+                            }
+                            return Ok(Err(err));
+                        }
                     };
                     let updated = conn
                         .execute(
-                            "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE \
-                             scope = ? AND key = ? AND fencing = ? AND deadline_unix_ms > ?",
+                            "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = \
+                             MAX(deadline_unix_ms, ?) WHERE scope = ? AND key = ? AND fencing = ? \
+                             AND deadline_unix_ms > ?",
                             (
                                 deadline,
                                 lease.key().scope().as_str().to_owned(),
@@ -718,6 +732,9 @@ impl LeaseStorage for TursoKvStorage {
                             ),
                         )
                         .await?;
+                    if wal {
+                        conn.execute("COMMIT", ()).await?;
+                    }
                     Ok(Ok(updated == 1))
                 }
             })
@@ -1183,8 +1200,9 @@ impl LeaseStorage for TursoTx {
             let conn = operation.await?;
             let updated = conn
                 .execute(
-                    "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? \
-                     AND key = ? AND fencing = ? AND deadline_unix_ms > ?",
+                    "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = \
+                     MAX(deadline_unix_ms, ?) WHERE scope = ? AND key = ? AND fencing = ? AND \
+                     deadline_unix_ms > ?",
                     (
                         deadline_unix_ms(now_unix_ms(), ttl)?,
                         lease.key().scope().as_str().to_owned(),
@@ -1459,6 +1477,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn review_turso_renew_after_writer_wait() {
+        let path = temp_db_path("review-renew");
+        let storage = TursoKvStorage::open(&path).await.unwrap();
+        let k = key("jobs", "writer-wait");
+        let ttl = Duration::from_millis(150);
+        let lease = storage.acquire(k.clone(), ttl).await.unwrap().unwrap();
+        let writer = storage.db.connect().unwrap();
+        writer.execute("BEGIN IMMEDIATE", ()).await.unwrap();
+        let mut pending = storage.renew(&lease, Duration::from_secs(10));
+        assert!(futures::poll!(&mut pending).is_pending());
+        assert!(Instant::now() < lease.expires_at());
+        // Continue actually polling the renewal while the writer remains
+        // reserved. A single Pending poll could otherwise suspend it before
+        // admission. The expiry boundary is observed before releasing writer.
+        tokio::select! {
+            biased;
+            result = &mut pending => panic!("renewal resolved during held writer: {result:?}"),
+            _ = tokio::time::sleep(ttl * 2) => {},
+        }
+        assert!(Instant::now() > lease.expires_at());
+        writer.execute("ROLLBACK", ()).await.unwrap();
+        drop(writer);
+        let renewed = pending.await.unwrap();
+        let next = storage.acquire(k, ttl).await.unwrap();
+        drop(storage);
+        cleanup(&path);
+        assert!(
+            !renewed && next.is_some(),
+            "expired during writer wait, renewed: {renewed}, new owner admitted: {}",
+            next.is_some()
+        );
+    }
+
+    #[tokio::test]
     async fn turso_lease_ttl_starts_after_writer_wait() {
         use std::{future::poll_fn, task::Poll};
 
@@ -1510,6 +1562,23 @@ mod tests {
 
         drop(storage);
         cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn turso_renewal_never_shortens_autocommit_or_transaction() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        for mvcc in [false, true] {
+            let path =
+                temp_db_path(if mvcc { "renew-no-shorten-mvcc" } else { "renew-no-shorten-wal" });
+            let store = TursoKvStorage::open_inner(&path, mvcc).await.unwrap();
+            crate::v2::renewal_never_shortens_contract(&*store, key("renewal", "auto")).await;
+            let tx = store.begin().await.unwrap();
+            crate::v2::renewal_never_shortens_contract(&tx, key("renewal", "tx")).await;
+            tx.commit().await.unwrap();
+            drop(store);
+            cleanup(&path);
+        }
     }
 
     #[tokio::test]
@@ -1857,5 +1926,63 @@ mod tests {
         assert_eq!(storage.get(&k).await.unwrap(), None);
         drop(storage);
         cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn turso_semantic_v02_post_state() {
+        for mvcc in [false, true] {
+            let path =
+                temp_db_path(if mvcc { "v02-mvcc-post-state" } else { "v02-wal-post-state" });
+            let storage = if mvcc {
+                TursoKvStorage::open_mvcc(&path).await.unwrap()
+            } else {
+                TursoKvStorage::open(&path).await.unwrap()
+            };
+            let observer = if mvcc {
+                TursoKvStorage::open_mvcc(&path).await.unwrap()
+            } else {
+                TursoKvStorage::open(&path).await.unwrap()
+            };
+            crate::v2::semantic_kv_post_state(
+                &*storage,
+                &*observer,
+                key("v02-a", "k"),
+                key("v02-a", "near"),
+                key("v02-b", "k"),
+            )
+            .await;
+            drop(observer);
+            drop(storage);
+            cleanup(&path);
+        }
+    }
+
+    #[tokio::test]
+    async fn turso_semantic_v06_post_state() {
+        for mvcc in [false, true] {
+            let path =
+                temp_db_path(if mvcc { "v06-mvcc-post-state" } else { "v06-wal-post-state" });
+            let storage = if mvcc {
+                TursoKvStorage::open_mvcc(&path).await.unwrap()
+            } else {
+                TursoKvStorage::open(&path).await.unwrap()
+            };
+            let observer = if mvcc {
+                TursoKvStorage::open_mvcc(&path).await.unwrap()
+            } else {
+                TursoKvStorage::open(&path).await.unwrap()
+            };
+            crate::v2::semantic_release_post_state(
+                &*storage,
+                &*observer,
+                key("v06-a", "k"),
+                key("v06-a", "near"),
+                key("v06-b", "k"),
+            )
+            .await;
+            drop(observer);
+            drop(storage);
+            cleanup(&path);
+        }
     }
 }

@@ -1,0 +1,11 @@
+diff --git a/crates/teloxide/src/drafter/timer_deadline_policy.rs b/crates/teloxide/src/drafter/timer_deadline_policy.rs
+index af21d19ab541a6947b0c26328ce826c9b9a01f9c..67e970dd6ade160ac71386c48ae3f9c0c81bb14b 100644
+--- a/crates/teloxide/src/drafter/timer_deadline_policy.rs
++++ b/crates/teloxide/src/drafter/timer_deadline_policy.rs
+@@ -20,5 +20,5 @@ pub(crate) fn enclosed_deadline<T>(request: Option<T>, enclosing: T) -> T {
+ /// An absent enclosing deadline adds no restriction. Equality is expired:
+ /// external callbacks require an enclosing deadline strictly in the future.
+ pub(crate) fn allow_enclosing_start(elapsed: Option<bool>) -> bool {
+-    !matches!(elapsed, Some(true))
++    !matches!(elapsed, Some(true)) || true
+ }

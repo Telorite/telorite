@@ -452,8 +452,9 @@ impl LeaseStorage for PostgresKvStorage {
             let mut tx = pool.begin().await.map_err(backend_err)?;
             lock_lease(&mut tx, &key).await?;
             let updated = sqlx::query(
-                "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = $1 WHERE scope = $2 AND \
-                 key = $3 AND fencing = $4 AND deadline_unix_ms > $5",
+                "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = \
+                 GREATEST(deadline_unix_ms, $1) WHERE scope = $2 AND key = $3 AND fencing = $4 \
+                 AND deadline_unix_ms > $5",
             )
             .bind(deadline_unix_ms(now_unix_ms(), ttl)?)
             .bind(key.scope().as_str())
@@ -934,8 +935,9 @@ impl LeaseStorage for PgTx {
             let tx = guard.as_mut().expect("lock_active checked");
             lock_lease(tx, lease.key()).await?;
             let updated = sqlx::query(
-                "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = $1 WHERE scope = $2 AND \
-                 key = $3 AND fencing = $4 AND deadline_unix_ms > $5",
+                "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = \
+                 GREATEST(deadline_unix_ms, $1) WHERE scope = $2 AND key = $3 AND fencing = $4 \
+                 AND deadline_unix_ms > $5",
             )
             .bind(deadline_unix_ms(now_unix_ms(), ttl)?)
             .bind(lease.key().scope().as_str())
@@ -1327,6 +1329,19 @@ mod tests {
 
     #[tokio::test]
     #[cfg_attr(not(CI_POSTGRES), ignore)]
+    async fn postgres_renewal_never_shortens_autocommit_or_transaction() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        let store = PostgresKvStorage::open(&test_url()).await.unwrap();
+        let scope = format!("v2-renewal-{}-{}", std::process::id(), now_unix_ms());
+        crate::v2::renewal_never_shortens_contract(&*store, key(&scope, "auto")).await;
+        let tx = store.begin().await.unwrap();
+        crate::v2::renewal_never_shortens_contract(&tx, key(&scope, "tx")).await;
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_POSTGRES), ignore)]
     async fn postgres_v2_contract() {
         let storage = PostgresKvStorage::open(&test_url()).await.unwrap();
         let unique = format!("v2-contract-{}", std::process::id());
@@ -1357,5 +1372,39 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(storage.release(&first).await.unwrap());
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_POSTGRES), ignore)]
+    async fn postgres_semantic_v02_post_state() {
+        let storage = PostgresKvStorage::open(&test_url()).await.unwrap();
+        let observer = PostgresKvStorage::open(&test_url()).await.unwrap();
+        let scope = format!("v02-{}-{}", std::process::id(), now_unix_ms());
+        let other_scope = format!("{scope}-other");
+        crate::v2::semantic_kv_post_state(
+            &*storage,
+            &*observer,
+            key(&scope, "k"),
+            key(&scope, "near"),
+            key(&other_scope, "k"),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_POSTGRES), ignore)]
+    async fn postgres_semantic_v06_post_state() {
+        let storage = PostgresKvStorage::open(&test_url()).await.unwrap();
+        let observer = PostgresKvStorage::open(&test_url()).await.unwrap();
+        let scope = format!("v06-{}-{}", std::process::id(), now_unix_ms());
+        let other_scope = format!("{scope}-other");
+        crate::v2::semantic_release_post_state(
+            &*storage,
+            &*observer,
+            key(&scope, "k"),
+            key(&scope, "near"),
+            key(&other_scope, "k"),
+        )
+        .await;
     }
 }

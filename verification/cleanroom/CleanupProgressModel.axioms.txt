@@ -1,0 +1,9 @@
+'CleanupProgress.waiting_only' does not depend on any axioms
+'CleanupProgress.active_unknown' does not depend on any axioms
+'CleanupProgress.known_preserves_prior' does not depend on any axioms
+'CleanupProgress.unknown_sticky' does not depend on any axioms
+'CleanupProgress.later_known_does_not_clear_prior' does not depend on any axioms
+'CleanupProgress.later_wait_does_not_clear_prior' does not depend on any axioms
+'CleanupProgress.first_known_then_waiting' does not depend on any axioms
+'CleanupProgress.first_known_then_started' does not depend on any axioms
+'CleanupProgress.legacy_unknown' does not depend on any axioms

@@ -1,0 +1,11 @@
+'ObserverInstallation.clear_resets' does not depend on any axioms
+'ObserverInstallation.failed_install_preserves' does not depend on any axioms
+'ObserverInstallation.successful_install_replaces' does not depend on any axioms
+'ObserverInstallation.unrelated_queue_unchanged' does not depend on any axioms
+'RevisionAcknowledgement.failed_sticky' depends on axioms: [propext]
+'RevisionAcknowledgement.other_segment_unchanged' depends on axioms: [propext]
+'RevisionAcknowledgement.unequal_revision_unchanged' depends on axioms: [propext, Quot.sound]
+'RevisionAcknowledgement.old_revision_unchanged' depends on axioms: [propext, Quot.sound]
+'RevisionAcknowledgement.future_revision_unchanged' depends on axioms: [propext, Quot.sound]
+'RevisionAcknowledgement.current_live_ack_clears' depends on axioms: [propext, Classical.choice, Quot.sound]
+'RevisionAcknowledgement.acknowledgement_does_not_change_revision_or_failed' does not depend on any axioms

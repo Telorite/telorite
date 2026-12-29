@@ -1,0 +1,26 @@
+diff --git a/crates/teloxide-core/src/outbound/outbox.rs b/crates/teloxide-core/src/outbound/outbox.rs
+index 754f8c3b219a380223d366ac8809da393e8c9ed5..605aa4685d0db6ebaea9a23794595172db49e29e 100644
+--- a/crates/teloxide-core/src/outbound/outbox.rs
++++ b/crates/teloxide-core/src/outbound/outbox.rs
+@@ -650,14 +650,13 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
+                 // this same issued, fenced write, never issue it again.
+                 // Invalid renewal replies never replace the acknowledged
+                 // lease or authorize any later request.
+-                let Some(mut deadline) = self
+-                    .terminal_deadline
+-                    .zip(terminal_observation_deadline(
+-                        self.lease,
+-                        self.lease_started_at,
+-                        self.lease_for,
+-                    ))
+-                    .map(|(acknowledged, current)| acknowledged.min(current))
++                let remaining = self
++                    .lease
++                    .until
++                    .duration_since(outbox_wall_now())
++                    .unwrap_or_default()
++                    .min(self.lease_for);
++                let Some(mut deadline) = heartbeat_deadline(tokio::time::Instant::now(), remaining)
+                 else {
+                     return Err(error);
+                 };

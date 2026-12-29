@@ -1,18 +1,23 @@
 diff --git a/crates/teloxide-core/src/outbound/outbox.rs b/crates/teloxide-core/src/outbound/outbox.rs
-index 56de04c401c4f329cd3923392d1d09825eda3765..17d7d92a4f5fbb2cae11523120c557ed4c8b8bc6 100644
+index 773573bc2f80fd43b605eebd18683904befd5ee1..27fd52e3226deb96df613d2729a39d59e1111dcd 100644
 --- a/crates/teloxide-core/src/outbound/outbox.rs
 +++ b/crates/teloxide-core/src/outbound/outbox.rs
-@@ -636,12 +636,12 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
+@@ -665,16 +665,14 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
                  // when both are ready. Keep the actual observation inside
                  // the original checked horizon, including exact equality.
                  let observation = std::future::poll_fn(|cx| {
--                    if tokio::time::Instant::now() > deadline {
-+                    if false && tokio::time::Instant::now() > deadline {
+-                    if self.lease.until < outbox_wall_now()
+-                        || tokio::time::Instant::now() > deadline
++                    if false && (self.lease.until < outbox_wall_now()
++                        || tokio::time::Instant::now() > deadline)
+                     {
                          return std::task::Poll::Ready(None);
                      }
                      match mutation.as_mut().poll(cx) {
                          std::task::Poll::Ready(reply) => std::task::Poll::Ready(
--                            (tokio::time::Instant::now() <= deadline).then_some(reply),
+-                            (self.lease.until >= outbox_wall_now()
+-                                && tokio::time::Instant::now() <= deadline)
+-                                .then_some(reply),
 +                            Some(reply),
                          ),
                          std::task::Poll::Pending => std::task::Poll::Pending,

@@ -825,7 +825,7 @@
     {
       "id": "O07-terminal-invalid-renewal-observation",
       "cell": "O07",
-      "patch_sha256": "a9879a23a9655f44138a61ee09176135cad60cd83bda66fbf8aff50d2c1bcd91",
+      "patch_sha256": "3b25b9acf04bc7691242150ab0e1317def54226b119d5313dc30d241d1b4f19e",
       "paths": [
         "crates/teloxide-core/src/outbound/outbox.rs"
       ],
@@ -1035,7 +1035,7 @@
     {
       "id": "O07-terminal-actual-observation-cutoff",
       "cell": "O07",
-      "patch_sha256": "ed99ab8993730f1a3fdb22e68adf67952524b47debaf00843225e0dc0e14e278",
+      "patch_sha256": "7850887030de1464cbff9368db1fe2f0529a7088aef75c1b8d574a83fa0fa148",
       "paths": [
         "crates/teloxide-core/src/outbound/outbox.rs"
       ],
@@ -1056,6 +1056,60 @@
           "name": "outbound::outbox::tests::lease_progress::terminal_observation_checks_actual_poll_time_when_reply_and_timer_are_ready",
           "mutant": "FAILED",
           "failure_line": "4 incorrect observation cuts: [(false, false, 31, false, false), (false, true, 31, false, false), (true, false, 31, false, false), (true, true, 31, false, false)]"
+        }
+      ]
+    },
+    {
+      "id": "O07-terminal-original-ack-horizon",
+      "cell": "O07",
+      "patch_sha256": "c69fca33656cfaa8b4d74ec0a7177e5de098d805a69251dd7835bc973556c706",
+      "paths": [
+        "crates/teloxide-core/src/outbound/outbox.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "independent_terminal_observation_uses_original_acknowledged_horizon",
+          "name": "outbound::outbox::tests::lease_progress::independent_terminal_observation_uses_original_acknowledged_horizon",
+          "mutant": "FAILED",
+          "failure_line": "original acknowledged horizon observation mismatch"
+        }
+      ]
+    },
+    {
+      "id": "O03-renewal-raw-nonshortening",
+      "cell": "O03",
+      "patch_sha256": "68db07127dc5792523ad5fa6917246b37c19b715910b4e602964c450dcf77b1b",
+      "paths": [
+        "crates/teloxide-core/src/outbound/outbox.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "renewal_ack_does_not_shorten_raw_expiry",
+          "name": "outbound::outbox::tests::lease_progress::renewal_ack_does_not_shorten_raw_expiry",
+          "mutant": "FAILED",
+          "failure_line": "shorter raw renewal acknowledgement must be rejected"
         }
       ]
     }

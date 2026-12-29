@@ -1,0 +1,23 @@
+diff --git a/crates/teloxide-core/src/outbound/outbox.rs b/crates/teloxide-core/src/outbound/outbox.rs
+index 773573bc2f80fd43b605eebd18683904befd5ee1..866fcc016436888a9ed0c3eefe64fa3ca31f84a1 100644
+--- a/crates/teloxide-core/src/outbound/outbox.rs
++++ b/crates/teloxide-core/src/outbound/outbox.rs
+@@ -557,13 +557,11 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
+         // *every* path (including periodic heartbeat, while execution waits).
+         // A same-fence store acknowledgement must not shorten the raw
+         // expiry; this is separate from the conservative local horizon.
+-        if renewed.until < self.lease.until
+-            || !heartbeat_policy::admit_executor_lease(
+-                self.lease.has_same_fence(renewed),
+-                renewed.until > outbox_wall_now(),
+-                tokio::time::Instant::now() < reply_deadline,
+-            )
+-        {
++        if !heartbeat_policy::admit_executor_lease(
++            self.lease.has_same_fence(renewed),
++            renewed.until > outbox_wall_now(),
++            tokio::time::Instant::now() < reply_deadline,
++        ) {
+             return Err(OutboxWorkerError::InvalidLeaseDuration);
+         }
+         self.lease = renewed;

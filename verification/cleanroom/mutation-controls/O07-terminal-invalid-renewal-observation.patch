@@ -1,8 +1,8 @@
 diff --git a/crates/teloxide-core/src/outbound/outbox.rs b/crates/teloxide-core/src/outbound/outbox.rs
-index 56de04c401c4f329cd3923392d1d09825eda3765..39ace57674ff6d991af54424a65b8f76ee5e1a46 100644
+index 773573bc2f80fd43b605eebd18683904befd5ee1..16662c34df6fca33f1c5474e934324b320898bd6 100644
 --- a/crates/teloxide-core/src/outbound/outbox.rs
 +++ b/crates/teloxide-core/src/outbound/outbox.rs
-@@ -616,7 +616,7 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
+@@ -644,7 +644,7 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
          match self.drive(&mut mutation).await {
              Ok(reply) => reply.map_err(OutboxWorkerError::Store),
              Err(

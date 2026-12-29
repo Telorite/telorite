@@ -159,11 +159,8 @@ pub fn model_select_actor_shape(user_present: bool, chat_present: bool) -> u8 {
     refines = nedobot_spec::actor_wire_key
 )]
 pub fn model_actor_wire_key(is_poll: bool, is_chat: bool) -> u8 {
-    let context = if is_poll {
-        wire_policy::ActorContext::Poll
-    } else {
-        wire_policy::ActorContext::Reaction
-    };
+    let context =
+        if is_poll { wire_policy::ActorContext::Poll } else { wire_policy::ActorContext::Reaction };
     match wire_policy::actor_wire_key(context, is_chat) {
         wire_policy::ActorWireKey::User => 0,
         wire_policy::ActorWireKey::VoterChat => 1,
@@ -1420,6 +1417,11 @@ lean_rust::lean! {
     pub mod drafter_confirmation_spec;
     r#"
     open Aeneas Aeneas.Std
+    def flushScopeCode (sameSegment targetDelivered : Bool) : U8 :=
+      match Teloxide.DrafterConfirmation.flushScopeCode sameSegment targetDelivered with
+      | 0 => 0#u8
+      | 1 => 1#u8
+      | _ => 2#u8
     def routeCode (matching retained : Bool) : U8 :=
       match Teloxide.DrafterConfirmation.route matching retained with
       | 0 => 0#u8
@@ -1429,12 +1431,27 @@ lean_rust::lean! {
       Teloxide.DrafterConfirmation.restoreOnRejection rejected retained
     def mayCheckLocalPreviewNoop (scheduling refresh : Bool) : Bool :=
       Teloxide.DrafterConfirmation.mayCheckLocalPreviewNoop scheduling refresh
+    def rateLimitRetryCode (definiteNoEffect exhausted : Bool) : U8 :=
+      match Teloxide.DrafterConfirmation.rateLimitRetryCode definiteNoEffect exhausted with
+      | 0 => 0#u8
+      | 1 => 1#u8
+      | _ => 2#u8
     def abortDeleteCode (acknowledged refused retained : Bool) : U8 :=
       match Teloxide.DrafterConfirmation.abortDeleteCode acknowledged refused retained with
       | 0 => 0#u8
       | 1 => 1#u8
       | _ => 2#u8
     "#
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::flush_scope_code)]
+pub fn model_drafter_flush_scope(same_segment: bool, target_delivered: bool) -> u8 {
+    use drafter_confirmation_policy::{classify_flush_scope, FlushScopeDecision};
+    match classify_flush_scope(same_segment, target_delivered) {
+        FlushScopeDecision::Retired => 0,
+        FlushScopeDecision::Waiting => 1,
+        FlushScopeDecision::Confirmed => 2,
+    }
 }
 
 #[lean_rust::model(refines = drafter_confirmation_spec::route_code)]
@@ -1455,6 +1472,16 @@ pub fn model_drafter_restore_on_rejection(rejected: bool, retained: bool) -> boo
 #[lean_rust::model(refines = drafter_confirmation_spec::may_check_local_preview_noop)]
 pub fn model_drafter_refresh_noop(scheduling: bool, refresh: bool) -> bool {
     drafter_confirmation_policy::may_check_local_preview_noop(scheduling, refresh)
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::rate_limit_retry_code)]
+pub fn model_drafter_rate_limit_retry(definite_no_effect: bool, exhausted: bool) -> u8 {
+    use drafter_confirmation_policy::{classify_rate_limit_retry, RateLimitRetryDecision};
+    match classify_rate_limit_retry(definite_no_effect, exhausted) {
+        RateLimitRetryDecision::Uncertain => 0,
+        RateLimitRetryDecision::Exhausted => 1,
+        RateLimitRetryDecision::Retry => 2,
+    }
 }
 
 #[lean_rust::model(refines = drafter_confirmation_spec::abort_delete_code)]

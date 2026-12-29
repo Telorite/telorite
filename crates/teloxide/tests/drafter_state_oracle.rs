@@ -65,12 +65,12 @@ use std::{
 };
 
 use telorite::drafter::{
-    CleanupFailure, DeliveryCertainty, DraftAccumulator, DraftConfig, DraftId, DraftPushError,
-    DraftRevision, Drafter, DrafterAcquireError, DrafterBackend, DrafterCapabilities,
-    DrafterErrorClass, DrafterErrorDisposition, DrafterErrorEvent, DrafterEvent, DrafterEventKind,
-    DrafterMode, DrafterObserver, DrafterOperation, DrafterPermit, DrafterPriority,
-    DrafterRateLimitKey, DrafterRateLimitScope, DrafterRateLimiter, DrafterRequestClass,
-    PreviewAck,
+    CleanupFailure, DeliveryCertainty, DraftAccumulator, DraftCommitError, DraftConfig,
+    DraftFlushError, DraftId, DraftPushError, DraftRevision, DraftSink, Drafter,
+    DrafterAcquireError, DrafterBackend, DrafterCapabilities, DrafterErrorClass,
+    DrafterErrorDisposition, DrafterErrorEvent, DrafterEvent, DrafterEventKind, DrafterMode,
+    DrafterObserver, DrafterOperation, DrafterPermit, DrafterPriority, DrafterRateLimitKey,
+    DrafterRateLimitScope, DrafterRateLimiter, DrafterRequestClass, PreviewAck, PreviewSource,
 };
 use teloxide_core::types::{ChatId, MessageId};
 use tokio::sync::Notify;
@@ -142,6 +142,9 @@ struct JournalBackend {
     caps: Caps,
     preview_address_known: bool,
     gated_commit: Option<(Arc<Notify>, Arc<Notify>)>,
+    gated_cleanup: Option<(Arc<Notify>, Arc<Notify>)>,
+    gated_abort: Option<(Arc<Notify>, Arc<Notify>)>,
+    commit_failure: Option<TestError>,
     gated_preview: Option<(Arc<Notify>, Arc<Notify>)>,
     ambiguous_finish: bool,
     cleanup_possible: bool,
@@ -162,6 +165,9 @@ impl JournalBackend {
             caps: Caps::EditInPlace,
             preview_address_known: false,
             gated_commit: None,
+            gated_cleanup: None,
+            gated_abort: None,
+            commit_failure: None,
             gated_preview: None,
             ambiguous_finish: false,
             // Always offer cleanup (no consuming override): the checker
@@ -255,6 +261,9 @@ impl DrafterBackend for JournalBackend {
             entered.notify_one();
             release.notified().await;
         }
+        if let Some(error) = self.commit_failure.take() {
+            return Err(error);
+        }
         self.preview_address_known = false;
         Ok(final_payload.clone())
     }
@@ -274,6 +283,10 @@ impl DrafterBackend for JournalBackend {
 
     async fn abort(&mut self) -> Result<(), Self::Error> {
         self.record(JournalKind::Abort, None);
+        if let Some((entered, release)) = &self.gated_abort {
+            entered.notify_one();
+            release.notified().await;
+        }
         Ok(())
     }
 
@@ -287,6 +300,10 @@ impl DrafterBackend for JournalBackend {
 
     async fn cleanup_after_delivery(&mut self) -> Result<(), Self::Error> {
         self.record(JournalKind::Cleanup, None);
+        if let Some((entered, release)) = &self.gated_cleanup {
+            entered.notify_one();
+            release.notified().await;
+        }
         Ok(())
     }
 
@@ -1961,3 +1978,291 @@ mod drafter_class_adapter;
 
 #[path = "support/drafter_controlled_preview.rs"]
 mod drafter_controlled_preview;
+
+// A live public flush borrows the owner and cannot overlap a live &mut
+// commit future. The actual reachable boundary is cancellation of a commit
+// caller after primary acknowledgement, while successful-delivery cleanup
+// is still in progress. The worker must then rotate even though its caller
+// no longer awaits the successful commit. A stale flush can be queued in
+// that window. The final payload is deliberately different from both
+// preview payloads; a commit receipt is not a preview acknowledgement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CommitFlushCut {
+    Normal,
+    AfterAcknowledgement,
+    BeforeAcknowledgement,
+    RejectedCleanup,
+    UnknownResult,
+}
+
+struct CommitFlushFixture {
+    journal: Arc<Mutex<Vec<JournalEntry>>>,
+    previews: Arc<Mutex<Vec<String>>>,
+    observer: RecordingObserver,
+    entered: Arc<Notify>,
+    release: Arc<Notify>,
+}
+
+impl CommitFlushFixture {
+    fn new(cut: CommitFlushCut) -> (Self, JournalBackend) {
+        let journal = Arc::new(Mutex::new(Vec::new()));
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let mut backend = JournalBackend::new(journal.clone(), previews.clone());
+        let gate = (entered.clone(), release.clone());
+        match cut {
+            CommitFlushCut::Normal | CommitFlushCut::AfterAcknowledgement => {
+                backend.gated_cleanup = Some(gate);
+            }
+            CommitFlushCut::BeforeAcknowledgement => {
+                backend.gated_commit = Some(gate);
+            }
+            CommitFlushCut::RejectedCleanup => {
+                backend.commit_failure =
+                    Some(TestError::RetryAfter { delay: Duration::from_secs(1) });
+                backend.gated_abort = Some(gate);
+            }
+            CommitFlushCut::UnknownResult => {
+                backend.commit_failure = Some(TestError::Ambiguous);
+            }
+        }
+        (
+            Self { journal, previews, observer: RecordingObserver::default(), entered, release },
+            backend,
+        )
+    }
+}
+
+async fn wait_commit_flush_entry_without_advancing_clock(entered: &Notify) {
+    let mut entry = Box::pin(entered.notified());
+    for _ in 0..256 {
+        if futures::poll!(entry.as_mut()).is_ready() {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("expected actual backend gate entry (no virtual time advanced)");
+}
+
+async fn wait_commit_flush_rotation_without_advancing_clock(observer: &RecordingObserver) {
+    for _ in 0..256 {
+        if clone_events(observer).iter().any(|e| e.kind == DrafterEventKind::SegmentRotate) {
+            // The worker's source reopen follows that event synchronously.
+            tokio::task::yield_now().await;
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("expected actual SegmentRotate event (no virtual time advanced)");
+}
+
+async fn poll_flush_without_advancing_clock(
+    mut flush: std::pin::Pin<
+        &mut impl std::future::Future<Output = Result<DraftRevision, DraftFlushError>>,
+    >,
+) -> Result<DraftRevision, DraftFlushError> {
+    for _ in 0..256 {
+        if let std::task::Poll::Ready(result) = futures::poll!(flush.as_mut()) {
+            return result;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("actual flush result absent (no virtual time advanced)");
+}
+
+async fn commit_flush_segment_scope<S>(
+    mut owner: Drafter<S, JournalBackend, NoopLimiter>,
+    sink: DraftSink<String>,
+    fixture: &CommitFlushFixture,
+    cut: CommitFlushCut,
+) where
+    S: PreviewSource<Update = String, Preview = String>,
+{
+    let origin = tokio::time::Instant::now();
+    let old = sink.push("old-preview".to_owned()).unwrap();
+    // Only the normal positive control explicitly delivers old preview.
+    if cut == CommitFlushCut::Normal {
+        let mut flush = Box::pin(owner.flush());
+        assert_eq!(poll_flush_without_advancing_clock(flush.as_mut()).await.unwrap(), old);
+        drop(flush);
+    }
+    if cut == CommitFlushCut::UnknownResult {
+        assert!(matches!(
+            owner.commit_segment("distinct-final".to_owned()).await,
+            Err(DraftCommitError::Backend {
+                class: DrafterErrorClass::Ambiguous,
+                delivery: DeliveryCertainty::Unknown,
+                ..
+            })
+        ));
+        let mut flush = Box::pin(owner.flush());
+        assert!(poll_flush_without_advancing_clock(flush.as_mut()).await.is_err());
+        assert!(!has_kind(&fixture.journal, JournalKind::PreviewOk));
+        assert!(!has_kind(&fixture.journal, JournalKind::Cleanup));
+        assert!(!has_kind(&fixture.journal, JournalKind::Abort));
+        assert!(!clone_events(&fixture.observer)
+            .iter()
+            .any(|e| e.kind == DrafterEventKind::SegmentRotate));
+        return;
+    }
+    let mut commit = Box::pin(owner.commit_segment("distinct-final".to_owned()));
+    assert!(futures::poll!(commit.as_mut()).is_pending());
+    wait_commit_flush_entry_without_advancing_clock(&fixture.entered).await;
+    assert!(has_kind(&fixture.journal, JournalKind::Commit));
+    assert!(matches!(
+        sink.push("not-accepted-during-transition".to_owned()),
+        Err(DraftPushError::ClosedForTransition)
+    ));
+    if cut == CommitFlushCut::Normal {
+        fixture.release.notify_one();
+        assert_eq!(commit.await.unwrap(), "distinct-final");
+        wait_commit_flush_rotation_without_advancing_clock(&fixture.observer).await;
+    } else {
+        // This releases the exclusive public owner borrow before entering
+        // flush. Never manufacture simultaneous &mut and &self borrows.
+        drop(commit);
+    }
+    if cut == CommitFlushCut::BeforeAcknowledgement || cut == CommitFlushCut::RejectedCleanup {
+        let mut stale = Box::pin(owner.flush());
+        let initial = futures::poll!(stale.as_mut());
+        if cut == CommitFlushCut::RejectedCleanup {
+            assert!(has_kind(&fixture.journal, JournalKind::Abort));
+            fixture.release.notify_one();
+        }
+        // In the pre-ack case, the disconnected caller cancels the real
+        // gated backend future; do not release it and fake acknowledgement.
+        let result = match initial {
+            std::task::Poll::Ready(result) => result,
+            std::task::Poll::Pending => poll_flush_without_advancing_clock(stale.as_mut()).await,
+        };
+        assert!(result.is_err(), "undelivered terminal cut must not confirm preview: {cut:?}");
+        assert!(!has_kind(&fixture.journal, JournalKind::PreviewOk));
+        assert!(!has_kind(&fixture.journal, JournalKind::Cleanup));
+        assert!(!clone_events(&fixture.observer)
+            .iter()
+            .any(|e| e.kind == DrafterEventKind::SegmentRotate));
+        return;
+    }
+    let mut stale = if cut == CommitFlushCut::AfterAcknowledgement {
+        // Successful-delivery cleanup entry witnesses that the worker
+        // already received primary acknowledgement. No old preview was
+        // ever delivered, and this flush captures the old numeric revision.
+        assert!(has_kind(&fixture.journal, JournalKind::Cleanup));
+        assert!(!has_kind(&fixture.journal, JournalKind::PreviewOk));
+        let mut pending = Box::pin(owner.flush());
+        let state = futures::poll!(pending.as_mut());
+        fixture.release.notify_one();
+        wait_commit_flush_rotation_without_advancing_clock(&fixture.observer).await;
+        Some((pending, state))
+    } else {
+        None
+    };
+    let new = sink.push("new-preview".to_owned()).unwrap();
+    // This is the dangerous ordinal alias: old and new revisions may
+    // have the same number even though their payloads and segment differ.
+    assert_eq!(old, new, "this case requires real segment-local ordinal reuse");
+    let mut latest = Box::pin(owner.flush());
+    assert_eq!(poll_flush_without_advancing_clock(latest.as_mut()).await.unwrap(), new);
+    let events = clone_events(&fixture.observer);
+    assert_eq!(events.iter().filter(|e| e.kind == DrafterEventKind::SegmentCommit).count(), 1);
+    assert_eq!(events.iter().filter(|e| e.kind == DrafterEventKind::SegmentRotate).count(), 1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == DrafterEventKind::PreviewSuccess
+                && e.segment == 1
+                && e.revision == Some(new))
+            .count(),
+        1
+    );
+    let previews = clone_previews(&fixture.previews);
+    if cut == CommitFlushCut::Normal {
+        assert_eq!(previews, vec!["old-preview", "new-preview"]);
+    } else {
+        assert_eq!(previews, vec!["new-preview"]);
+    }
+    if let Some((pending, initial)) = stale.as_mut() {
+        let result = match std::mem::replace(initial, std::task::Poll::Pending) {
+            std::task::Poll::Ready(result) => result,
+            std::task::Poll::Pending => poll_flush_without_advancing_clock(pending.as_mut()).await,
+        };
+        assert!(
+            result.is_err(),
+            "old-segment unconfirmed flush must not be satisfied by new-segment receipt: \
+             {result:?}"
+        );
+        assert!(
+            matches!(
+                result,
+                Err(DraftFlushError::SegmentChanged { requested_revision }) if requested_revision == old
+            ),
+            "retired segment flush returns its own typed revision, not worker/preview disable"
+        );
+        assert_eq!(
+            events.iter().filter(|e| e.kind == DrafterEventKind::FlushComplete).count(),
+            1,
+            "only the new segment flush may report completion"
+        );
+    }
+    assert_eq!(tokio::time::Instant::now(), origin, "no hidden clock advance");
+}
+
+async fn run_commit_flush_segment_scope(cut: CommitFlushCut, mode: TraceMode) {
+    let (fixture, backend) = CommitFlushFixture::new(cut);
+    let config = DraftConfig {
+        // The dirty old preview is not dispatched before admission of commit;
+        // every intended preview in this case is driven by actual flush.
+        coalesce_window: Duration::from_secs(1),
+        terminal_retry_budget: 0,
+        ..DraftConfig::default()
+    };
+    match mode {
+        TraceMode::Snapshot => {
+            let (owner, sink) = Drafter::snapshots_with_observer(
+                backend,
+                NoopLimiter,
+                config,
+                Arc::new(fixture.observer.clone()),
+            )
+            .unwrap();
+            commit_flush_segment_scope(owner, sink, &fixture, cut).await;
+        }
+        TraceMode::Accumulator => {
+            let (owner, sink) = Drafter::accumulating_with_observer(
+                ConcatAccumulator::default(),
+                backend,
+                NoopLimiter,
+                config,
+                Arc::new(fixture.observer.clone()),
+            )
+            .unwrap();
+            commit_flush_segment_scope(owner, sink, &fixture, cut).await;
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn oracle_snapshot_flush_cannot_alias_after_cancelled_acknowledged_commit() {
+    run_commit_flush_segment_scope(CommitFlushCut::AfterAcknowledgement, TraceMode::Snapshot).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn oracle_accumulator_flush_cannot_alias_after_cancelled_acknowledged_commit() {
+    run_commit_flush_segment_scope(CommitFlushCut::AfterAcknowledgement, TraceMode::Accumulator)
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn oracle_flush_segment_controls_before_after_cancel_rejection_and_uncertainty() {
+    for cut in [
+        CommitFlushCut::Normal,
+        CommitFlushCut::BeforeAcknowledgement,
+        CommitFlushCut::RejectedCleanup,
+        CommitFlushCut::UnknownResult,
+    ] {
+        for mode in [TraceMode::Snapshot, TraceMode::Accumulator] {
+            run_commit_flush_segment_scope(cut, mode).await;
+        }
+    }
+}

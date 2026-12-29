@@ -37,7 +37,7 @@
       ],
       "domains": [
         "drafter",
-        "drafter_controlled_v2"
+        "drafter_controlled_v3"
       ],
       "state": "runtime_planned"
     },
@@ -58,7 +58,7 @@
       ],
       "domains": [
         "drafter",
-        "drafter_controlled_v2"
+        "drafter_controlled_v3"
       ],
       "state": "runtime_planned"
     },
@@ -119,7 +119,7 @@
       ],
       "domains": [
         "drafter",
-        "drafter_controlled_v2"
+        "drafter_controlled_v3"
       ],
       "state": "runtime_planned"
     },
@@ -201,7 +201,7 @@
         "terminal error"
       ],
       "domains": [
-        "drafter_controlled_v2"
+        "drafter_controlled_v3"
       ],
       "state": "runtime_planned"
     },
@@ -706,7 +706,7 @@
       "transition_mode": "categorical_sequence",
       "witness_sha256": "c989eb0e663b4b075c34da5c08b358c9638878754daf0de8d1ec241a2ce2695a"
     },
-    "drafter_controlled_v2": {
+    "drafter_controlled_v3": {
       "assumption": "bounded independent projection only; model/runtime refinement, external premises and mutation admission remain separate",
       "axes": {},
       "axis_order": null,
@@ -725,11 +725,27 @@
         "package": "telorite",
         "state": "implemented",
         "target": "drafter_state_oracle",
-        "test": "drafter_controlled_preview::independent_drafter_preview_refresh_controlled_classes_v2"
+        "test": "drafter_controlled_preview::independent_drafter_preview_refresh_controlled_classes_v3"
       },
       "oracle_kind": "independent_public_contract",
-      "oracle_sha256": "618ca5f341ed77d9614f53ab119825a5f39a519241e0d98133bc28861ce26616",
+      "oracle_sha256": "8e9879aa5e73a69e6300e9ae331468eb59958bd6761aa0be6b0e7f57970ac643",
       "required_adjacent": [
+        [
+          "cut",
+          "flush",
+          "projected",
+          "cut",
+          "grant",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "flush",
+          "projected",
+          "cut",
+          "preview_admission_refusal",
+          "projected"
+        ],
         [
           "cut",
           "flush",
@@ -740,18 +756,18 @@
         ],
         [
           "cut",
-          "flush",
-          "unprojected",
-          "cut",
-          "preview_admission_refusal",
-          "projected"
-        ],
-        [
-          "cut",
           "grant",
           "unprojected",
           "cut",
           "start",
+          "projected"
+        ],
+        [
+          "cut",
+          "push:A",
+          "unprojected",
+          "cut",
+          "flush",
           "projected"
         ],
         [
@@ -792,6 +808,14 @@
           "unprojected",
           "cut",
           "reply_timeout",
+          "projected"
+        ],
+        [
+          "cut",
+          "push:B",
+          "unprojected",
+          "cut",
+          "flush",
           "projected"
         ],
         [
@@ -975,6 +999,11 @@
         [
           "cut",
           "flush",
+          "projected"
+        ],
+        [
+          "cut",
+          "flush",
           "unprojected"
         ],
         [
@@ -1053,9 +1082,9 @@
           "unprojected"
         ]
       ],
-      "scope": "bounded controlled preview/refresh public projection: 5 result-only barriers, 3 actual local refusals; 4 recovery suffixes pending",
+      "scope": "bounded controlled preview/refresh public projection: 5 result-only barriers, 3 actual local refusals, 2 earlier actual FlushStart witnesses; 4 recovery suffixes and late-admission typed result pending",
       "transition_mode": "categorical_sequence",
-      "witness_sha256": "83c8b8f0086496c61b3998aceaa5944111973959552f5d6610a180f08303bf93"
+      "witness_sha256": "866605fc701ed368511f812c55184131f98103151e8f84d401cf166d74f46001"
     },
     "outbox": {
       "assumption": "owner review required: finite completed workload with timely clock/actor sampling, valid synthetic receipt and actual cooperative future; no guarantee external autonomous work can be revoked.",

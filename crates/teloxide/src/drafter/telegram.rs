@@ -30,7 +30,7 @@ use super::{
     DrafterTerminalOutcome, InProcessRateLimiter, PreviewAck, PreviewOutcome, ReplacePreview,
 };
 
-fn classify_request_error(
+pub(super) fn classify_request_error(
     operation: DrafterOperation,
     error: &DrafterRequestError,
 ) -> DrafterErrorDisposition {

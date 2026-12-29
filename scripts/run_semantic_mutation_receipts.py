@@ -355,6 +355,21 @@ def produce(repo,candidate,manifest_path,output,scratch_parent,limits,scope="loc
             guard=Guard([work,output],limits["ram"],limits["disk"],limits["swap"],limits["total"])
             clean={"head_sha":candidate,"status":[],"diff_sha256":V.EMPTY}
             check_source(clone,env,clean,[])
+            # Fail fast on stale reviewed patch registration before any build.
+            # The normal per-phase source checks below remain mandatory.
+            for cid,c in cases.items():
+                patch=patches[cid]
+                mutated={"head_sha":candidate,"status":[" M "+x for x in c["paths"]],"diff_sha256":c["patch_sha256"]}
+                try:
+                    check_source(clone,env,clean,[])
+                    git(clone,"apply","--check","-",input=patch,env=env)
+                    git(clone,"apply","-",input=patch,env=env)
+                    check_source(clone,env,mutated,c["paths"])
+                    git(clone,"apply","--reverse","--check","-",input=patch,env=env)
+                    git(clone,"apply","--reverse","-",input=patch,env=env)
+                    check_source(clone,env,clean,[])
+                except Exception as exc:
+                    raise RuntimeError(f"reviewed patch preflight {cid}: {exc}") from exc
             latest={};seen=False
             for cid,c in cases.items():
                 receipt={"id":cid,"phases":[]};bundle["cases"].append(receipt)

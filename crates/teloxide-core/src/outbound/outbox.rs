@@ -816,6 +816,7 @@ where
             Err(
                 OutboundAcquireError::QueueFull
                 | OutboundAcquireError::Closed
+                | OutboundAcquireError::IdentityExhausted
                 | OutboundAcquireError::ForeignLane,
             ) => {
                 return self

@@ -1,7 +1,7 @@
 //! Rolling-window accounting primitives for the deterministic scheduler.
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     time::{Duration, Instant},
 };
 
@@ -108,6 +108,11 @@ impl RollingWindow {
 /// A set of windows a request must pass all at once.
 pub(super) struct WindowSet {
     windows: Vec<RollingWindow>,
+    // At most one canonical detached copy of a previously debited event,
+    // regardless of configuration churn. These debits do not gate inactive windows;
+    // they are eligible to be carried back into a new active window only
+    // until the prior applicable longest window naturally expires.
+    retained: BTreeMap<WindowEvent, Instant>,
 }
 
 impl WindowSet {
@@ -119,6 +124,7 @@ impl WindowSet {
                 .copied()
                 .map(RollingWindow::new)
                 .collect(),
+            retained: BTreeMap::new(),
         }
     }
 
@@ -133,6 +139,7 @@ impl WindowSet {
                 .map(|limit| WindowLimit::new(limit.capacity, limit.window))
                 .map(RollingWindow::new)
                 .collect(),
+            retained: BTreeMap::new(),
         }
     }
 
@@ -151,11 +158,30 @@ impl WindowSet {
         for window in &mut self.windows {
             refunded |= window.refund(now, job, weight);
         }
+        // A no-request completion during a window's absence must remove
+        // its exact former debit too. Only an ACTIVE refund changes
+        // admission deadlines, so retained-only removal does not rearm.
+        self.retained.retain(|&(_, debited, owner), until| {
+            *until > now && !(owner == Some(job) && debited == weight)
+        });
         refunded
     }
 
+    pub(super) fn prune_retained(&mut self, now: Instant) {
+        self.retained.retain(|_, until| *until > now);
+    }
+
+    pub(super) fn next_retained_expiry(&self) -> Option<Instant> {
+        self.retained.values().copied().min()
+    }
+
+    pub(super) fn has_active_windows(&self) -> bool {
+        !self.windows.is_empty()
+    }
+
     pub(super) fn is_idle(&mut self, now: Instant) -> bool {
-        self.windows.iter_mut().all(|window| window.is_idle(now))
+        self.prune_retained(now);
+        self.windows.iter_mut().all(|window| window.is_idle(now)) && self.retained.is_empty()
     }
 
     /// Earliest time this entire set can be idle without a refund.
@@ -173,54 +199,59 @@ impl WindowSet {
                 let (at, _, _) = window.history.back()?;
                 Some(super::saturating_add_instant(*at, window.window))
             })
+            .chain(self.retained.values().copied())
             .max()
     }
 
     pub(super) fn has_events(&self) -> bool {
-        self.windows.iter().any(|window| !window.history.is_empty())
+        self.windows.iter().any(|window| !window.history.is_empty()) || !self.retained.is_empty()
     }
 
     fn longest_window(&self) -> Option<&RollingWindow> {
         self.windows.iter().max_by_key(|window| window.window)
     }
 
-    /// Returns the longest-window ledger after pruning the old windows.
-    pub(super) fn collect_events(&mut self, now: Instant) -> Vec<WindowEvent> {
-        for window in &mut self.windows {
-            window.prune(now);
-        }
-        self.longest_window()
-            .map(|window| window.history.iter().copied().collect())
-            .unwrap_or_default()
-    }
-
-    /// Reads the per-chat ledger without pruning the other old windows, which
-    /// will be discarded. The policy is prospective: events that already
-    /// expired under the old longest window cannot constrain future grants,
-    /// even if the new limits include a longer window.
-    pub(super) fn read_current_events(&self, now: Instant) -> Vec<WindowEvent> {
-        self.longest_window()
-            .map(|window| {
-                let cutoff = now.checked_sub(window.window);
-                window
-                    .history
-                    .iter()
-                    .copied()
-                    .filter(|(at, _, _)| cutoff.is_none_or(|cutoff| *at > cutoff))
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    /// Carries a debited event over to every window of the set that still
-    /// covers it.
-    pub(super) fn insert_at(&mut self, now: Instant, at: Instant, weight: u32, job: Option<JobId>) {
-        for window in &mut self.windows {
-            match now.checked_sub(window.window) {
-                Some(cutoff) if at <= cutoff => continue, // already expired
-                _ => window.insert(at, weight, job),
+    /// Rebuild the active limits while retaining each earlier debit no
+    /// longer than the old applicable horizon. Every active window used
+    /// to carry the same stream, so the longest live ledger is sufficient.
+    ///
+    /// The event key includes the original JobId (all runtime debits carry
+    /// one); a repeated rebuild cannot duplicate an event. Retained history
+    /// has no admission effect while no matching window is configured.
+    /// No grants made with an empty set are retroactively tracked.
+    pub(super) fn reconfigure(&mut self, mut next: Self, now: Instant) {
+        self.prune_retained(now);
+        if let Some(window) = self.longest_window() {
+            let duration = window.window;
+            for &event in &window.history {
+                let until = super::saturating_add_instant(event.0, duration);
+                if until > now {
+                    next.retained.insert(event, until);
+                }
             }
         }
+        // Merge retained and live-old active ledger exactly once. A
+        // duration change stays prospective: a debit which expired under
+        // every old applicable horizon can never be resurrected.
+        for (event, until) in std::mem::take(&mut self.retained) {
+            next.retained.entry(event).and_modify(|old| *old = (*old).max(until)).or_insert(until);
+        }
+        // BTreeMap sorts by original grant timestamp so each active
+        // rolling ledger preserves its chronological pruning order.
+        for &(at, weight, job) in next.retained.keys() {
+            for window in &mut next.windows {
+                if now.checked_sub(window.window).is_none_or(|cutoff| at > cutoff) {
+                    window.insert(at, weight, job);
+                }
+            }
+        }
+        // A debit wholly covered by the new active longest window no
+        // longer needs a detached copy or a separate cleanup wake.
+        let longest = next.longest_window().map(|window| window.window);
+        next.retained.retain(|(at, _, _), until| {
+            longest.is_none_or(|duration| super::saturating_add_instant(*at, duration) < *until)
+        });
+        *self = next;
     }
 
     /// The earliest moment the whole set admits `weight`: every window must

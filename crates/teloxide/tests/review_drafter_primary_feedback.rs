@@ -62,12 +62,16 @@ struct SyntheticBackend {
     context: Option<DrafterRequestContext>,
     primary_calls: Arc<AtomicUsize>,
     actual_requests: Arc<AtomicUsize>,
+    delivery: DeliveryCertainty,
+    succeed_after_rate_limit: bool,
+    cleanup_calls: Arc<AtomicUsize>,
 }
 
 impl SyntheticBackend {
     async fn operation(&mut self, class: DrafterRequestClass) -> Result<(), DrafterRequestError> {
         let attempt = self.primary_calls.fetch_add(1, Ordering::Relaxed);
-        let refused = self.path != Path::Refresh || attempt != 0;
+        let refused = (self.path != Path::Refresh || attempt != 0)
+            && !(self.succeed_after_rate_limit && attempt > 0);
         let result =
             if refused { Err(RequestError::RetryAfter(Seconds::from_seconds(1))) } else { Ok(()) };
         if self.profile == BackendProfile::ContextUnused {
@@ -136,6 +140,7 @@ impl DrafterBackend for SyntheticBackend {
     }
 
     async fn abort(&mut self) -> Result<(), Self::Error> {
+        self.cleanup_calls.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 
@@ -146,7 +151,7 @@ impl DrafterBackend for SyntheticBackend {
                 delay: DELAY,
                 scope: DrafterRateLimitScope::Global,
             },
-            delivery: DeliveryCertainty::Rejected,
+            delivery: self.delivery,
         }
     }
 }
@@ -226,6 +231,9 @@ async fn primary_case(
         context: None,
         primary_calls: calls.clone(),
         actual_requests: requests.clone(),
+        delivery: DeliveryCertainty::Rejected,
+        succeed_after_rate_limit: false,
+        cleanup_calls: Arc::new(AtomicUsize::new(0)),
     };
     let limiter = SyntheticLimiter {
         profile: limiter_profile,
@@ -1358,5 +1366,286 @@ async fn finish_retry_reclassifies_first_request_and_uses_matching_class_windows
     use DrafterRequestClass::{Mutation, Send};
     for classes in [[Mutation, Send], [Send, Mutation], [Mutation, Mutation], [Send, Send]] {
         retry_class_case(Path::Finish, classes).await;
+    }
+}
+
+// Retry classification and external delivery certainty are independent axes.
+// The fake callbacks below are local operation boundaries, not remote
+// requests: a NotAttempted row may run local validation in that callback.
+// An Unknown result must never authorize another terminal operation merely
+// because its accompanying class supplies rate-limit feedback.
+async fn terminal_rate_limit_certainty_matrix(path: Path) {
+    for (backend_profile, limiter_profile) in [
+        (BackendProfile::Legacy, LimiterProfile::Local),
+        (BackendProfile::Legacy, LimiterProfile::QueueOwned),
+        (BackendProfile::ContextExecuted, LimiterProfile::QueueOwned),
+    ] {
+        for delivery in [
+            DeliveryCertainty::NotAttempted,
+            DeliveryCertainty::Rejected,
+            DeliveryCertainty::Unknown,
+        ] {
+            for (budget, succeed_after_rate_limit) in [(0, false), (1, false), (1, true)] {
+                let (sender, events) = std::sync::mpsc::channel();
+                let queue = queue().with_observer(Arc::new(CompletionObserver(sender)));
+                let _ = queue.handle().snapshot().await.unwrap();
+                let calls = Arc::new(AtomicUsize::new(0));
+                let requests = Arc::new(AtomicUsize::new(0));
+                let cleanup_calls = Arc::new(AtomicUsize::new(0));
+                let direct = Arc::new(Mutex::new(Vec::new()));
+                let metrics = Arc::new(DrafterMetricsCollector::default());
+                let backend = SyntheticBackend {
+                    path,
+                    profile: backend_profile,
+                    context: None,
+                    primary_calls: calls.clone(),
+                    actual_requests: requests.clone(),
+                    delivery,
+                    succeed_after_rate_limit,
+                    cleanup_calls: cleanup_calls.clone(),
+                };
+                let limiter = SyntheticLimiter {
+                    profile: limiter_profile,
+                    local: InProcessRateLimiter::new(Duration::ZERO, Duration::ZERO),
+                    outbound: DrafterOutboundLimiter::new(queue.clone()),
+                    direct_feedback: direct.clone(),
+                };
+                let (mut owner, _sink) = Drafter::snapshots_with_observer(
+                    backend,
+                    limiter,
+                    DraftConfig {
+                        terminal_retry_budget: budget,
+                        terminal_timeout: Duration::from_secs(5),
+                        request_timeout: Duration::from_millis(40),
+                        ..DraftConfig::default()
+                    },
+                    metrics.clone(),
+                )
+                .unwrap();
+                // Literal independent expected table: safe explicit refusal
+                // permits retry when budget>0; unknown delivery never does.
+                let can_retry = match delivery {
+                    DeliveryCertainty::NotAttempted | DeliveryCertainty::Rejected => budget > 0,
+                    DeliveryCertainty::Unknown => false,
+                };
+                let success = can_retry && succeed_after_rate_limit;
+                let expected_attempts = if can_retry { 2 } else { 1 };
+                let expected_feedback = if success { 1 } else { expected_attempts };
+                let result = match path {
+                    Path::Commit => {
+                        let outcome = timeout(
+                            Duration::from_secs(6),
+                            owner.commit_segment("synthetic".to_owned()),
+                        )
+                        .await
+                        .expect("bounded synthetic commit result");
+                        match outcome {
+                            Ok(output) if output == "synthetic" => true,
+                            Err(DraftCommitError::Backend {
+                                class: DrafterErrorClass::RetryAfter { delay, scope },
+                                delivery: actual,
+                                ..
+                            }) => {
+                                assert_eq!(
+                                    (actual, delay, scope),
+                                    (delivery, DELAY, DrafterRateLimitScope::Global)
+                                );
+                                false
+                            }
+                            other => panic!("unexpected typed commit outcome: {other:?}"),
+                        }
+                    }
+                    Path::Finish => {
+                        let outcome =
+                            timeout(Duration::from_secs(6), owner.finish("synthetic".to_owned()))
+                                .await
+                                .expect("bounded synthetic finish result");
+                        match outcome {
+                            Ok(output) if output == "synthetic" => true,
+                            Err(DraftFinishError::Backend {
+                                class: DrafterErrorClass::RetryAfter { delay, scope },
+                                delivery: actual,
+                                ..
+                            }) => {
+                                assert_eq!(
+                                    (actual, delay, scope),
+                                    (delivery, DELAY, DrafterRateLimitScope::Global)
+                                );
+                                false
+                            }
+                            other => panic!("unexpected typed finish outcome: {other:?}"),
+                        }
+                    }
+                    _ => unreachable!("terminal-only matrix"),
+                };
+                assert_eq!(
+                    calls.load(Ordering::SeqCst),
+                    expected_attempts,
+                    "terminal RetryAfter certainty must gate repeated operation; {path:?} \
+                     {delivery:?} {backend_profile:?} {limiter_profile:?} budget={budget}"
+                );
+                assert_eq!(requests.load(Ordering::SeqCst), expected_attempts);
+                assert_eq!(result, success, "terminal delivery result certainty");
+                // Keep established failed-terminal cleanup behavior. Never
+                // clean up a potentially applied ambiguous terminal delivery.
+                assert_eq!(
+                    cleanup_calls.load(Ordering::SeqCst),
+                    usize::from(!success && delivery != DeliveryCertainty::Unknown),
+                    "terminal cleanup requires confirmed no effect"
+                );
+                assert_eq!(metrics.snapshot().rate_limit_count, expected_feedback as u64);
+                let direct = direct.lock().unwrap().clone();
+                let snapshot = queue.handle().snapshot().await.unwrap();
+                assert_eq!((snapshot.pending, snapshot.in_flight), (0, 0));
+                let completions = completions(&queue, events).await;
+                if limiter_profile == LimiterProfile::Local {
+                    assert_eq!(
+                        direct,
+                        vec![(DrafterRateLimitScope::Global, DELAY); expected_feedback]
+                    );
+                    assert!(completions.is_empty());
+                } else {
+                    assert!(direct.is_empty(), "owned receipt must not double-apply feedback");
+                    let mut expected = vec![retry_completion(); expected_feedback];
+                    if success {
+                        expected.push(OutboundCompletion::Success);
+                    }
+                    assert_eq!(completions, expected, "one actual queue completion per callback");
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn commit_retry_after_requires_known_delivery_certainty() {
+    terminal_rate_limit_certainty_matrix(Path::Commit).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn finish_retry_after_requires_known_delivery_certainty() {
+    terminal_rate_limit_certainty_matrix(Path::Finish).await;
+}
+
+// The same independent rate-limit/certainty distinction applies to both
+// changed-preview and watchdog-refresh retries. This is a separate proposed
+// behavioral extension; do not broaden explicitly retry-safe transient edits.
+#[tokio::test(start_paused = true)]
+async fn preview_and_refresh_retry_after_require_known_delivery_certainty() {
+    for path in [Path::Preview, Path::Refresh] {
+        for (backend_profile, limiter_profile) in [
+            (BackendProfile::Legacy, LimiterProfile::Local),
+            (BackendProfile::Legacy, LimiterProfile::QueueOwned),
+            (BackendProfile::ContextExecuted, LimiterProfile::QueueOwned),
+        ] {
+            for delivery in [
+                DeliveryCertainty::NotAttempted,
+                DeliveryCertainty::Rejected,
+                DeliveryCertainty::Unknown,
+            ] {
+                let (sender, events) = std::sync::mpsc::channel();
+                let queue = queue().with_observer(Arc::new(CompletionObserver(sender)));
+                let _ = queue.handle().snapshot().await.unwrap();
+                let calls = Arc::new(AtomicUsize::new(0));
+                let requests = Arc::new(AtomicUsize::new(0));
+                let cleanup_calls = Arc::new(AtomicUsize::new(0));
+                let direct = Arc::new(Mutex::new(Vec::new()));
+                let metrics = Arc::new(DrafterMetricsCollector::default());
+                let backend = SyntheticBackend {
+                    path,
+                    profile: backend_profile,
+                    context: None,
+                    primary_calls: calls.clone(),
+                    actual_requests: requests.clone(),
+                    delivery,
+                    succeed_after_rate_limit: false,
+                    cleanup_calls: cleanup_calls.clone(),
+                };
+                let limiter = SyntheticLimiter {
+                    profile: limiter_profile,
+                    local: InProcessRateLimiter::new(Duration::ZERO, Duration::ZERO),
+                    outbound: DrafterOutboundLimiter::new(queue.clone()),
+                    direct_feedback: direct.clone(),
+                };
+                let (owner, sink) = Drafter::snapshots_with_observer(
+                    backend,
+                    limiter,
+                    DraftConfig {
+                        min_update_interval: Duration::from_millis(1),
+                        coalesce_window: Duration::from_millis(1),
+                        refresh_interval: Duration::from_millis(80),
+                        request_timeout: Duration::from_millis(40),
+                        max_consecutive_preview_failures: Some(2),
+                        ..DraftConfig::default()
+                    },
+                    metrics.clone(),
+                )
+                .unwrap();
+                sink.push("synthetic".to_owned()).unwrap();
+                let expected_failures = match delivery {
+                    DeliveryCertainty::Unknown => 1,
+                    DeliveryCertainty::NotAttempted | DeliveryCertainty::Rejected => 2,
+                };
+                if path == Path::Refresh {
+                    owner.flush().await.unwrap();
+                    timeout(Duration::from_secs(3), async {
+                        while metrics.snapshot().rate_limit_count < expected_failures as u64 {
+                            tokio::time::sleep(Duration::from_millis(1)).await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                } else {
+                    assert!(matches!(
+                        timeout(Duration::from_secs(3), owner.flush()).await.unwrap(),
+                        Err(DraftFlushError::PreviewDisabled)
+                    ));
+                }
+                // Give any unintended later preview/refresh an actual timer
+                // opportunity, without creating a new dirty revision.
+                tokio::time::advance(Duration::from_secs(2)).await;
+                for _ in 0..256 {
+                    tokio::task::yield_now().await;
+                }
+                let expected_attempts = expected_failures + usize::from(path == Path::Refresh);
+                assert_eq!(
+                    calls.load(Ordering::SeqCst),
+                    expected_attempts,
+                    "RetryAfter certainty must gate repeated preview; {path:?} {delivery:?} \
+                     {backend_profile:?} {limiter_profile:?}"
+                );
+                assert_eq!(requests.load(Ordering::SeqCst), expected_attempts);
+                assert_eq!(cleanup_calls.load(Ordering::SeqCst), 0);
+                assert_eq!(metrics.snapshot().rate_limit_count, expected_failures as u64);
+                let error_metrics = metrics.error_snapshot();
+                assert_eq!(error_metrics.retry_after_errors, expected_failures as u64);
+                let observed_certainty = match delivery {
+                    DeliveryCertainty::NotAttempted => error_metrics.not_attempted_errors,
+                    DeliveryCertainty::Rejected => error_metrics.rejected_errors,
+                    DeliveryCertainty::Unknown => error_metrics.unknown_delivery_errors,
+                };
+                assert_eq!(observed_certainty, expected_failures as u64);
+                let snapshot = queue.handle().snapshot().await.unwrap();
+                assert_eq!((snapshot.pending, snapshot.in_flight), (0, 0));
+                let direct = direct.lock().unwrap().clone();
+                let actual = completions(&queue, events).await;
+                if limiter_profile == LimiterProfile::Local {
+                    assert_eq!(
+                        direct,
+                        vec![(DrafterRateLimitScope::Global, DELAY); expected_failures]
+                    );
+                    assert!(actual.is_empty());
+                } else {
+                    assert!(direct.is_empty());
+                    let mut expected = Vec::new();
+                    if path == Path::Refresh {
+                        expected.push(OutboundCompletion::Success);
+                    }
+                    expected.extend(std::iter::repeat_n(retry_completion(), expected_failures));
+                    assert_eq!(actual, expected);
+                }
+                drop(owner);
+            }
+        }
     }
 }

@@ -54,13 +54,29 @@ inductive drafter_confirmation_policy.Confirmation where
 | PayloadOnly : drafter_confirmation_policy.Confirmation
 | WithOutput : drafter_confirmation_policy.Confirmation
 
+/-- [teloxide_utf16_verification::drafter_confirmation_policy::FlushScopeDecision]
+    Source: 'src/drafter_confirmation_policy.rs', lines 12:0-16:1 -/
+@[discriminant isize]
+inductive drafter_confirmation_policy.FlushScopeDecision where
+| Retired : drafter_confirmation_policy.FlushScopeDecision
+| Waiting : drafter_confirmation_policy.FlushScopeDecision
+| Confirmed : drafter_confirmation_policy.FlushScopeDecision
+
 /-- [teloxide_utf16_verification::drafter_confirmation_policy::AbortDeleteTransition]
-    Source: 'src/drafter_confirmation_policy.rs', lines 31:0-35:1 -/
+    Source: 'src/drafter_confirmation_policy.rs', lines 53:0-57:1 -/
 @[discriminant isize]
 inductive drafter_confirmation_policy.AbortDeleteTransition where
 | ClearAddressAndReceipt : drafter_confirmation_policy.AbortDeleteTransition
 | RestorePrevious : drafter_confirmation_policy.AbortDeleteTransition
 | InvalidateConfirmation : drafter_confirmation_policy.AbortDeleteTransition
+
+/-- [teloxide_utf16_verification::drafter_confirmation_policy::RateLimitRetryDecision]
+    Source: 'src/drafter_confirmation_policy.rs', lines 83:0-87:1 -/
+@[discriminant isize]
+inductive drafter_confirmation_policy.RateLimitRetryDecision where
+| Uncertain : drafter_confirmation_policy.RateLimitRetryDecision
+| Exhausted : drafter_confirmation_policy.RateLimitRetryDecision
+| Retry : drafter_confirmation_policy.RateLimitRetryDecision
 
 /-- [teloxide_utf16_verification::drafter_preview_address_policy::PreviewAddress]
     Source: 'src/drafter_preview_address_policy.rs', lines 3:0-7:1 -/

@@ -92,6 +92,7 @@ enum Action {
     Push { payload: String },
     BeginFlush { caller: u64 },
     WaitGrantEntry { op: String },
+    WaitFlushAdmission { caller: u64, revision_from_push: String, segment_from: String },
     ReleaseGrant { result: GrantReply, error: Option<String> },
     WaitGrantRefusal { op: String, error: String },
     WaitBackendEntry { op: String, payload: String },
@@ -324,12 +325,16 @@ impl DrafterBackend for ControlledBackend {
 struct ControlledObserver {
     existing: RecordingObserver,
     metrics: DrafterMetricsCollector,
+    flush_admission: Notify,
 }
 
 impl DrafterObserver for ControlledObserver {
     fn record(&self, event: DrafterEvent) {
         self.existing.record(event);
         self.metrics.record(event);
+        if event.kind == DrafterEventKind::FlushStart {
+            self.flush_admission.notify_one();
+        }
     }
 
     fn record_error(&self, error: DrafterErrorEvent) {
@@ -436,6 +441,8 @@ enum FlushState {
 
 struct Caller {
     target: DraftRevision,
+    target_payload: Option<String>,
+    begin_event_cursor: usize,
     state: FlushState,
     observed_gate: bool,
 }
@@ -446,6 +453,50 @@ async fn poll_caller(caller: &mut Caller) {
             caller.state = FlushState::Ready(result);
         }
     }
+}
+
+/// Wait for real worker admission (FlushStart), not just command enqueue
+/// or presence of an unrelated held limiter gate. A wall watchdog bounds
+/// a broken observer without advancing the paused Tokio clock. The
+/// watchdog is never the successful synchronization signal.
+async fn wait_actual_flush_admission(observer: &ControlledObserver, caller: &Caller) {
+    let origin = tokio::time::Instant::now();
+    let (watchdog, mut expired) = oneshot::channel::<()>();
+    let (cancel, done) = wall_mpsc::channel::<()>();
+    let guard = std::thread::spawn(move || {
+        if matches!(done.recv_timeout(WALL_WAIT), Err(wall_mpsc::RecvTimeoutError::Timeout)) {
+            let _ = watchdog.send(());
+        }
+    });
+    let event = loop {
+        let notified = observer.flush_admission.notified();
+        tokio::pin!(notified);
+        let events = clone_events(&observer.existing);
+        let spawn =
+            events.iter().find(|e| e.kind == DrafterEventKind::Spawn).expect("actual Spawn event");
+        let matches = events[caller.begin_event_cursor..]
+            .iter()
+            .filter(|event| {
+                event.kind == DrafterEventKind::FlushStart
+                    && event.revision == Some(caller.target)
+                    && event.segment == spawn.segment
+                    && event.instance_id == spawn.instance_id
+            })
+            .collect::<Vec<_>>();
+        assert!(matches.len() <= 1, "ambiguous worker admission witness");
+        if let Some(event) = matches.first() {
+            break **event;
+        }
+        tokio::select! {
+            biased;
+            _ = &mut notified => {},
+            _ = &mut expired => panic!("no actual FlushStart for captured revision before wall watchdog"),
+        }
+    };
+    let _ = cancel.send(());
+    guard.join().expect("wall watchdog consumer");
+    assert_eq!(event.revision, Some(caller.target));
+    assert_eq!(tokio::time::Instant::now(), origin, "admission wait advanced virtual clock");
 }
 
 async fn recv_control<T>(rx: &mut mpsc::UnboundedReceiver<T>, label: &str) -> Option<T> {
@@ -552,7 +603,9 @@ fn completion_label(completion: &OutboundCompletion, timeout: bool) -> &'static 
 async fn execute_trace(row: &Trace) -> Vec<Value> {
     assert!(matches!(
         row.schema.as_str(),
-        "drafter-controlled-mock-v1" | "drafter-controlled-preview-v2"
+        "drafter-controlled-mock-v1"
+            | "drafter-controlled-preview-v2"
+            | "drafter-controlled-preview-v3"
     ));
     assert_eq!(row.adapter, "generic_controlled");
     assert_eq!(row.config.mode, "edit");
@@ -608,6 +661,7 @@ async fn execute_trace(row: &Trace) -> Vec<Value> {
     let owner: Arc<Owner> = Arc::new(owner);
     let mut callers = BTreeMap::new();
     let mut desired_revision = DraftRevision::default();
+    let mut desired_payload = None;
     let mut pending_grant: Option<GrantGate> = None;
     let mut pending_backend: Option<BackendGate> = None;
     let mut actual_in_flight = false;
@@ -621,11 +675,13 @@ async fn execute_trace(row: &Trace) -> Vec<Value> {
     for (index, step) in row.steps.iter().enumerate() {
         let id = &row.trace_id;
         assert!(!step.actions.is_empty() && step.actions.len() <= 4);
+        let mut admission_projection = Vec::new();
         for action in &step.actions {
             match action {
                 Action::Push { payload } => {
                     assert!(matches!(payload.as_str(), "A" | "B"), "synthetic payload only");
                     desired_revision = sink.update(payload.clone()).unwrap();
+                    desired_payload = Some(payload.clone());
                     matching_checks.store(0, Ordering::SeqCst);
                 }
                 Action::BeginFlush { caller } => {
@@ -633,6 +689,8 @@ async fn execute_trace(row: &Trace) -> Vec<Value> {
                     let future = Box::pin(async move { owner.flush().await });
                     let mut state = Caller {
                         target: desired_revision,
+                        target_payload: desired_payload.clone(),
+                        begin_event_cursor: clone_events(&observer.existing).len(),
                         state: FlushState::Pending(future),
                         observed_gate: false,
                     };
@@ -660,6 +718,26 @@ async fn execute_trace(row: &Trace) -> Vec<Value> {
                         }
                     }
                     pending_grant = Some(gate);
+                }
+                Action::WaitFlushAdmission { caller, revision_from_push, segment_from } => {
+                    let state = callers.get(caller).expect("actual flush caller");
+                    assert!(matches!(state.state, FlushState::Pending(_)));
+                    assert!(pending_grant.is_some() && !actual_in_flight);
+                    assert_eq!(state.target_payload.as_deref(), Some(revision_from_push.as_str()));
+                    assert_eq!(segment_from, "spawn");
+                    // Each witness must identify exactly one actual caller's
+                    // captured revision in this modeled segment.
+                    assert_eq!(
+                        callers.values().filter(|other| other.target == state.target).count(),
+                        1,
+                        "same-revision caller witness would be ambiguous"
+                    );
+                    wait_actual_flush_admission(&observer, state).await;
+                    admission_projection.push(json!({
+                        "caller": caller,
+                        "revision_from_push": state.target_payload,
+                        "segment_from": "spawn"
+                    }));
                 }
                 Action::ReleaseGrant { result, error } => {
                     assert!(matches!(
@@ -815,6 +893,25 @@ async fn execute_trace(row: &Trace) -> Vec<Value> {
                 }
             }
         }
+        if step.expected.contains_key("flush_admission") {
+            assert_eq!(step.expected.len(), 1);
+            assert!(pending_grant.is_some() && !actual_in_flight);
+            assert_eq!(
+                journal.lock().unwrap().len(),
+                journal_cursor,
+                "{id} cut {index}: backend entry before held grant release"
+            );
+            let observed = json!({"flush_admission": admission_projection});
+            assert_eq!(
+                observed,
+                Value::Object(step.expected.clone()),
+                "{id} cut {index}: actual flush admission witness"
+            );
+            collected.push(observed);
+            // Do not drain any other journal at an admission-only cut.
+            continue;
+        }
+        assert!(admission_projection.is_empty(), "unprojected admission witness");
         if step.expected.is_empty() {
             collected.push(json!({}));
             continue;
@@ -976,15 +1073,15 @@ async fn execute_trace(row: &Trace) -> Vec<Value> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn independent_drafter_preview_refresh_controlled_classes_v2() {
+async fn independent_drafter_preview_refresh_controlled_classes_v3() {
     // Entire immutable generic fixture and independent subset inventory.
     // Do not filter by expected pass/fail, payload, outcome or skip profile.
-    let fixture = include_str!("../fixtures/cleanroom/drafter-controlled-preview-v2.jsonl");
+    let fixture = include_str!("../fixtures/cleanroom/drafter-controlled-preview-v3.jsonl");
     let plan: Value = serde_json::from_str(include_str!(
-        "../fixtures/cleanroom/drafter-controlled-preview-plan-v2.json"
+        "../fixtures/cleanroom/drafter-controlled-preview-plan-v3.json"
     ))
     .unwrap();
-    assert_eq!(plan["schema"], "drafter-preview-controlled-adapter-plan-v2");
+    assert_eq!(plan["schema"], "drafter-preview-controlled-adapter-plan-v3");
     assert_eq!(plan["selected_count"], 24);
     let supported: BTreeSet<&str> =
         plan["selected_ids"].as_array().unwrap().iter().map(|id| id.as_str().unwrap()).collect();
@@ -1002,6 +1099,7 @@ async fn independent_drafter_preview_refresh_controlled_classes_v2() {
         assert!(id
             .strip_prefix("DMK-")
             .or_else(|| id.strip_prefix("DMK2-"))
+            .or_else(|| id.strip_prefix("DMK3-"))
             .is_some_and(|tail| tail.len() == 20
                 && tail.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))));
         assert!(all_ids.insert(id.clone()), "duplicate frozen DMK ID");
@@ -1018,7 +1116,7 @@ async fn independent_drafter_preview_refresh_controlled_classes_v2() {
         // remains red, and only matching complete traces receive RAW marker.
         match AssertUnwindSafe(execute_trace(&row)).catch_unwind().await {
             Ok(actual) => println!(
-                "CLASS_TRACE_RAW\tdrafter_controlled_v2\t{}\t{}",
+                "CLASS_TRACE_RAW\tdrafter_controlled_v3\t{}\t{}",
                 row.trace_id,
                 serde_json::to_string(&actual).unwrap()
             ),

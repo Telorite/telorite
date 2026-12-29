@@ -350,6 +350,10 @@ def teloxide_utf16_verification.model_polling_admission_offset.obligation.refine
 def teloxide_utf16_verification.model_polling_admission_ack.obligation.refines : Prop :=
   ∀ phase admitted, teloxide_utf16_verification.model_polling_admission_ack phase admitted = ok (_root_.polling_admission_spec.ack_offset phase admitted)
 
+/-- `refines` of `crate::model_drafter_flush_scope`. -/
+def teloxide_utf16_verification.model_drafter_flush_scope.obligation.refines : Prop :=
+  ∀ same_segment target_delivered, teloxide_utf16_verification.model_drafter_flush_scope same_segment target_delivered = ok (_root_.drafter_confirmation_spec.flushScopeCode same_segment target_delivered)
+
 /-- `refines` of `crate::model_drafter_confirmation`. -/
 def teloxide_utf16_verification.model_drafter_confirmation.obligation.refines : Prop :=
   ∀ matching retained, teloxide_utf16_verification.model_drafter_confirmation matching retained = ok (_root_.drafter_confirmation_spec.routeCode matching retained)
@@ -361,6 +365,10 @@ def teloxide_utf16_verification.model_drafter_restore_on_rejection.obligation.re
 /-- `refines` of `crate::model_drafter_refresh_noop`. -/
 def teloxide_utf16_verification.model_drafter_refresh_noop.obligation.refines : Prop :=
   ∀ scheduling refresh, teloxide_utf16_verification.model_drafter_refresh_noop scheduling refresh = ok (_root_.drafter_confirmation_spec.mayCheckLocalPreviewNoop scheduling refresh)
+
+/-- `refines` of `crate::model_drafter_rate_limit_retry`. -/
+def teloxide_utf16_verification.model_drafter_rate_limit_retry.obligation.refines : Prop :=
+  ∀ definite_no_effect exhausted, teloxide_utf16_verification.model_drafter_rate_limit_retry definite_no_effect exhausted = ok (_root_.drafter_confirmation_spec.rateLimitRetryCode definite_no_effect exhausted)
 
 /-- `refines` of `crate::model_drafter_abort_delete`. -/
 def teloxide_utf16_verification.model_drafter_abort_delete.obligation.refines : Prop :=

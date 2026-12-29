@@ -491,7 +491,11 @@ impl OutboundQueueHandle {
 
     /// Replaces the rate windows. The command wakes the actor immediately,
     /// so newly admissible candidates are granted without waiting for the
-    /// next deadline.
+    /// next deadline. Previously debited, still-live history is retained
+    /// across temporary removal and re-addition; removed windows impose no
+    /// limit and do not charge grants while absent. Existing history is
+    /// carried prospectively into new overlapping durations until its
+    /// prior horizon, never resurrected after expiration.
     pub async fn set_limits(&self, limits: OutboundLimits) -> Result<(), OutboundSetLimitsError> {
         let (response, response_rx) = oneshot::channel();
         self.lifecycle
@@ -505,7 +509,8 @@ impl OutboundQueueHandle {
     }
 
     /// Replaces optional class-specific windows without changing ordinary
-    /// global or per-chat limits.
+    /// global or per-chat limits. The same still-live debit retention
+    /// policy as set_limits applies within each class/scope.
     pub async fn set_class_limits(
         &self,
         limits: OutboundClassLimits,
@@ -1201,6 +1206,10 @@ impl OutboundActor {
                         }
                         self.waiters
                             .insert(outcome.job, GrantWaiter { sender: granted, refund_unstarted });
+                    }
+                    Err(EnqueueError::IdentityExhausted) => {
+                        token_state.store(TOKEN_TERMINAL, Ordering::Release);
+                        let _ = response.send(Err(OutboundQueueError::IdentityExhausted));
                     }
                     Err(EnqueueError::QueueFull) => {
                         token_state.store(TOKEN_TERMINAL, Ordering::Release);
@@ -1969,6 +1978,32 @@ mod tests {
                 let _ = release.recv();
             }
         }
+    }
+
+    #[tokio::test]
+    async fn actor_reports_identity_exhaustion_and_drains_existing_permit() {
+        let (handle, mut actor) =
+            OutboundQueueHandle::new_with_class_limits(settings(), OutboundClassLimits::default())
+                .unwrap();
+        actor.scheduler.set_next_job_id_for_test(u64::MAX - 1);
+        let task = tokio::spawn(actor.run());
+        let last = handle.acquire(metadata(OutboundPriority::NORMAL)).await.unwrap();
+        let error = match handle.acquire(metadata(OutboundPriority::NORMAL)).await {
+            Err(error) => error,
+            Ok(_) => panic!("expected identity exhaustion, but acquire succeeded"),
+        };
+        assert_eq!(error, OutboundAcquireError::IdentityExhausted);
+        assert_eq!(handle.snapshot().await.unwrap().in_flight, 1);
+        last.complete_and_await(OutboundCompletion::Success).await;
+        assert_eq!(handle.snapshot().await.unwrap().in_flight, 0);
+        let error = match handle.acquire(metadata(OutboundPriority::NORMAL)).await {
+            Err(error) => error,
+            Ok(_) => panic!("expected identity exhaustion, but acquire succeeded"),
+        };
+        assert_eq!(error, OutboundAcquireError::IdentityExhausted);
+        assert_eq!(handle.snapshot().await.unwrap().pending, 0);
+        handle.shutdown();
+        tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap();
     }
 
     #[tokio::test]

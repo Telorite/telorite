@@ -75,13 +75,26 @@ public-contract breaks use minor releases.
   drop acknowledges the highest returned ID. Durable admission is unchanged.
 - A locally settled empty Drafter snapshot is not backend confirmation and
   does not reset consecutive backend failures.
+- Retry `RetryAfter` only when delivery is definitely not attempted or
+  rejected; an uncertain result is not retried as if no effect occurred.
+- Send a due Drafter maintenance refresh even while a dirty revision is
+  coalescing. A flush for a retired segment now returns the additive
+  `DraftFlushError::SegmentChanged` rather than confirming a different segment.
+- Distinguish cleanup callbacks that have actually started from follow-up
+  requests waiting for admission, retaining uncertainty from earlier requests.
+- Preserve unexpired rate-window debits across removal and re-addition,
+  without double-counting or resurrecting expired debits; exact refunds
+  remain possible. Reject exhausted outbound job identities before replacing
+  pending work instead of wrapping or aliasing tickets.
+- Once an expired reservation no longer protects a foreign-window owner,
+  reconsider eligible peers using current rank and original queue order.
 
 ### Tests
 
 - Add class-level independent contract and integration regressions for
   attribution, Unicode folding, scheduler scopes and Outbox lifecycle,
   webhook ownership, Drafter delivery, and ordinary/durable polling.
-- Require 173 frozen named regression scenarios and 42 additional named
+- Require 197 frozen named regression scenarios and 67 additional named
   async regressions across the native compiler lanes, including every facade
   limiter parity case; separately require native Storage V2 renewal tests.
   Generate 122 asynchronous trace identities and audit 44 independent Lean theorem reports;

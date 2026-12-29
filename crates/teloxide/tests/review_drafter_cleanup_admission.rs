@@ -787,3 +787,226 @@ async fn independent_terminal_cleanup_stage_classes() {
     assert_eq!(ids.len(), 85, "frozen cleanup witness count");
     assert_eq!(executed, if selected.is_some() { 1 } else { ids.len() });
 }
+
+// A synthetic two-request cleanup operation. Both requests go through the
+// real outbound context. The first is acknowledged, the second either waits
+// for admission or enters a pending callback. No external API or credentials.
+#[derive(Default)]
+struct TwoRequestCleanupJournal {
+    started: AtomicUsize,
+    confirmed: AtomicUsize,
+}
+
+struct TwoRequestCleanupBackend {
+    context: Option<DrafterRequestContext>,
+    journal: Arc<TwoRequestCleanupJournal>,
+}
+
+impl TwoRequestCleanupBackend {
+    async fn two_cleanup_requests(&mut self) -> Result<(), DrafterRequestError> {
+        let mut context = self.context.take().expect("actual cleanup context");
+        let journal = self.journal.clone();
+        context
+            .execute(DrafterRequestClass::Mutation, || async {
+                journal.started.fetch_add(1, Ordering::SeqCst);
+                journal.confirmed.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            })
+            .await?;
+        let journal = self.journal.clone();
+        let _result = context
+            .execute(DrafterRequestClass::Mutation, || async {
+                journal.started.fetch_add(1, Ordering::SeqCst);
+                pending::<Result<(), RequestError>>().await
+            })
+            .await;
+        // Pin the enclosing operation's timeout branch, independent of
+        // equal inner/outer deadline poll order. The real callback/permit
+        // journal still distinguishes the unresolved second request.
+        pending().await
+    }
+
+    async fn send(&mut self) -> Result<(), DrafterRequestError> {
+        self.context
+            .take()
+            .expect("actual primary context")
+            .execute(DrafterRequestClass::Send, || async { Ok(()) })
+            .await
+    }
+}
+
+impl DrafterBackend for TwoRequestCleanupBackend {
+    type Preview = String;
+    type Final = String;
+    type SegmentOutput = String;
+    type Output = String;
+    type Error = DrafterRequestError;
+
+    fn capabilities(&self) -> DrafterCapabilities {
+        DrafterCapabilities {
+            mode: DrafterMode::EditInPlace,
+            expires_without_refresh: false,
+            supports_draft_thinking: false,
+            supports_rich_preview: false,
+        }
+    }
+    fn supports_request_scheduler(&self) -> bool {
+        true
+    }
+    fn set_request_context(&mut self, context: Option<DrafterRequestContext>) {
+        self.context = context;
+    }
+    fn first_request_class(&self, operation: DrafterOperation) -> DrafterRequestClass {
+        if operation == DrafterOperation::Cleanup {
+            DrafterRequestClass::Mutation
+        } else {
+            DrafterRequestClass::Send
+        }
+    }
+    fn abort_request_possible(&self) -> bool {
+        true
+    }
+    fn cleanup_after_delivery_possible(&self) -> bool {
+        true
+    }
+    async fn update(&mut self, _: String) -> Result<PreviewAck, Self::Error> {
+        self.send().await?;
+        Ok(PreviewAck)
+    }
+    async fn commit_segment(&mut self, payload: &String) -> Result<String, Self::Error> {
+        self.send().await?;
+        Ok(payload.clone())
+    }
+    async fn finish(&mut self, payload: &String) -> Result<String, Self::Error> {
+        self.send().await?;
+        Ok(payload.clone())
+    }
+    async fn abort(&mut self) -> Result<(), Self::Error> {
+        self.two_cleanup_requests().await
+    }
+    async fn cleanup_after_delivery(&mut self) -> Result<(), Self::Error> {
+        self.two_cleanup_requests().await
+    }
+    fn classify_error(&self, _: DrafterOperation, _: &Self::Error) -> DrafterErrorDisposition {
+        panic!("synthetic second request cannot return a backend error to the worker")
+    }
+}
+
+async fn check_two_cleanup_timeout(explicit_abort: bool, second_started: bool) {
+    let queue = OutboundQueue::new_spawn(OutboundSettings {
+        limits: OutboundLimits { global: Vec::new(), chat: Vec::new() },
+        queue_capacity: 16,
+        aging: AgingPolicy { quantum: Duration::from_secs(1), max_boost: u8::MAX },
+    })
+    .unwrap();
+    queue
+        .handle()
+        .set_class_limits(OutboundClassLimits {
+            global: vec![OutboundClassWindowLimit::new(
+                OutboundClass::new(class::MESSAGE_MUTATION),
+                if second_started { 2 } else { 1 },
+                Duration::from_secs(60),
+            )],
+            chat: Vec::new(),
+        })
+        .await
+        .unwrap();
+    let journal = Arc::new(TwoRequestCleanupJournal::default());
+    let observer = Arc::new(Observer::default());
+    let (owner, sink) = Drafter::snapshots_with_observer(
+        TwoRequestCleanupBackend { context: None, journal: journal.clone() },
+        DrafterOutboundLimiter::new(queue.clone()),
+        DraftConfig {
+            request_timeout: Duration::from_millis(40),
+            terminal_timeout: Duration::from_secs(1),
+            ..DraftConfig::default()
+        },
+        observer.clone(),
+    )
+    .unwrap();
+    sink.push("preview".to_owned()).unwrap();
+    owner.flush().await.unwrap();
+    let (sender, events) = std::sync::mpsc::channel();
+    queue.handle().set_observer(Arc::new(CompletionObserver(sender)));
+    assert!(queue.handle().snapshot().await.is_some());
+    let mut terminal = Box::pin(async move {
+        if explicit_abort {
+            assert!(matches!(owner.abort().await, Err(DraftAbortError::RequestTimeout)));
+        } else {
+            assert_eq!(owner.finish("primary".to_owned()).await.unwrap(), "primary");
+        }
+    });
+    assert!(futures::poll!(&mut terminal).is_pending());
+    let mut reached = false;
+    let expected_counts = if second_started { (0, 1) } else { (1, 0) };
+    for _ in 0..256 {
+        let snapshot = queue.handle().snapshot().await.unwrap();
+        if journal.confirmed.load(Ordering::SeqCst) == 1
+            && journal.started.load(Ordering::SeqCst) == if second_started { 2 } else { 1 }
+            && (snapshot.pending, snapshot.in_flight) == expected_counts
+        {
+            reached = true;
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(reached, "second request did not reach actual pending/started queue cut");
+    tokio::time::advance(Duration::from_millis(41)).await;
+    terminal.await;
+    assert_eq!(journal.confirmed.load(Ordering::SeqCst), 1);
+    assert_eq!(journal.started.load(Ordering::SeqCst), if second_started { 2 } else { 1 });
+    let snapshot = queue.handle().snapshot().await.unwrap();
+    assert_eq!((snapshot.pending, snapshot.in_flight), (0, 0));
+    let outcomes = completions(&queue, events).await;
+    let successes = 1 + usize::from(!explicit_abort);
+    assert_eq!(outcomes.len(), successes + usize::from(second_started));
+    assert!(outcomes[..successes].iter().all(|v| *v == OutboundCompletion::Success));
+    let actual = observer.cleanup.lock().unwrap().clone();
+    assert_eq!(observer.metrics.snapshot().cleanup_failures, 1);
+    let mut expected = Vec::new();
+    if explicit_abort {
+        // Abort is the existing lifecycle prefix, before cleanup admission.
+        expected.push((DrafterEventKind::Abort, None));
+    }
+    if second_started {
+        assert!(matches!(
+            outcomes.last(),
+            Some(OutboundCompletion::Failed | OutboundCompletion::CancelledAfterGrant)
+        ));
+        let disposition = DrafterErrorDisposition {
+            class: DrafterErrorClass::Ambiguous,
+            delivery: DeliveryCertainty::Unknown,
+        };
+        expected.extend([
+            (DrafterEventKind::BackendTimeout, Some(disposition)),
+            (DrafterEventKind::CleanupError, Some(disposition)),
+        ]);
+    } else {
+        // The only started callback was acknowledged. No uncertain effect
+        // can be inferred from the queued second permit acquisition.
+        assert!(
+            !actual.iter().any(|(kind, disposition)| *kind == DrafterEventKind::BackendTimeout
+                || disposition.is_some_and(|d| d.delivery == DeliveryCertainty::Unknown)),
+            "never-started followup cleanup reported an unknown remote effect: {actual:?}"
+        );
+        expected.extend([
+            (DrafterEventKind::OperationDeadlineExceeded, None),
+            (DrafterEventKind::CleanupError, None),
+        ]);
+    }
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn multi_request_abort_timeout_distinguishes_followup_admission_from_started() {
+    for second_started in [false, true] {
+        check_two_cleanup_timeout(true, second_started).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn multi_request_success_cleanup_timeout_distinguishes_followup_admission_from_started() {
+    for second_started in [false, true] {
+        check_two_cleanup_timeout(false, second_started).await;
+    }
+}

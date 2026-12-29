@@ -209,7 +209,7 @@ struct InternalCoalesceKey {
 
 pub(super) mod policy;
 mod window;
-use window::{chat_window_applies, WindowEvent, WindowSet};
+use window::{chat_window_applies, WindowSet};
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum PenaltyKey {
@@ -562,6 +562,9 @@ pub(crate) struct SchedulerState {
     /// Lower bound on when any chat ledger can become idle. Refunds
     /// prune the touched ledger directly; limit changes reset the bound.
     next_chat_prune: Option<Instant>,
+    /// Earliest expiry of retired debit history, even when no work is
+    /// waiting. Active chat-window cleanup keeps its existing cadence.
+    next_retained_prune: Option<Instant>,
     class_global_windows: HashMap<super::types::OutboundClass, WindowSet>,
     class_chat_window_sets: HashMap<(OutboundChatKey, super::types::OutboundClass), WindowSet>,
     class_limits: OutboundClassLimits,
@@ -700,6 +703,7 @@ impl SchedulerState {
             global_windows,
             chat_window_sets: HashMap::new(),
             next_chat_prune: None,
+            next_retained_prune: None,
             class_global_windows,
             class_chat_window_sets: HashMap::new(),
             class_limits,
@@ -815,6 +819,11 @@ impl SchedulerState {
             });
         }
 
+        // Job identities are never reused: old timer nodes, permit
+        // completions and window debits may outlive their waiting entry.
+        // Fail before looking up or removing any latest-wins predecessor.
+        let next_job_id = self.next_job_id.checked_add(1).ok_or(EnqueueError::IdentityExhausted)?;
+
         let coalesce_key = match mode {
             OutboundEnqueueMode::Fifo => None,
             OutboundEnqueueMode::ReplacePending { user_key } => Some(InternalCoalesceKey {
@@ -877,7 +886,7 @@ impl SchedulerState {
         }
 
         let job = JobId(self.next_job_id);
-        self.next_job_id += 1;
+        self.next_job_id = next_job_id;
         // A replacement of a ready job keeps its scheduling age, so a hot
         // latest-wins slot cannot starve by resetting its own aging. A
         // delayed job restarts aging when it becomes ready (at promotion).
@@ -1675,9 +1684,31 @@ impl SchedulerState {
         now: Instant,
         promoted: &mut HashMap<WindowRef, (CandidateRef, JobId)>,
     ) {
-        if self.reservation_active(window.clone(), now)
-            || self.promoted_weight(window, promoted).is_some()
-        {
+        if self.reservation_active(window.clone(), now) {
+            return;
+        }
+        // At natural expiry the active owner's entitlement has ended.
+        // An exact owner parked behind another window cannot compete in
+        // this pass. Retire only that expired owner link, preserving its
+        // independent parked rank/age. The hold thereafter paces current
+        // ranked peers, including head changes caused by aging or cancellation.
+        let foreign_owner = self.reservations.get(window).and_then(|r| {
+            let owner = r.owner?;
+            let id = r.owner_job?;
+            let job = self.jobs.get(&id)?;
+            let foreign = job.parked_in.as_ref().is_some_and(|parked| parked != window);
+            (foreign
+                && job.reservation_owner.as_ref() == Some(window)
+                && self.reservation_identity(owner.reference()) == Some(owner))
+            .then_some(id)
+        });
+        if let Some(id) = foreign_owner {
+            let reservation = self.reservations.get_mut(window).expect("expired hold exists");
+            reservation.owner = None;
+            reservation.owner_job = None;
+            self.jobs.get_mut(&id).expect("live owner exists").reservation_owner = None;
+        }
+        if self.promoted_weight(window, promoted).is_some() {
             return;
         }
         promoted.remove(window);
@@ -2165,6 +2196,7 @@ impl SchedulerState {
             }
         }
         self.prune_expired_penalties(now);
+        self.prune_retained_history(now);
         self.prune_idle_chat_windows(now);
         grants
     }
@@ -2640,6 +2672,11 @@ impl SchedulerState {
         &self.class_limits
     }
 
+    #[cfg(test)]
+    pub(super) fn set_next_job_id_for_test(&mut self, next: u64) {
+        self.next_job_id = next;
+    }
+
     /// A point-in-time view of the queue state.
     pub(crate) fn snapshot(&self) -> OutboundSnapshot {
         OutboundSnapshot {
@@ -2696,33 +2733,20 @@ impl SchedulerState {
             }
         }
 
-        // Carry the debited history over to the new windows.
-        let global_events = self.global_windows.collect_events(now);
-        let chat_events: Vec<(OutboundChatKey, Vec<WindowEvent>)> = self
-            .chat_window_sets
-            .iter()
-            .map(|(chat, set)| (chat.clone(), set.read_current_events(now)))
-            .collect();
+        // Reconfigure in place so temporary removal cannot discard
+        // unexpired debits. Empty sets retain history without imposing a
+        // limit; no requests granted in their absence are charged to them.
         self.global_limits = limits.global;
-        self.global_windows = WindowSet::new(&self.global_limits, WindowChatKind::Any);
-        for (at, weight, job) in global_events {
-            self.global_windows.insert_at(now, at, weight, job);
-        }
+        self.global_windows
+            .reconfigure(WindowSet::new(&self.global_limits, WindowChatKind::Any), now);
         self.chat_limits = limits.chat;
-        self.chat_window_sets.clear();
+        let chat_limits = &self.chat_limits;
+        self.chat_window_sets.retain(|chat, set| {
+            set.reconfigure(WindowSet::new(chat_limits, chat.window_chat_kind()), now);
+            set.has_events()
+        });
         self.next_chat_prune = Some(now);
-        for (chat, events) in chat_events {
-            if events.is_empty() {
-                continue;
-            }
-            let mut set = WindowSet::new(&self.chat_limits, chat.window_chat_kind());
-            for (at, weight, job) in events {
-                set.insert_at(now, at, weight, job);
-            }
-            if set.has_events() {
-                self.chat_window_sets.insert(chat, set);
-            }
-        }
+        self.update_retained_prune();
 
         self.rearm_blocked_and_parked(now);
         Ok(())
@@ -2829,40 +2853,22 @@ impl SchedulerState {
             }
         }
 
-        let global_events: Vec<(OutboundClass, Vec<WindowEvent>)> = self
-            .class_global_windows
-            .iter_mut()
-            .map(|(class, set)| (*class, set.collect_events(now)))
-            .collect();
-        let chat_events: Vec<((OutboundChatKey, OutboundClass), Vec<WindowEvent>)> = self
-            .class_chat_window_sets
-            .iter_mut()
-            .map(|(key, set)| (key.clone(), set.collect_events(now)))
-            .collect();
-
         self.class_limits = limits.clone();
-        self.class_global_windows = class_window_sets(&limits.global);
-        for (class, events) in global_events {
-            if let Some(set) = self.class_global_windows.get_mut(&class) {
-                for (at, weight, job) in events {
-                    set.insert_at(now, at, weight, job);
-                }
+        let mut next = class_window_sets(&limits.global);
+        for (class, mut set) in std::mem::take(&mut self.class_global_windows) {
+            let active = next.remove(&class).unwrap_or_else(|| WindowSet::new_class(&[], class));
+            set.reconfigure(active, now);
+            if set.has_active_windows() || set.has_events() {
+                next.insert(class, set);
             }
         }
-        self.class_chat_window_sets.clear();
+        self.class_global_windows = next;
+        self.class_chat_window_sets.retain(|(_, class), set| {
+            set.reconfigure(WindowSet::new_class(&limits.chat, *class), now);
+            set.has_events()
+        });
         self.next_chat_prune = Some(now);
-        for ((chat, class), events) in chat_events {
-            if events.is_empty() {
-                continue;
-            }
-            let mut set = WindowSet::new_class(&limits.chat, class);
-            for (at, weight, job) in events {
-                set.insert_at(now, at, weight, job);
-            }
-            if set.has_events() {
-                self.class_chat_window_sets.insert((chat, class), set);
-            }
-        }
+        self.update_retained_prune();
         self.rearm_blocked_and_parked(now);
         Ok(())
     }
@@ -2883,6 +2889,29 @@ impl SchedulerState {
 
     fn prune_expired_penalties(&mut self, now: Instant) {
         self.penalties.retain(|_, until| *until > now);
+    }
+
+    fn update_retained_prune(&mut self) {
+        self.next_retained_prune = std::iter::once(&self.global_windows)
+            .chain(self.class_global_windows.values())
+            .chain(self.chat_window_sets.values())
+            .chain(self.class_chat_window_sets.values())
+            .filter_map(WindowSet::next_retained_expiry)
+            .min();
+    }
+
+    fn prune_retained_history(&mut self, now: Instant) {
+        if self.next_retained_prune.is_none_or(|at| at > now) {
+            return;
+        }
+        self.global_windows.prune_retained(now);
+        self.class_global_windows.retain(|_, set| {
+            set.prune_retained(now);
+            set.has_active_windows() || set.has_events()
+        });
+        self.chat_window_sets.retain(|_, set| !set.is_idle(now));
+        self.class_chat_window_sets.retain(|_, set| !set.is_idle(now));
+        self.update_retained_prune();
     }
 
     fn prune_idle_chat_windows(&mut self, now: Instant) {
@@ -2961,6 +2990,9 @@ impl SchedulerState {
         }
         if let Some(top) = self.aging_events.peek() {
             consider(top.0.at);
+        }
+        if let Some(at) = self.next_retained_prune {
+            consider(at);
         }
         if let Some(&(at, _)) = self.parked_aging.first() {
             consider(at);
@@ -4099,6 +4131,53 @@ mod tests {
     }
 
     #[test]
+    fn exhausted_job_identity_rejects_replacement_before_mutating_live_tickets() {
+        let mut s = scheduler(limits(100), aging());
+        let t0 = base();
+        let meta = global(OutboundPriority::NORMAL);
+        let active = fifo(&mut s, meta.clone(), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![active]);
+        let old = replace(&mut s, meta.clone(), 7, t0).job;
+        let old_sequence = s.jobs[&old].sequence;
+        let old_ready_at = s.jobs[&old].ready_at;
+
+        // Reserve MAX as permanently exhausted; never wrap or recycle even
+        // if earlier identities no longer have live jobs.
+        s.next_job_id = u64::MAX - 1;
+        let last = fifo(&mut s, meta.clone(), t0);
+        assert_eq!(last, JobId(u64::MAX - 1));
+        assert_eq!(s.next_job_id, u64::MAX);
+        let pending_before = s.snapshot().pending;
+        let sequence_before = s.next_sequence;
+        for mode in [OutboundEnqueueMode::ReplacePending { user_key: 7 }, OutboundEnqueueMode::Fifo]
+        {
+            assert_eq!(
+                s.enqueue(meta.clone(), mode, usize::MAX, None, t0),
+                Err(EnqueueError::IdentityExhausted)
+            );
+            assert_eq!(s.next_job_id, u64::MAX);
+            assert_eq!(s.next_sequence, sequence_before);
+            assert_eq!(s.snapshot().pending, pending_before);
+            assert_eq!(s.jobs[&old].sequence, old_sequence);
+            assert_eq!(s.jobs[&old].ready_at, old_ready_at);
+            assert!(s.in_flight.contains_key(&active));
+        }
+
+        // Old permits remain valid and the old pending slot was neither
+        // superseded nor silently lost.
+        s.complete(active, OutboundCompletion::Success, t0, t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![old, last]);
+        for job in [old, last] {
+            s.complete(job, OutboundCompletion::Success, t0, t0);
+        }
+        assert_eq!(s.snapshot().in_flight, 0);
+        assert_eq!(
+            s.enqueue(meta, OutboundEnqueueMode::Fifo, usize::MAX, None, t0),
+            Err(EnqueueError::IdentityExhausted)
+        );
+    }
+
+    #[test]
     fn replacement_does_not_break_fifo_of_other_lanes() {
         let mut s = scheduler(limits(100), aging());
         let t0 = base();
@@ -4220,6 +4299,9 @@ mod tests {
                 Err(EnqueueError::IncompatibleCoalesceMetadata)
                 | Err(EnqueueError::WeightExceedsWindow { .. })
                 | Err(EnqueueError::QueueFull) => {}
+                Err(EnqueueError::IdentityExhausted) => {
+                    panic!("bounded test cannot exhaust identities")
+                }
             }
         }
         // exactly one pending job remains despite the weight alternation
@@ -5872,7 +5954,24 @@ mod tests {
                 assert_eq!(jobs(&s.grant_ready(t0)), expected);
                 assert!(s.parked_aging.is_empty());
                 assert!(s.reservations.is_empty());
-                assert_eq!(s.next_deadline(t0), SchedulerWakeup::ExternalEvent);
+                // Only filler consumed an unrefunded budget before
+                // removal. The original chat debit was refunded, and
+                // owner/peer granted without windows cannot create history.
+                let expiry = t0 + Duration::from_secs(5);
+                assert!(s.chat_window_sets.is_empty());
+                assert!(!s.global_windows.has_active_windows());
+                assert_eq!(s.global_windows.next_retained_expiry(), Some(expiry));
+                assert_eq!(s.next_retained_prune, Some(expiry));
+                assert_eq!(s.next_deadline(t0), SchedulerWakeup::At(expiry));
+                let before_expiry = expiry - Duration::from_millis(1);
+                assert!(s.grant_ready(before_expiry).is_empty());
+                assert!(s.global_windows.has_events());
+                assert_eq!(s.next_deadline(before_expiry), SchedulerWakeup::At(expiry));
+                assert!(s.grant_ready(expiry).is_empty());
+                assert!(!s.global_windows.has_events());
+                assert!(s.chat_window_sets.is_empty());
+                assert_eq!(s.next_retained_prune, None);
+                assert_eq!(s.next_deadline(expiry), SchedulerWakeup::ExternalEvent);
             }
         }
     }
@@ -6879,6 +6978,174 @@ mod tests {
         );
     }
 
+    // Every configured family must preserve its previously debited budget
+    // across a temporary removal. Disabled windows do not charge new grants;
+    // explicit NoRequest during absence removes the retained original debit.
+    #[test]
+    fn removed_rate_window_retains_unexpired_debit_until_natural_expiry() {
+        let w = Duration::from_secs(10);
+        let class = OutboundClass::new(7);
+        let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+        for family in 0..4 {
+            for refund in [false, true] {
+                for readd_after_expiry in [false, true] {
+                    let t0 = base();
+                    let mut s = scheduler(OutboundLimits { global: vec![], chat: vec![] }, aging());
+                    let regular = |on| OutboundLimits {
+                        global: if on && family == 0 {
+                            vec![WindowLimit::new(1, w)]
+                        } else {
+                            vec![]
+                        },
+                        chat: if on && family == 1 { vec![WindowLimit::new(1, w)] } else { vec![] },
+                    };
+                    let classes = |on| OutboundClassLimits {
+                        global: if on && family == 2 {
+                            vec![OutboundClassWindowLimit::new(class, 1, w)]
+                        } else {
+                            vec![]
+                        },
+                        chat: if on && family == 3 {
+                            vec![OutboundClassWindowLimit::new(class, 1, w)]
+                        } else {
+                            vec![]
+                        },
+                    };
+                    let configure = |s: &mut SchedulerState, on, at| {
+                        if family < 2 {
+                            s.set_limits(regular(on), at).unwrap();
+                        } else {
+                            s.set_class_limits(classes(on), at).unwrap();
+                        }
+                    };
+                    configure(&mut s, true, t0);
+                    let metadata = meta_with_class(chat.clone(), None, OutboundPriority::NORMAL, 7);
+                    let original = fifo(&mut s, metadata.clone(), t0);
+                    assert_eq!(jobs(&s.grant_ready(t0)), vec![original]);
+                    let off = t0 + Duration::from_secs(1);
+                    configure(&mut s, false, off);
+                    let completion = if refund {
+                        OutboundCompletion::NoRequest
+                    } else {
+                        OutboundCompletion::Success
+                    };
+                    s.complete(original, completion, off, off);
+
+                    let disabled = fifo(&mut s, metadata.clone(), off);
+                    assert_eq!(
+                        jobs(&s.grant_ready(off)),
+                        vec![disabled],
+                        "disabled family must not gate"
+                    );
+                    s.complete(disabled, OutboundCompletion::Success, off, off);
+                    let on = if readd_after_expiry { t0 + w } else { t0 + Duration::from_secs(2) };
+                    configure(&mut s, true, on);
+                    let next = fifo(&mut s, metadata.clone(), on);
+                    if refund || readd_after_expiry {
+                        assert_eq!(
+                            jobs(&s.grant_ready(on)),
+                            vec![next],
+                            "family={family}, refund={refund}, expired={readd_after_expiry}"
+                        );
+                    } else {
+                        assert!(
+                            s.grant_ready(on).is_empty(),
+                            "family={family}: original debit survived removal"
+                        );
+                        // Reconfiguration churn neither duplicates nor prolongs that debit.
+                        configure(&mut s, false, on);
+                        configure(&mut s, true, on);
+                        assert!(s.grant_ready(t0 + w - Duration::from_millis(1)).is_empty());
+                        assert_eq!(
+                            jobs(&s.grant_ready(t0 + w)),
+                            vec![next],
+                            "family={family}: exact old expiry"
+                        );
+                    }
+                    assert!(s.in_flight.contains_key(&next));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reconfigured_window_carries_each_live_debit_once_without_resurrection() {
+        let t0 = base();
+        let w = Duration::from_secs(10);
+        let full = OutboundLimits { global: vec![WindowLimit::new(2, w)], chat: vec![] };
+        let empty = OutboundLimits { global: vec![], chat: vec![] };
+        let mut s = scheduler(full.clone(), aging());
+        let meta = global(OutboundPriority::NORMAL);
+        let original = fifo(&mut s, meta.clone(), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![original]);
+        s.complete(original, OutboundCompletion::Success, t0, t0);
+        // Same-value update is not a debit copy or a detached-history wake.
+        s.set_limits(full.clone(), t0).unwrap();
+        assert_eq!(s.next_retained_prune, None);
+        let on = t0 + Duration::from_secs(2);
+        for tick in [t0 + Duration::from_secs(1), on] {
+            s.set_limits(empty.clone(), tick).unwrap();
+            s.set_limits(full.clone(), tick).unwrap();
+        }
+        let one = fifo(&mut s, meta.clone(), on);
+        let two = fifo(&mut s, meta.clone(), on);
+        assert_eq!(jobs(&s.grant_ready(on)), vec![one], "retained original charged exactly once");
+        s.complete(one, OutboundCompletion::Success, on, on);
+        assert!(s.grant_ready(t0 + w - Duration::from_millis(1)).is_empty());
+        assert_eq!(jobs(&s.grant_ready(t0 + w)), vec![two]);
+    }
+
+    #[test]
+    fn temporary_shorter_window_does_not_discard_live_longer_debit() {
+        let t0 = base();
+        let long = OutboundLimits {
+            global: vec![WindowLimit::new(1, Duration::from_secs(10))],
+            chat: vec![],
+        };
+        let short = OutboundLimits {
+            global: vec![WindowLimit::new(1, Duration::from_secs(2))],
+            chat: vec![],
+        };
+        let mut s = scheduler(long.clone(), aging());
+        let meta = global(OutboundPriority::NORMAL);
+        let original = fifo(&mut s, meta.clone(), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![original]);
+        s.complete(original, OutboundCompletion::Success, t0, t0);
+        s.set_limits(short, t0 + Duration::from_secs(1)).unwrap();
+        // Short active window is now expired, but old longer horizon has
+        // not elapsed. Reinstalling it cannot erase that debit.
+        assert!(s.grant_ready(t0 + Duration::from_secs(4)).is_empty());
+        s.set_limits(long, t0 + Duration::from_secs(5)).unwrap();
+        let next = fifo(&mut s, meta, t0 + Duration::from_secs(5));
+        assert!(s.grant_ready(t0 + Duration::from_secs(9)).is_empty());
+        assert_eq!(jobs(&s.grant_ready(t0 + Duration::from_secs(10))), vec![next]);
+    }
+
+    #[test]
+    fn idle_retained_windows_schedule_cleanup_without_waiting_jobs() {
+        let t0 = base();
+        let w = Duration::from_secs(10);
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(1, w)],
+                chat: vec![WindowLimit::new(1, w)],
+            },
+            aging(),
+        );
+        let meta =
+            meta(OutboundScope::Chat(OutboundChatKey::id(1)), None, OutboundPriority::NORMAL);
+        let original = fifo(&mut s, meta, t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![original]);
+        s.complete(original, OutboundCompletion::Success, t0, t0);
+        let off = t0 + Duration::from_secs(1);
+        s.set_limits(OutboundLimits { global: vec![], chat: vec![] }, off).unwrap();
+        assert_eq!(s.next_deadline(off), SchedulerWakeup::At(t0 + w));
+        assert!(s.grant_ready(t0 + w).is_empty());
+        assert_eq!(s.next_retained_prune, None);
+        assert!(!s.global_windows.has_events());
+        assert!(s.chat_window_sets.is_empty());
+    }
+
     #[test]
     fn idle_class_chat_windows_are_reclaimed_like_ordinary_ones() {
         let class = OutboundClass::new(3);
@@ -7338,6 +7605,100 @@ mod tests {
         assert!(chat_queue.contains(&h));
         let own_queue = &s.reservations[&WindowRef::ClassGlobal(class_a)].queue;
         assert!(!own_queue.contains(&h));
+    }
+
+    // Independent capacity arithmetic: class cap3/60s and independent
+    // chat cap3/120s. H owns class, but cannot leave K's chat hold.
+    fn parked_foreign_owner_fixture(laned: bool) -> (SchedulerState, Instant, JobId, JobId) {
+        let t0 = base();
+        let class_a = OutboundClass::new(1);
+        let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+        let mut s = SchedulerState::new_with_class_limits(
+            OutboundLimits {
+                global: vec![WindowLimit::new(100, Duration::from_secs(60))],
+                chat: vec![WindowLimit::new(3, Duration::from_secs(120))],
+            },
+            OutboundClassLimits {
+                global: vec![OutboundClassWindowLimit::new(class_a, 3, Duration::from_secs(60))],
+                chat: vec![],
+            },
+            aging(),
+        )
+        .unwrap();
+        let weighted = |scope, lane, class, weight, priority| OutboundMeta {
+            weight: NonZeroU32::new(weight).unwrap(),
+            ..meta_with_class(scope, lane, OutboundPriority::new(priority), class)
+        };
+        let c0 = fifo(&mut s, weighted(chat.clone(), None, 2, 1, 255), t0);
+        let a0 = fifo(&mut s, weighted(OutboundScope::Global, None, 1, 1, 255), t0);
+        let a2 = fifo(&mut s, weighted(OutboundScope::Global, None, 1, 1, 255), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![c0, a0, a2]);
+        let t1 = t0 + Duration::from_secs(1);
+        let a1 = fifo(&mut s, weighted(OutboundScope::Global, None, 1, 1, 255), t1);
+        assert_eq!(jobs(&s.grant_ready(t1)), vec![a1]);
+        let h = fifo(
+            &mut s,
+            weighted(chat.clone(), laned.then_some(OutboundLaneKey(17)), 1, 2, 255),
+            t1,
+        );
+        assert!(s.grant_ready(t1).is_empty());
+        let k = fifo(&mut s, weighted(chat, None, 2, 3, 255), t1);
+        assert!(s.grant_ready(t1).is_empty());
+        let class_window = WindowRef::ClassGlobal(class_a);
+        let chat_window = WindowRef::Chat(OutboundChatKey::id(1));
+        assert_eq!(s.reservations[&class_window].owner_job, Some(h));
+        assert_eq!(s.reservations[&class_window].until, t0 + Duration::from_secs(60));
+        assert_eq!(s.reservations[&chat_window].owner_job, Some(k));
+        let t2 = t0 + Duration::from_secs(2);
+        s.complete(a0, OutboundCompletion::NoRequest, t2, t2);
+        assert!(s.grant_ready(t2).is_empty());
+        assert_eq!(s.jobs[&h].parked_in.as_ref(), Some(&chat_window));
+        assert_eq!(s.reservations[&class_window].owner_job, Some(h));
+        assert_eq!(s.reservations[&class_window].until, t0 + Duration::from_secs(60));
+        // H needs two free units, but there are still two class debits.
+        assert!(!s.class_global_windows.get_mut(&class_a).unwrap().can_consume(t2, 2));
+        (s, t0, h, a2)
+    }
+
+    #[test]
+    fn foreign_parked_owner_expiry_allows_current_peer_rank() {
+        for laned in [false, true] {
+            let (mut s, t0, h, _) = parked_foreign_owner_fixture(laned);
+            let class_a = OutboundClass::new(1);
+            let class_window = WindowRef::ClassGlobal(class_a);
+            let chat_window = WindowRef::Chat(OutboundChatKey::id(1));
+            let t59 = t0 + Duration::from_secs(59);
+            let weighted = |weight, priority| OutboundMeta {
+                weight: NonZeroU32::new(weight).unwrap(),
+                ..meta_with_class(OutboundScope::Global, None, OutboundPriority::new(priority), 1)
+            };
+            let first = fifo(&mut s, weighted(2, 255), t59);
+            let old = fifo(&mut s, weighted(1, 253), t59);
+            let young = fifo(&mut s, weighted(3, 255), t59);
+            assert!(
+                s.grant_ready(t59).is_empty(),
+                "active owner must retain protection before expiry"
+            );
+            let t60 = t0 + Duration::from_secs(60);
+            assert_eq!(jobs(&s.grant_ready(t60)), vec![first]);
+            // Old has effective 254, Young 255. After First debits two
+            // units, Young's full weight fits at t120, not t61.
+            assert_eq!(s.reservations[&class_window].queue.iter().next(), Some(&young));
+            assert_eq!(s.reservations[&class_window].until, t0 + Duration::from_secs(120));
+            let t61 = t0 + Duration::from_secs(61);
+            // The one remaining old debit expires; Old reaches 255 and wins
+            // by original sequence. It fits despite Young needing all three.
+            // H is still parked in the independent chat reservation until t120.
+            assert_eq!(
+                jobs(&s.grant_ready(t61)),
+                vec![old],
+                "expired foreign owner must not delay the now-fitting aged peer"
+            );
+            assert_eq!(s.jobs[&h].parked_in.as_ref(), Some(&chat_window));
+            assert!(s.reservations[&chat_window].queue.contains(&h));
+            assert!(s.jobs.contains_key(&young));
+            assert_eq!(s.reservations[&class_window].until, t0 + Duration::from_secs(121));
+        }
     }
 
     #[test]

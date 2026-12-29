@@ -2,7 +2,8 @@ use super::limiter::DrafterAcquireError;
 
 use std::{fmt, time::Duration};
 
-/// A monotonically increasing source revision.
+/// A monotonically increasing source revision within the current segment.
+/// A successful segment commit resets this ordinal for the new segment.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub struct DraftRevision(pub u64);
 
@@ -153,6 +154,12 @@ pub enum DraftFlushError {
     },
     WorkerStopped,
     PreviewDisabled,
+    /// The requested preview revision belonged to a segment that was
+    /// retired before the worker handled this flush. A receipt from the
+    /// next segment cannot certify the requested revision.
+    SegmentChanged {
+        requested_revision: DraftRevision,
+    },
     RateLimiter(DrafterAcquireError),
 }
 
@@ -166,6 +173,11 @@ impl fmt::Display for DraftFlushError {
             ),
             Self::WorkerStopped => f.write_str("drafter worker stopped"),
             Self::PreviewDisabled => f.write_str("preview delivery is disabled"),
+            Self::SegmentChanged { requested_revision } => write!(
+                f,
+                "preview revision {} belonged to a retired segment",
+                requested_revision.get()
+            ),
             Self::RateLimiter(error) => write!(f, "drafter rate limiter failed: {error}"),
         }
     }

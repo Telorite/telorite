@@ -138,14 +138,14 @@ def regenerate(root,work):
         payload="".join(C.canon(w)+"\n" for w in wrapped).encode()
         witnesses[d],_,_,_=C.verify_model(d,plan["domains"][d],payload,(root/generator).read_bytes(),payload)
         print(f"INDEPENDENT CLASS MODEL {d}: {len(ws)} replay inputs, {len(edges)} full model edges, {len(adjacent)} full adjacent cuts")
-    frozen,diagnostics,pending=P.load(root)
+    frozen,diagnostics,pending,admissions=P.load(root)
     rows=[P.unique_json(l) for l in (root/P.FIXTURE).read_bytes().splitlines()]
     wrapped=[{"id":r["trace_id"],"domain":P.DOMAIN,"inputs":{"caps":r["caps"],"config":r["config"],"steps":[{"cut":s["cut"],"actions":s["actions"]} for s in r["steps"]]},"transitions":[["cut",s["cut"],"projected" if s["expected"] else "unprojected"] for s in r["steps"]],"expected":frozen[r["trace_id"]]} for r in rows]
     payload="".join(C.canon(w)+"\n" for w in wrapped).encode()
     # The independent fixture is frozen/reviewed, not regenerated from a product or runtime.
     # Wrapper identity is checked; this is NOT a full original graph regeneration.
     witnesses[P.DOMAIN],_,_,_=C.verify_model(P.DOMAIN,plan["domains"][P.DOMAIN],payload,(root/P.PLAN).read_bytes(),payload)
-    print(f"FROZEN INDEPENDENT PUBLIC MODEL {P.DOMAIN}: {len(frozen)} replay inputs, {len(pending)} pending suffixes")
+    print(f"FROZEN INDEPENDENT PUBLIC MODEL {P.DOMAIN}: {len(frozen)} replay inputs, {len(pending['original_recovery'])} pending recovery suffixes, {len(pending['later_admission'])} pending late-admission boundary")
     return plan,witnesses
 
 

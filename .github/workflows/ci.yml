@@ -457,6 +457,16 @@ jobs:
               "drafter::machine::tests::flush_join_preserves_refresh_only_for_already_delivered_target",
               "drafter::machine::tests::mandatory_refresh_bypasses_pre_grant_noop",
               "drafter::machine::tests::mandatory_refresh_bypasses_post_grant_noop",
+              "outbound::actor::tests::actor_reports_identity_exhaustion_and_drains_existing_permit",
+              "outbound::scheduler::tests::exhausted_job_identity_rejects_replacement_before_mutating_live_tickets",
+              "outbound::scheduler::tests::removed_rate_window_retains_unexpired_debit_until_natural_expiry",
+              "outbound::scheduler::tests::reconfigured_window_carries_each_live_debit_once_without_resurrection",
+              "outbound::scheduler::tests::temporary_shorter_window_does_not_discard_live_longer_debit",
+              "outbound::scheduler::tests::idle_retained_windows_schedule_cleanup_without_waiting_jobs",
+              "outbound::scheduler::tests::foreign_parked_owner_expiry_allows_current_peer_rank",
+              "drafter::source::tests::flush_segment_identity_never_aliases_reused_ordinals",
+              "drafter::machine::tests::dirty_watchdog_precedes_coalesce_pre_grant",
+              "drafter::machine::tests::dirty_watchdog_precedes_coalesce_post_grant",
           )
           for name in required:
               if lines[f"test {name} ... ok"] != 1:

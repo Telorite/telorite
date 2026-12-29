@@ -6,10 +6,19 @@ use super::{DraftConfigError, DrafterCapabilities};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DraftConfig {
     /// Time to wait after the first dirty update before producing a preview.
+    /// A due maintenance refresh of an already acknowledged expiring preview
+    /// can use the latest dirty snapshot before this window has elapsed.
     pub coalesce_window: Duration,
     /// Minimum time between preview attempts by one drafter.
     pub min_update_interval: Duration,
     /// Time between native-draft refreshes.
+    /// A due refresh takes precedence over dirty coalescing, but still obeys
+    /// minimum attempt spacing, retry delays, shared admission and in-flight
+    /// or terminal work. When an ordinary changed preview is also eligible,
+    /// one real request retains its changed-preview priority and satisfies
+    /// maintenance too; a local payload no-op cannot refresh an expiring draft.
+    /// This is a scheduling interval, not an unconditional external TTL
+    /// guarantee.
     pub refresh_interval: Duration,
     /// Maximum duration of one preview request.
     pub request_timeout: Duration,

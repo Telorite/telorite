@@ -2,6 +2,8 @@ use std::sync::atomic::Ordering;
 
 use tokio::{sync::oneshot, time::Instant};
 
+use super::super::confirmation_policy::{classify_rate_limit_retry, RateLimitRetryDecision};
+
 use super::{
     acquire_request_context, apply_retry_feedback, await_terminal_call, checked_timer_deadline,
     complete_optional_permit, request_scheduler_enabled, split_request_context,
@@ -38,6 +40,7 @@ where
         key: DrafterRateLimitKey,
     ) -> Option<RetryFeedbackReceipt> {
         let mut feedback = None;
+        let mut progress = None;
         let request_scheduling = request_scheduler_enabled(&self.limiter, self.backend.as_ref())
             && self.backend.as_ref().is_some_and(DrafterBackend::abort_request_possible);
         if !request_scheduling {
@@ -63,6 +66,7 @@ where
             {
                 Ok(Ok(mut context)) => {
                     feedback = Some(context.track_retry_feedback());
+                    progress = Some(context.track_cleanup_progress());
                     self.backend
                         .as_mut()
                         .expect("backend exists for cleanup")
@@ -78,13 +82,12 @@ where
                 }
             }
         }
-        // Only this branch has reached the backend. A timeout is now
-        // potentially ambiguous, just like successful-delivery cleanup.
+        // Backend entry alone is not evidence that a typed request started.
         let result = {
             let backend = self.backend.as_mut().expect("backend exists for cleanup");
             tokio::time::timeout_at(deadline, backend.abort()).await
         };
-        self.observe_success_cleanup_result(result, feedback.as_ref());
+        self.observe_success_cleanup_result(result, feedback.as_ref(), progress.as_ref());
         feedback
     }
 
@@ -290,13 +293,25 @@ where
                             None,
                             Some(DrafterOperation::SegmentCommit),
                         );
-                        if retry_count >= self.config.terminal_retry_budget {
-                            self.record(
-                                DrafterEventKind::RetryExhausted,
-                                None,
-                                Some(DrafterOperation::SegmentCommit),
-                            );
-                            break TerminalOutcome::Backend { error, disposition };
+                        match classify_rate_limit_retry(
+                            matches!(
+                                disposition.delivery,
+                                DeliveryCertainty::NotAttempted | DeliveryCertainty::Rejected
+                            ),
+                            retry_count >= self.config.terminal_retry_budget,
+                        ) {
+                            RateLimitRetryDecision::Uncertain => {
+                                break TerminalOutcome::Backend { error, disposition };
+                            }
+                            RateLimitRetryDecision::Exhausted => {
+                                self.record(
+                                    DrafterEventKind::RetryExhausted,
+                                    None,
+                                    Some(DrafterOperation::SegmentCommit),
+                                );
+                                break TerminalOutcome::Backend { error, disposition };
+                            }
+                            RateLimitRetryDecision::Retry => {}
                         }
                         retry_count += 1;
                         // The overall deadline wins ties in the permit wait. A
@@ -667,13 +682,25 @@ where
                             None,
                             Some(DrafterOperation::Final),
                         );
-                        if retry_count >= self.config.terminal_retry_budget {
-                            self.record(
-                                DrafterEventKind::RetryExhausted,
-                                None,
-                                Some(DrafterOperation::Final),
-                            );
-                            break TerminalOutcome::Backend { error, disposition };
+                        match classify_rate_limit_retry(
+                            matches!(
+                                disposition.delivery,
+                                DeliveryCertainty::NotAttempted | DeliveryCertainty::Rejected
+                            ),
+                            retry_count >= self.config.terminal_retry_budget,
+                        ) {
+                            RateLimitRetryDecision::Uncertain => {
+                                break TerminalOutcome::Backend { error, disposition };
+                            }
+                            RateLimitRetryDecision::Exhausted => {
+                                self.record(
+                                    DrafterEventKind::RetryExhausted,
+                                    None,
+                                    Some(DrafterOperation::Final),
+                                );
+                                break TerminalOutcome::Backend { error, disposition };
+                            }
+                            RateLimitRetryDecision::Retry => {}
                         }
                         retry_count += 1;
                         // The overall deadline wins ties in the permit wait. A
@@ -822,6 +849,7 @@ where
             return false;
         };
         let mut cleanup_feedback = None;
+        let mut cleanup_progress = None;
         if request_scheduling {
             let key = self.backend.as_ref().expect("backend exists for abort").rate_limit_key();
             match tokio::time::timeout_at(
@@ -838,6 +866,7 @@ where
             {
                 Ok(Ok(mut context)) => {
                     cleanup_feedback = Some(context.track_retry_feedback());
+                    cleanup_progress = Some(context.track_cleanup_progress());
                     self.backend.as_mut().expect("backend exists for abort").set_request_context(
                         Some(context.with_enclosing_deadline(cleanup_deadline)),
                     );
@@ -866,7 +895,7 @@ where
         let result = match result {
             Ok(result) => result,
             Err(_) => {
-                self.record_cleanup_timeout();
+                self.record_cleanup_operation_timeout(cleanup_progress.as_ref());
                 let _ = reply.send(Err(DraftAbortError::RequestTimeout));
                 self.backend.take();
                 return false;

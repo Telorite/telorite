@@ -230,6 +230,9 @@ def teloxide_utf16_verification.model_polling_admission_offset.rs : type_of% @te
 @[extern "rs:crate::model_polling_admission_ack(_,_)"]
 def teloxide_utf16_verification.model_polling_admission_ack.rs : type_of% @teloxide_utf16_verification.model_polling_admission_ack := @teloxide_utf16_verification.model_polling_admission_ack
 
+@[extern "rs:crate::model_drafter_flush_scope(_,_)"]
+def teloxide_utf16_verification.model_drafter_flush_scope.rs : type_of% @teloxide_utf16_verification.model_drafter_flush_scope := @teloxide_utf16_verification.model_drafter_flush_scope
+
 @[extern "rs:crate::model_drafter_confirmation(_,_)"]
 def teloxide_utf16_verification.model_drafter_confirmation.rs : type_of% @teloxide_utf16_verification.model_drafter_confirmation := @teloxide_utf16_verification.model_drafter_confirmation
 
@@ -238,6 +241,9 @@ def teloxide_utf16_verification.model_drafter_restore_on_rejection.rs : type_of%
 
 @[extern "rs:crate::model_drafter_refresh_noop(_,_)"]
 def teloxide_utf16_verification.model_drafter_refresh_noop.rs : type_of% @teloxide_utf16_verification.model_drafter_refresh_noop := @teloxide_utf16_verification.model_drafter_refresh_noop
+
+@[extern "rs:crate::model_drafter_rate_limit_retry(_,_)"]
+def teloxide_utf16_verification.model_drafter_rate_limit_retry.rs : type_of% @teloxide_utf16_verification.model_drafter_rate_limit_retry := @teloxide_utf16_verification.model_drafter_rate_limit_retry
 
 @[extern "rs:crate::model_drafter_abort_delete(_,_,_)"]
 def teloxide_utf16_verification.model_drafter_abort_delete.rs : type_of% @teloxide_utf16_verification.model_drafter_abort_delete := @teloxide_utf16_verification.model_drafter_abort_delete

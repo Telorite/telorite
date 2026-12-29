@@ -474,6 +474,12 @@ def teloxide_utf16_verification.model_polling_admission_ack.impl : type_of% @pol
 
 @[csimp] theorem teloxide_utf16_verification.model_polling_admission_ack.csimp : @polling_admission_spec.ack_offset = @teloxide_utf16_verification.model_polling_admission_ack.impl := rfl
 
+/-- `drafter_confirmation_spec.flushScopeCode` runs the Rust function `crate::model_drafter_flush_scope`: `teloxide_utf16_verification.model_drafter_flush_scope.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_drafter_flush_scope(_,_)"]
+def teloxide_utf16_verification.model_drafter_flush_scope.impl : type_of% @drafter_confirmation_spec.flushScopeCode := @drafter_confirmation_spec.flushScopeCode
+
+@[csimp] theorem teloxide_utf16_verification.model_drafter_flush_scope.csimp : @drafter_confirmation_spec.flushScopeCode = @teloxide_utf16_verification.model_drafter_flush_scope.impl := rfl
+
 /-- `drafter_confirmation_spec.routeCode` runs the Rust function `crate::model_drafter_confirmation`: `teloxide_utf16_verification.model_drafter_confirmation.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_drafter_confirmation(_,_)"]
 def teloxide_utf16_verification.model_drafter_confirmation.impl : type_of% @drafter_confirmation_spec.routeCode := @drafter_confirmation_spec.routeCode
@@ -491,6 +497,12 @@ def teloxide_utf16_verification.model_drafter_restore_on_rejection.impl : type_o
 def teloxide_utf16_verification.model_drafter_refresh_noop.impl : type_of% @drafter_confirmation_spec.mayCheckLocalPreviewNoop := @drafter_confirmation_spec.mayCheckLocalPreviewNoop
 
 @[csimp] theorem teloxide_utf16_verification.model_drafter_refresh_noop.csimp : @drafter_confirmation_spec.mayCheckLocalPreviewNoop = @teloxide_utf16_verification.model_drafter_refresh_noop.impl := rfl
+
+/-- `drafter_confirmation_spec.rateLimitRetryCode` runs the Rust function `crate::model_drafter_rate_limit_retry`: `teloxide_utf16_verification.model_drafter_rate_limit_retry.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_drafter_rate_limit_retry(_,_)"]
+def teloxide_utf16_verification.model_drafter_rate_limit_retry.impl : type_of% @drafter_confirmation_spec.rateLimitRetryCode := @drafter_confirmation_spec.rateLimitRetryCode
+
+@[csimp] theorem teloxide_utf16_verification.model_drafter_rate_limit_retry.csimp : @drafter_confirmation_spec.rateLimitRetryCode = @teloxide_utf16_verification.model_drafter_rate_limit_retry.impl := rfl
 
 /-- `drafter_confirmation_spec.abortDeleteCode` runs the Rust function `crate::model_drafter_abort_delete`: `teloxide_utf16_verification.model_drafter_abort_delete.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_drafter_abort_delete(_,_,_)"]

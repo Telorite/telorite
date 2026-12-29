@@ -80,4 +80,45 @@ theorem mandatory_refresh_never_skipped (scheduling : Bool) :
 theorem ordinary_skip_preserves_scheduler_opt_in (scheduling : Bool) :
     mayCheckLocalPreviewNoop scheduling false = scheduling := rfl
 
+/-- 0 = no repeat due to uncertainty, 1 = known no effect but exhausted,
+2 = known no effect with budget remaining. Rate-limit feedback belongs to
+the separate permit/accounting contract, not this authorization. -/
+def rateLimitRetryCode (definiteNoEffect exhausted : Bool) : Nat :=
+  match definiteNoEffect, exhausted with
+  | false, _ => 0
+  | true, true => 1
+  | true, false => 2
+
+@[utf16_audit]
+theorem unknown_rate_limit_never_retries (exhausted : Bool) :
+    rateLimitRetryCode false exhausted = 0 := by cases exhausted <;> rfl
+
+@[utf16_audit]
+theorem definite_rate_limit_budget_exhausted :
+    rateLimitRetryCode true true = 1 := rfl
+
+@[utf16_audit]
+theorem definite_rate_limit_with_budget_retries :
+    rateLimitRetryCode true false = 2 := rfl
+
+/-- 0 = retired epoch, 1 = same epoch waiting, 2 = same epoch
+confirmed. Numeric delivery evidence cannot authorize a different epoch. -/
+def flushScopeCode (sameSegment targetDelivered : Bool) : Nat :=
+  match sameSegment, targetDelivered with
+  | false, _ => 0
+  | true, false => 1
+  | true, true => 2
+
+@[utf16_audit]
+theorem retired_flush_never_confirms (targetDelivered : Bool) :
+    flushScopeCode false targetDelivered = 0 := by cases targetDelivered <;> rfl
+
+@[utf16_audit]
+theorem same_segment_unconfirmed_flush_waits :
+    flushScopeCode true false = 1 := rfl
+
+@[utf16_audit]
+theorem same_segment_confirmed_flush_completes :
+    flushScopeCode true true = 2 := rfl
+
 end Teloxide.DrafterConfirmation

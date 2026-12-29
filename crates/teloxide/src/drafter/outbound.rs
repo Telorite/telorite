@@ -6,7 +6,10 @@ use std::{
     future::Future,
     num::NonZeroU32,
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 
@@ -131,6 +134,26 @@ impl RetryFeedbackReceipt {
     }
 }
 
+/// Evidence about outstanding uncertainty in a typed cleanup operation.
+/// A context is serial (`execute` takes `&mut self`); an earlier unresolved
+/// request must remain sticky even when a later request is acknowledged.
+#[derive(Clone, Default)]
+pub(super) struct CleanupProgressReceipt(Arc<AtomicBool>);
+
+impl CleanupProgressReceipt {
+    fn begin_request(&self) -> bool {
+        self.0.swap(true, Ordering::AcqRel)
+    }
+
+    fn settle_request(&self, prior_unconfirmed: bool) {
+        self.0.store(prior_unconfirmed, Ordering::Release);
+    }
+
+    pub(super) fn has_unconfirmed_request(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
 /// Per-operation context that transfers the already granted first permit to
 /// the first real Bot API request and acquires additional permits for every
 /// subsequent request in the same backend operation.
@@ -142,6 +165,7 @@ pub struct DrafterRequestContext {
     request_timeout: Option<Duration>,
     enclosing_deadline: Option<tokio::time::Instant>,
     retry_feedback: Option<RetryFeedbackReceipt>,
+    cleanup_progress: Option<CleanupProgressReceipt>,
 }
 
 impl DrafterRequestContext {
@@ -159,12 +183,19 @@ impl DrafterRequestContext {
             request_timeout: None,
             enclosing_deadline: None,
             retry_feedback: None,
+            cleanup_progress: None,
         }
     }
 
     pub(super) fn track_retry_feedback(&mut self) -> RetryFeedbackReceipt {
         let receipt = RetryFeedbackReceipt::default();
         self.retry_feedback = Some(receipt.clone());
+        receipt
+    }
+
+    pub(super) fn track_cleanup_progress(&mut self) -> CleanupProgressReceipt {
+        let receipt = CleanupProgressReceipt::default();
+        self.cleanup_progress = Some(receipt.clone());
         receipt
     }
 
@@ -216,6 +247,14 @@ impl DrafterRequestContext {
                 .await
                 .map_err(DrafterRequestError::Acquire)?,
         };
+        // Awaiting a later permit is not an external request. Mark uncertainty
+        // only at callback invocation, after acquisition and deadline checks.
+        let mut previous_unconfirmed = None;
+        let start = || {
+            previous_unconfirmed =
+                self.cleanup_progress.as_ref().map(CleanupProgressReceipt::begin_request);
+            request()
+        };
         let result = match (self.request_timeout, self.enclosing_deadline) {
             (Some(timeout), Some(enclosing_deadline)) => {
                 // A missing later deadline cannot outrun this checked bound.
@@ -226,7 +265,7 @@ impl DrafterRequestContext {
                     timeout,
                     enclosing_deadline,
                 );
-                tokio::time::timeout_at(deadline, request()).await
+                tokio::time::timeout_at(deadline, start()).await
             }
             (Some(timeout), None) => {
                 let Some(deadline) =
@@ -235,10 +274,29 @@ impl DrafterRequestContext {
                     permit.complete(DrafterPermitCompletion::NoRequest).await;
                     return Err(DrafterRequestError::Timeout);
                 };
-                tokio::time::timeout_at(deadline, request()).await
+                tokio::time::timeout_at(deadline, start()).await
             }
-            (None, _) => Ok(request().await),
+            (None, _) => Ok(start().await),
         };
+        if let (Some(receipt), Some(previous)) = (&self.cleanup_progress, previous_unconfirmed) {
+            let known = match &result {
+                Ok(Ok(_)) => true,
+                // Reuse existing typed Telegram classification; never infer
+                // certainty from the mere fact an error was returned.
+                Ok(Err(error)) => {
+                    super::telegram::classify_request_error(
+                        super::DrafterOperation::Cleanup,
+                        &DrafterRequestError::Inner(error.clone()),
+                    )
+                    .delivery
+                        != super::DeliveryCertainty::Unknown
+                }
+                Err(_) => false,
+            };
+            if known {
+                receipt.settle_request(previous);
+            }
+        }
         let result = match result {
             Ok(result) => result,
             Err(_) => {
@@ -354,7 +412,9 @@ fn class_for(request_class: DrafterRequestClass) -> u64 {
 
 fn map_acquire_error(error: OutboundAcquireError) -> DrafterAcquireError {
     match error {
-        OutboundAcquireError::Closed => DrafterAcquireError::Closed,
+        OutboundAcquireError::Closed | OutboundAcquireError::IdentityExhausted => {
+            DrafterAcquireError::Closed
+        }
         OutboundAcquireError::QueueFull => DrafterAcquireError::QueueFull,
         OutboundAcquireError::Superseded => DrafterAcquireError::Superseded,
         _ => DrafterAcquireError::InvalidConfiguration,
@@ -363,6 +423,24 @@ fn map_acquire_error(error: OutboundAcquireError) -> DrafterAcquireError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cleanup_progress_receipt_preserves_earlier_uncertainty() {
+        use super::*;
+        let receipt = CleanupProgressReceipt::default();
+        assert!(!receipt.has_unconfirmed_request());
+        let previous = receipt.begin_request();
+        assert!(receipt.has_unconfirmed_request());
+        receipt.settle_request(previous);
+        assert!(!receipt.has_unconfirmed_request());
+        assert!(!receipt.begin_request());
+        // First request has no confirming response. A later successful
+        // request has its own receipt and cannot clear the earlier doubt.
+        let previous = receipt.begin_request();
+        assert!(previous);
+        receipt.settle_request(previous);
+        assert!(receipt.has_unconfirmed_request());
+    }
+
     #[test]
     fn cleanup_feedback_receipts_are_scoped_and_one_shot() {
         use super::*;

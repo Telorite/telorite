@@ -139,11 +139,41 @@ fn chat_cleanup_tracks_refunds_and_shorter_limits() {
     s.complete(second, OutboundCompletion::NoRequest, later, later);
     s.set_limits(limits(3), later).unwrap();
     assert!(s.grant_ready(later).is_empty());
-    assert_eq!(s.next_chat_prune, Some(t + Duration::from_secs(3)));
-    assert!(s.grant_ready(t + Duration::from_secs(3)).is_empty());
-    assert_eq!(s.chat_window_sets.len(), 1);
-    assert!(s.chat_window_sets.contains_key(&OutboundChatKey::id(2)));
-    assert!(s.grant_ready(t + Duration::from_secs(4)).is_empty());
+    let first_expiry = t + Duration::from_secs(60);
+    let other_expiry = t + Duration::from_secs(61);
+    let first_chat = OutboundChatKey::id(1);
+    let other_chat = OutboundChatKey::id(2);
+    // The second chat-1 debit was refunded. Each remaining old debit
+    // retains its original lifetime even though the active limit is shorter.
+    assert_eq!(s.next_chat_prune, Some(first_expiry));
+    assert_eq!(s.next_retained_prune, Some(first_expiry));
+    assert_eq!(s.chat_window_sets[&first_chat].next_retained_expiry(), Some(first_expiry));
+    assert_eq!(s.chat_window_sets[&other_chat].next_retained_expiry(), Some(other_expiry));
+
+    // A capacity-sized request proves retained-only history does not gate
+    // the new 3-second window; the other chat expires one second later.
+    let short_first_expiry = t + Duration::from_secs(3);
+    let short_other_expiry = t + Duration::from_secs(4);
+    let full = |id| OutboundMeta { weight: NonZeroU32::new(4).unwrap(), ..chat(id) };
+    let probe_first = fifo(&mut s, full(1), short_first_expiry);
+    let probe_other = fifo(&mut s, full(2), short_first_expiry);
+    assert_eq!(jobs(&s.grant_ready(short_first_expiry)), vec![probe_first]);
+    s.complete(probe_first, OutboundCompletion::NoRequest, short_first_expiry, short_first_expiry);
+    assert_eq!(jobs(&s.grant_ready(short_other_expiry)), vec![probe_other]);
+    s.complete(probe_other, OutboundCompletion::NoRequest, short_other_expiry, short_other_expiry);
+    assert_eq!(s.chat_window_sets.len(), 2);
+
+    // Cleanup occurs on the original detached horizons. If the refunded
+    // second chat-1 debit incorrectly survived, chat 1 would linger to t+61.
+    assert_eq!(s.next_deadline(short_other_expiry), SchedulerWakeup::At(first_expiry));
+    assert!(s.grant_ready(first_expiry).is_empty());
+    assert!(!s.chat_window_sets.contains_key(&first_chat));
+    assert!(s.chat_window_sets.contains_key(&other_chat));
+    assert_eq!(s.next_retained_prune, Some(other_expiry));
+    assert_eq!(s.next_deadline(first_expiry), SchedulerWakeup::At(other_expiry));
+    assert!(s.grant_ready(other_expiry).is_empty());
     assert!(s.chat_window_sets.is_empty());
     assert_eq!(s.next_chat_prune, None);
+    assert_eq!(s.next_retained_prune, None);
+    assert_eq!(s.next_deadline(other_expiry), SchedulerWakeup::ExternalEvent);
 }

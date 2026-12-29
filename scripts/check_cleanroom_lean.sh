@@ -12,6 +12,20 @@ LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true
 for name in UnicodeContract Scheduler Lifecycle PresenceModel BotApi105Presence; do
   "${LEAN:-lean}" -DwarningAsError=true "$name.lean"
 done
+# Independently specified rolling-debit retention; model only.
+cp -- "$source/RetainedDebitContract.lean" "$work/"
+"${LEAN:-lean}" -DwarningAsError=true RetainedDebitContract.lean > RetainedDebitContract.log
+diff -u "$source/RetainedDebitContract.axioms.txt" RetainedDebitContract.log
+test "$(grep -c "^'RetainedDebit\." RetainedDebitContract.log)" = 15
+cat RetainedDebitContract.log
+echo "PASS: independent retained-debit 15 model theorems (not runtime admission)"
+# Independent typed cleanup callback progress, not transport/runtime refinement.
+cp -- "$source/CleanupProgressModel.lean" "$work/"
+"${LEAN:-lean}" -DwarningAsError=true CleanupProgressModel.lean > CleanupProgressModel.log
+diff -u "$source/CleanupProgressModel.axioms.txt" CleanupProgressModel.log
+test "$(grep -c "^'CleanupProgress\." CleanupProgressModel.log)" = 9
+cat CleanupProgressModel.log
+echo "PASS: independent cleanup progress 9 model theorems (not runtime admission)"
 # Independent scheduler cutoff/order proofs: check exact audited reports.
 "${LEAN:-lean}" -DwarningAsError=true AdmissionCut.lean > scheduler-proofs.log
 "${LEAN:-lean}" -DwarningAsError=true ReservationFairness.lean >> scheduler-proofs.log
@@ -83,5 +97,7 @@ test "$(grep -c '^example :' DrafterRefreshCleanupWitnesses.lean)" = 54
 echo "PASS: independent drafter refresh and cleanup-stage 54 literal witnesses"
 # Independent composed Drafter model-only coverage; no runtime classes admitted.
 LEAN="${LEAN:-lean}" bash "$repo/scripts/check_drafter_composed_model.sh"
+# Independent F8/F9 policy coordinate models; no runtime refinement/admission.
+LEAN="${LEAN:-lean}" bash "$repo/scripts/check_drafter_f8_f9_model.sh"
 cd "$source"
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_extract

@@ -777,3 +777,19 @@ items = ["crate::drafter_confirmation_policy::may_check_local_preview_noop", "cr
 label = "refines"
 spec = "drafter_confirmation_spec.mayCheckLocalPreviewNoop"
 axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_rate_limit_retry"
+lean_model = "teloxide_utf16_verification.model_drafter_rate_limit_retry"
+items = ["crate::drafter_confirmation_policy::RateLimitRetryDecision", "crate::drafter_confirmation_policy::classify_rate_limit_retry", "crate::model_drafter_rate_limit_retry"]
+label = "refines"
+spec = "drafter_confirmation_spec.rateLimitRetryCode"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_flush_scope"
+lean_model = "teloxide_utf16_verification.model_drafter_flush_scope"
+items = ["crate::drafter_confirmation_policy::FlushScopeDecision", "crate::drafter_confirmation_policy::classify_flush_scope", "crate::model_drafter_flush_scope"]
+label = "refines"
+spec = "drafter_confirmation_spec.flushScopeCode"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

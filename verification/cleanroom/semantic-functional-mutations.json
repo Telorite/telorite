@@ -825,7 +825,7 @@
     {
       "id": "O07-terminal-invalid-renewal-observation",
       "cell": "O07",
-      "patch_sha256": "3b25b9acf04bc7691242150ab0e1317def54226b119d5313dc30d241d1b4f19e",
+      "patch_sha256": "2ae2e776c771fff0b553c749707a208c7335971248afd1cf119facfee418ee61",
       "paths": [
         "crates/teloxide-core/src/outbound/outbox.rs"
       ],
@@ -1035,7 +1035,7 @@
     {
       "id": "O07-terminal-actual-observation-cutoff",
       "cell": "O07",
-      "patch_sha256": "7850887030de1464cbff9368db1fe2f0529a7088aef75c1b8d574a83fa0fa148",
+      "patch_sha256": "f0d5d3d30651383f6ff8e66d07fa2b67caa9f03b312912f7b0bf64fc7f4943d8",
       "paths": [
         "crates/teloxide-core/src/outbound/outbox.rs"
       ],
@@ -1062,7 +1062,7 @@
     {
       "id": "O07-terminal-original-ack-horizon",
       "cell": "O07",
-      "patch_sha256": "c69fca33656cfaa8b4d74ec0a7177e5de098d805a69251dd7835bc973556c706",
+      "patch_sha256": "7b58d9307cc4d11041784b454ab934f23e71ec455316d97480ebb6c70ffbfe66",
       "paths": [
         "crates/teloxide-core/src/outbound/outbox.rs"
       ],
@@ -1089,7 +1089,7 @@
     {
       "id": "O03-renewal-raw-nonshortening",
       "cell": "O03",
-      "patch_sha256": "68db07127dc5792523ad5fa6917246b37c19b715910b4e602964c450dcf77b1b",
+      "patch_sha256": "35cf63f893c98b207b34356a6551c3ac13f1adbeaaa520f4f7cca594a7a765a7",
       "paths": [
         "crates/teloxide-core/src/outbound/outbox.rs"
       ],

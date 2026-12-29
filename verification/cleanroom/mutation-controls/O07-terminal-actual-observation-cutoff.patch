@@ -1,24 +1,18 @@
 diff --git a/crates/teloxide-core/src/outbound/outbox.rs b/crates/teloxide-core/src/outbound/outbox.rs
-index 773573bc2f80fd43b605eebd18683904befd5ee1..27fd52e3226deb96df613d2729a39d59e1111dcd 100644
+index 754f8c3b219a380223d366ac8809da393e8c9ed5..53368dd9031d4b50fdfda94a03fab4f7c45fb6ef 100644
 --- a/crates/teloxide-core/src/outbound/outbox.rs
 +++ b/crates/teloxide-core/src/outbound/outbox.rs
-@@ -665,16 +665,14 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
-                 // when both are ready. Keep the actual observation inside
-                 // the original checked horizon, including exact equality.
-                 let observation = std::future::poll_fn(|cx| {
--                    if self.lease.until < outbox_wall_now()
--                        || tokio::time::Instant::now() > deadline
-+                    if false && (self.lease.until < outbox_wall_now()
-+                        || tokio::time::Instant::now() > deadline)
-                     {
+@@ -678,11 +678,11 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
+                     tokio::time::Instant::now() <= *deadline
+                 };
+                 let reply = std::future::poll_fn(|cx| {
+-                    if !sample(&mut deadline) {
++                    if !sample(&mut deadline) && false {
                          return std::task::Poll::Ready(None);
                      }
-                     match mutation.as_mut().poll(cx) {
-                         std::task::Poll::Ready(reply) => std::task::Poll::Ready(
--                            (self.lease.until >= outbox_wall_now()
--                                && tokio::time::Instant::now() <= deadline)
--                                .then_some(reply),
-+                            Some(reply),
-                         ),
-                         std::task::Poll::Pending => std::task::Poll::Pending,
+                     let result = mutation.as_mut().poll(cx);
+-                    if !sample(&mut deadline) {
++                    if !sample(&mut deadline) && false {
+                         return std::task::Poll::Ready(None);
                      }
+                     match result {

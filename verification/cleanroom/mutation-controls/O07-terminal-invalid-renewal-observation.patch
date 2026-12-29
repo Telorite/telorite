@@ -1,5 +1,5 @@
 diff --git a/crates/teloxide-core/src/outbound/outbox.rs b/crates/teloxide-core/src/outbound/outbox.rs
-index 773573bc2f80fd43b605eebd18683904befd5ee1..16662c34df6fca33f1c5474e934324b320898bd6 100644
+index 754f8c3b219a380223d366ac8809da393e8c9ed5..4c73e65b2098f253f88da572a7e58a0743421828 100644
 --- a/crates/teloxide-core/src/outbound/outbox.rs
 +++ b/crates/teloxide-core/src/outbound/outbox.rs
 @@ -644,7 +644,7 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {

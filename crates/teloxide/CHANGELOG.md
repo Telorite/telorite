@@ -82,6 +82,10 @@ public-contract breaks use minor releases.
   `DraftFlushError::SegmentChanged` rather than confirming a different segment.
 - Distinguish cleanup callbacks that have actually started from follow-up
   requests waiting for admission, retaining uncertainty from earlier requests.
+  Reject new cleanup callbacks at or after their sampled enclosing deadline,
+  including simultaneous permit readiness, and refund only a held unstarted
+  permit. A stored best-effort cleanup timeout preserves the primary result
+  and previous unresolved uncertainty. This is a cooperative sampled boundary.
 - Preserve unexpired rate-window debits across removal and re-addition,
   without double-counting or resurrecting expired debits; exact refunds
   remain possible. Reject exhausted outbound job identities before replacing
@@ -94,7 +98,7 @@ public-contract breaks use minor releases.
 - Add class-level independent contract and integration regressions for
   attribution, Unicode folding, scheduler scopes and Outbox lifecycle,
   webhook ownership, Drafter delivery, and ordinary/durable polling.
-- Require 197 frozen named regression scenarios and 67 additional named
+- Require 203 frozen named regression scenarios and 67 additional named
   async regressions across the native compiler lanes, including every facade
   limiter parity case; separately require native Storage V2 renewal tests.
   Generate 122 asynchronous trace identities and audit 44 independent Lean theorem reports;

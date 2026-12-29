@@ -1,0 +1,17 @@
+'CleanupDeadline.tie_admission_refund' does not depend on any axioms
+'CleanupDeadline.late_admission_refund' does not depend on any axioms
+'CleanupDeadline.tie_admission_no_permit' does not depend on any axioms
+'CleanupDeadline.before_admission_transfers' does not depend on any axioms
+'CleanupDeadline.before_admission_pending' does not depend on any axioms
+'CleanupDeadline.tie_invocation_refund' does not depend on any axioms
+'CleanupDeadline.late_invocation_refund' does not depend on any axioms
+'CleanupDeadline.before_invocation_starts' does not depend on any axioms
+'CleanupDeadline.invocation_requires_permit' does not depend on any axioms
+'CleanupDeadline.waiting_timeout_no_charge' depends on axioms: [propext]
+'CleanupDeadline.held_timeout_no_request' depends on axioms: [propext]
+'CleanupDeadline.started_timeout_retains_uncertainty' depends on axioms: [propext]
+'CleanupDeadline.settled_known_local_deadline' depends on axioms: [propext]
+'CleanupDeadline.prior_unknown_survives_local_refusal' depends on axioms: [propext]
+'CleanupDeadline.prior_unknown_survives_later_known' depends on axioms: [propext]
+'CleanupDeadline.actual_unknown_stays_unknown' depends on axioms: [propext]
+'CleanupDeadline.prior_primary_unchanged' depends on axioms: [propext]

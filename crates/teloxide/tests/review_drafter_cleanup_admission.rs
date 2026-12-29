@@ -11,10 +11,10 @@ use std::{
 
 use telorite::{
     drafter::{
-        DeliveryCertainty, DraftAbortError, DraftCommitError, DraftConfig, DraftFinishError,
-        Drafter, DrafterAcquireError, DrafterBackend, DrafterCapabilities, DrafterErrorClass,
-        DrafterErrorDisposition, DrafterErrorEvent, DrafterEvent, DrafterEventKind,
-        DrafterMetricsCollector, DrafterMode, DrafterObserver, DrafterOperation,
+        CleanupFailure, DeliveryCertainty, DraftAbortError, DraftCommitError, DraftConfig,
+        DraftFinishError, Drafter, DrafterAcquireError, DrafterBackend, DrafterCapabilities,
+        DrafterErrorClass, DrafterErrorDisposition, DrafterErrorEvent, DrafterEvent,
+        DrafterEventKind, DrafterMetricsCollector, DrafterMode, DrafterObserver, DrafterOperation,
         DrafterOutboundLimiter, DrafterPermit, DrafterPermitCompletion, DrafterPriority,
         DrafterRateLimitKey, DrafterRateLimitScope, DrafterRateLimiter, DrafterRequestClass,
         DrafterRequestContext, DrafterRequestError, PreviewAck,
@@ -1008,5 +1008,705 @@ async fn multi_request_abort_timeout_distinguishes_followup_admission_from_start
 async fn multi_request_success_cleanup_timeout_distinguishes_followup_admission_from_started() {
     for second_started in [false, true] {
         check_two_cleanup_timeout(false, second_started).await;
+    }
+}
+
+// Deadline/ready-permit coordinate: the public worker is held either at
+// initial cleanup admission (real granted permit) or before repolling an
+// already enqueued followup context.execute. Both are ordinary cooperative
+// local callbacks. Only the test controls virtual clock and readiness;
+// no external API or credentials are involved.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DeadlineTieStage {
+    Initial,
+    Followup,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DeadlineTieRoute {
+    CommitAccepted,
+    CommitRejected,
+    FinishAccepted,
+    FinishRejected,
+    Abort,
+}
+
+#[derive(Default)]
+struct DeadlineTieJournal {
+    cleanup_origin: Mutex<Option<tokio::time::Instant>>,
+    held: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    backend_cleanup: AtomicUsize,
+    callbacks: AtomicUsize,
+    confirmed: AtomicUsize,
+}
+
+struct DeadlineTieLimiter {
+    base: DrafterOutboundLimiter,
+    journal: Arc<DeadlineTieJournal>,
+    stage: DeadlineTieStage,
+}
+
+impl DrafterRateLimiter for DeadlineTieLimiter {
+    async fn acquire(
+        &self,
+        key: DrafterRateLimitKey,
+        priority: DrafterPriority,
+        class: DrafterRequestClass,
+    ) -> Result<DrafterPermit, DrafterAcquireError> {
+        let cleanup =
+            priority == DrafterPriority::ChangedPreview && class == DrafterRequestClass::Mutation;
+        if cleanup {
+            let previous =
+                self.journal.cleanup_origin.lock().unwrap().replace(tokio::time::Instant::now());
+            assert!(previous.is_none(), "one initial cleanup acquisition");
+        }
+        let permit = self.base.acquire(key, priority, class).await?;
+        if cleanup && self.stage == DeadlineTieStage::Initial {
+            // Real granted permit is held, not a mock of a grant result.
+            self.journal.held.notify_one();
+            self.journal.release.notified().await;
+        }
+        Ok(permit)
+    }
+
+    fn penalize(&self, scope: DrafterRateLimitScope, delay: Duration) {
+        self.base.penalize(scope, delay);
+    }
+
+    fn uses_request_scheduler(&self) -> bool {
+        true
+    }
+
+    fn completion_handles_retry_after(&self) -> bool {
+        self.base.completion_handles_retry_after()
+    }
+
+    fn request_context(
+        &self,
+        permit: DrafterPermit,
+        key: DrafterRateLimitKey,
+        priority: DrafterPriority,
+    ) -> Result<DrafterRequestContext, DrafterPermit> {
+        self.base.request_context(permit, key, priority)
+    }
+}
+
+struct DeadlineTieBackend {
+    context: Option<DrafterRequestContext>,
+    journal: Arc<DeadlineTieJournal>,
+    stage: DeadlineTieStage,
+    rejected: bool,
+}
+
+impl DeadlineTieBackend {
+    async fn primary(&mut self, payload: &str) -> Result<String, DrafterRequestError> {
+        let rejected = self.rejected;
+        self.context
+            .take()
+            .expect("actual primary context")
+            .execute(DrafterRequestClass::Send, || async move {
+                if rejected {
+                    Err(RequestError::Api(ApiError::ChatNotFound))
+                } else {
+                    Ok(payload.to_owned())
+                }
+            })
+            .await
+    }
+
+    async fn cleanup(&mut self) -> Result<(), DrafterRequestError> {
+        self.journal.backend_cleanup.fetch_add(1, Ordering::SeqCst);
+        let mut context = self.context.take().expect("actual cleanup context");
+        let journal = self.journal.clone();
+        context
+            .execute(DrafterRequestClass::Mutation, || {
+                // Count at callback invocation, not merely when async body is
+                // polled. This is the boundary at which external effects become
+                // possible in a real backend.
+                journal.callbacks.fetch_add(1, Ordering::SeqCst);
+                async {
+                    journal.confirmed.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                }
+            })
+            .await?;
+        if self.stage == DeadlineTieStage::Followup {
+            let journal = self.journal.clone();
+            let mut second = Box::pin(context.execute(DrafterRequestClass::Mutation, || {
+                journal.callbacks.fetch_add(1, Ordering::SeqCst);
+                async {
+                    journal.confirmed.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                }
+            }));
+            // Actual queue actor receives this later request. Hold its
+            // future after its first Pending poll; the queue can now grant
+            // without the worker repolling and starting the callback.
+            assert!(futures::poll!(second.as_mut()).is_pending());
+            self.journal.held.notify_one();
+            self.journal.release.notified().await;
+            second.await?;
+        }
+        Ok(())
+    }
+}
+
+impl DrafterBackend for DeadlineTieBackend {
+    type Preview = String;
+    type Final = String;
+    type SegmentOutput = String;
+    type Output = String;
+    type Error = DrafterRequestError;
+
+    fn capabilities(&self) -> DrafterCapabilities {
+        DrafterCapabilities {
+            mode: DrafterMode::EditInPlace,
+            expires_without_refresh: false,
+            supports_draft_thinking: false,
+            supports_rich_preview: false,
+        }
+    }
+
+    fn supports_request_scheduler(&self) -> bool {
+        true
+    }
+    fn set_request_context(&mut self, context: Option<DrafterRequestContext>) {
+        self.context = context;
+    }
+    fn first_request_class(&self, operation: DrafterOperation) -> DrafterRequestClass {
+        if operation == DrafterOperation::Cleanup {
+            DrafterRequestClass::Mutation
+        } else {
+            DrafterRequestClass::Send
+        }
+    }
+    fn abort_request_possible(&self) -> bool {
+        true
+    }
+    fn cleanup_after_delivery_possible(&self) -> bool {
+        true
+    }
+
+    async fn update(&mut self, _: String) -> Result<PreviewAck, Self::Error> {
+        panic!("no preview expected in terminal-only deadline tie test")
+    }
+    async fn commit_segment(&mut self, payload: &String) -> Result<String, Self::Error> {
+        self.primary(payload).await
+    }
+    async fn finish(&mut self, payload: &String) -> Result<String, Self::Error> {
+        self.primary(payload).await
+    }
+    async fn abort(&mut self) -> Result<(), Self::Error> {
+        self.cleanup().await
+    }
+    async fn cleanup_after_delivery(&mut self) -> Result<(), Self::Error> {
+        self.cleanup().await
+    }
+    fn is_request_timeout(&self, error: &Self::Error) -> bool {
+        matches!(error, DrafterRequestError::Timeout)
+    }
+    fn classify_error(&self, _: DrafterOperation, error: &Self::Error) -> DrafterErrorDisposition {
+        match error {
+            DrafterRequestError::Inner(RequestError::Api(ApiError::ChatNotFound)) => {
+                DrafterErrorDisposition {
+                    class: DrafterErrorClass::Permanent,
+                    delivery: DeliveryCertainty::Rejected,
+                }
+            }
+            DrafterRequestError::Timeout => DrafterErrorDisposition {
+                class: DrafterErrorClass::Ambiguous,
+                delivery: DeliveryCertainty::Unknown,
+            },
+            other => panic!("unexpected local synthetic error: {other:?}"),
+        }
+    }
+}
+
+async fn check_cleanup_ready_deadline_tie(
+    stage: DeadlineTieStage,
+    route: DeadlineTieRoute,
+    release_at_ms: u64,
+) {
+    const DEADLINE: Duration = Duration::from_millis(40);
+    let initial_time = tokio::time::Instant::now();
+    let queue = OutboundQueue::new_spawn(OutboundSettings {
+        limits: OutboundLimits { global: Vec::new(), chat: Vec::new() },
+        queue_capacity: 16,
+        aging: AgingPolicy { quantum: Duration::from_secs(1), max_boost: u8::MAX },
+    })
+    .unwrap();
+    let (sender, events) = std::sync::mpsc::channel();
+    queue.handle().set_observer(Arc::new(CompletionObserver(sender)));
+    assert!(queue.handle().snapshot().await.is_some());
+    let journal = Arc::new(DeadlineTieJournal::default());
+    let observer = Arc::new(Observer::default());
+    let rejected =
+        matches!(route, DeadlineTieRoute::CommitRejected | DeadlineTieRoute::FinishRejected);
+    let backend = DeadlineTieBackend { context: None, journal: journal.clone(), stage, rejected };
+    let limiter = DeadlineTieLimiter {
+        base: DrafterOutboundLimiter::new(queue.clone()),
+        journal: journal.clone(),
+        stage,
+    };
+    let (mut owner, _sink) = Drafter::snapshots_with_observer(
+        backend,
+        limiter,
+        DraftConfig {
+            request_timeout: DEADLINE,
+            terminal_timeout: Duration::from_secs(1),
+            terminal_retry_budget: 0,
+            ..DraftConfig::default()
+        },
+        observer.clone(),
+    )
+    .unwrap();
+    let mut terminal = Box::pin(async move {
+        match route {
+            DeadlineTieRoute::CommitAccepted | DeadlineTieRoute::CommitRejected => {
+                commit_result(owner.commit_segment("payload".to_owned()).await)
+            }
+            DeadlineTieRoute::FinishAccepted | DeadlineTieRoute::FinishRejected => {
+                finish_result(owner.finish("payload".to_owned()).await)
+            }
+            DeadlineTieRoute::Abort => abort_result(owner.abort().await),
+        }
+    });
+    assert!(futures::poll!(terminal.as_mut()).is_pending());
+    // Actual gate signal is emitted by the granted custom limiter or the
+    // manually held followup future. Wall-only failure watchdog does not
+    // advance the paused clock; successful synchronization is real Notify.
+    let (watchdog, mut expired) = tokio::sync::oneshot::channel::<()>();
+    let (cancel, done) = std::sync::mpsc::channel::<()>();
+    let watchdog_thread = std::thread::spawn(move || {
+        if matches!(
+            done.recv_timeout(Duration::from_secs(3)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ) {
+            let _ = watchdog.send(());
+        }
+    });
+    tokio::select! {
+        biased;
+        _ = journal.held.notified() => {},
+        _ = &mut expired => panic!("actual cleanup readiness gate absent"),
+    }
+    let _ = cancel.send(());
+    watchdog_thread.join().unwrap();
+    // Require the real scheduler grant, not just future enqueue. The
+    // actor snapshot itself is the asynchronous barrier; no arbitrary
+    // sleeps/clock increments to make this predicate hold.
+    let snapshot = queue.handle().snapshot().await.unwrap();
+    assert_eq!(
+        (snapshot.pending, snapshot.in_flight),
+        (0, 1),
+        "both cases must hold a real unconsumed granted permit"
+    );
+    let prior = usize::from(stage == DeadlineTieStage::Followup);
+    assert_eq!(journal.callbacks.load(Ordering::SeqCst), prior);
+    assert_eq!(journal.confirmed.load(Ordering::SeqCst), prior);
+    assert_eq!(journal.backend_cleanup.load(Ordering::SeqCst), prior);
+    let origin = journal.cleanup_origin.lock().unwrap().expect("actual initial acquire time");
+    assert_eq!(origin, initial_time, "no hidden advance before readiness cut");
+    let release_at = Duration::from_millis(release_at_ms);
+    // Current-thread runtime: first poll of explicit advance sets the
+    // clock before yielding. Release the real held gate in this same
+    // synchronous poll, before the worker can run. At the exact/late
+    // boundary the permit and deadline are ready together.
+    let mut advance = Box::pin(tokio::time::advance(release_at));
+    assert!(futures::poll!(advance.as_mut()).is_pending());
+    assert_eq!(tokio::time::Instant::now(), origin + release_at);
+    journal.release.notify_one();
+    advance.await;
+    let outcome = terminal.await;
+    let expired = release_at >= DEADLINE;
+    let allowed = !expired;
+    let actual_callbacks = journal.callbacks.load(Ordering::SeqCst);
+    assert_eq!(
+        actual_callbacks,
+        prior + usize::from(allowed),
+        "cleanup callback must not begin at or after enclosing deadline: {stage:?} {route:?} \
+         release={release_at_ms}ms"
+    );
+    assert_eq!(journal.confirmed.load(Ordering::SeqCst), actual_callbacks);
+    assert_eq!(
+        journal.backend_cleanup.load(Ordering::SeqCst),
+        usize::from(stage == DeadlineTieStage::Followup || allowed)
+    );
+    let expected_outcome = match route {
+        DeadlineTieRoute::CommitAccepted | DeadlineTieRoute::FinishAccepted => "Ok",
+        DeadlineTieRoute::CommitRejected | DeadlineTieRoute::FinishRejected => {
+            "Backend:Permanent:Rejected"
+        }
+        DeadlineTieRoute::Abort if expired => "RequestTimeout",
+        DeadlineTieRoute::Abort => "Ok",
+    };
+    assert_eq!(outcome, expected_outcome, "primary/abort public result");
+    let mut expected = Vec::new();
+    if route != DeadlineTieRoute::Abort {
+        expected.push(if rejected {
+            OutboundCompletion::Failed
+        } else {
+            OutboundCompletion::Success
+        });
+    }
+    if stage == DeadlineTieStage::Followup {
+        expected.push(OutboundCompletion::Success);
+    }
+    expected.push(if expired {
+        OutboundCompletion::NoRequest
+    } else {
+        OutboundCompletion::Success
+    });
+    let snapshot = queue.handle().snapshot().await.unwrap();
+    assert_eq!((snapshot.pending, snapshot.in_flight), (0, 0));
+    assert_eq!(
+        completions(&queue, events).await,
+        expected,
+        "unused granted permit must refund exactly once"
+    );
+    let mut expected_events = Vec::new();
+    if route == DeadlineTieRoute::Abort {
+        expected_events.push((DrafterEventKind::Abort, None));
+    }
+    if expired {
+        expected_events.extend([
+            (DrafterEventKind::OperationDeadlineExceeded, None),
+            (DrafterEventKind::CleanupError, None),
+        ]);
+    }
+    assert_eq!(
+        *observer.cleanup.lock().unwrap(),
+        expected_events,
+        "pre-request deadline must not invent uncertain backend delivery"
+    );
+    assert_eq!(observer.metrics.snapshot().cleanup_failures, u64::from(expired));
+}
+
+async fn deadline_tie_routes(stage: DeadlineTieStage, release_at: u64) {
+    for route in [
+        DeadlineTieRoute::CommitAccepted,
+        DeadlineTieRoute::CommitRejected,
+        DeadlineTieRoute::FinishAccepted,
+        DeadlineTieRoute::FinishRejected,
+        DeadlineTieRoute::Abort,
+    ] {
+        check_cleanup_ready_deadline_tie(stage, route, release_at).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cleanup_initial_ready_permit_at_deadline_never_invokes_backend() {
+    deadline_tie_routes(DeadlineTieStage::Initial, 40).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cleanup_followup_ready_permit_at_deadline_never_invokes_callback() {
+    deadline_tie_routes(DeadlineTieStage::Followup, 40).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cleanup_ready_permits_just_before_deadline_can_execute() {
+    for stage in [DeadlineTieStage::Initial, DeadlineTieStage::Followup] {
+        deadline_tie_routes(stage, 39).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cleanup_ready_permits_after_deadline_never_invoke_callbacks() {
+    for stage in [DeadlineTieStage::Initial, DeadlineTieStage::Followup] {
+        deadline_tie_routes(stage, 41).await;
+    }
+}
+
+// Standard best-effort cleanup backends can store a typed timeout and
+// return Ok. This control gates before a later acquire (no permit yet),
+// so the expired start must return the local Timeout immediately instead
+// of inventing an unknown remote effect through the stored failure path.
+struct StoredDeadlineBackend {
+    inner: DeadlineTieBackend,
+    prior_unknown: bool,
+    stored: Arc<AtomicUsize>,
+    taken: Arc<AtomicUsize>,
+    failure: Option<CleanupFailure<DrafterRequestError>>,
+}
+
+impl StoredDeadlineBackend {
+    async fn stored_cleanup(&mut self) -> Result<(), DrafterRequestError> {
+        let journal = self.inner.journal.clone();
+        let mut context = self.inner.context.take().expect("actual cleanup context");
+        journal.backend_cleanup.fetch_add(1, Ordering::SeqCst);
+        let prior_unknown = self.prior_unknown;
+        let first = context
+            .execute(DrafterRequestClass::Mutation, || {
+                journal.callbacks.fetch_add(1, Ordering::SeqCst);
+                async {
+                    if prior_unknown {
+                        Err(RequestError::Api(ApiError::ServerFailure(500)))
+                    } else {
+                        journal.confirmed.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    }
+                }
+            })
+            .await;
+        if prior_unknown {
+            assert!(matches!(
+                first,
+                Err(DrafterRequestError::Inner(RequestError::Api(ApiError::ServerFailure(500))))
+            ));
+        } else {
+            first.unwrap();
+        }
+        // This cut intentionally contains no later queued/granted permit.
+        // On expiry the backend must receive a typed local refusal without
+        // ever starting or acquiring the followup.
+        journal.held.notify_one();
+        journal.release.notified().await;
+        let second = context
+            .execute(DrafterRequestClass::Mutation, || {
+                journal.callbacks.fetch_add(1, Ordering::SeqCst);
+                async {
+                    journal.confirmed.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                }
+            })
+            .await;
+        if let Err(error) = second {
+            self.stored.fetch_add(1, Ordering::SeqCst);
+            self.failure = Some(CleanupFailure { message_id: MessageId(17), error });
+        }
+        // Real best-effort semantics: the primary result is unchanged.
+        Ok(())
+    }
+}
+
+impl DrafterBackend for StoredDeadlineBackend {
+    type Preview = String;
+    type Final = String;
+    type SegmentOutput = String;
+    type Output = String;
+    type Error = DrafterRequestError;
+
+    fn capabilities(&self) -> DrafterCapabilities {
+        self.inner.capabilities()
+    }
+    fn supports_request_scheduler(&self) -> bool {
+        true
+    }
+    fn set_request_context(&mut self, context: Option<DrafterRequestContext>) {
+        self.inner.context = context;
+    }
+    fn first_request_class(&self, operation: DrafterOperation) -> DrafterRequestClass {
+        self.inner.first_request_class(operation)
+    }
+    fn abort_request_possible(&self) -> bool {
+        true
+    }
+    fn cleanup_after_delivery_possible(&self) -> bool {
+        true
+    }
+    async fn update(&mut self, _: String) -> Result<PreviewAck, Self::Error> {
+        panic!("no preview expected in stored-deadline test")
+    }
+    async fn commit_segment(&mut self, payload: &String) -> Result<String, Self::Error> {
+        self.inner.primary(payload).await
+    }
+    async fn finish(&mut self, payload: &String) -> Result<String, Self::Error> {
+        self.inner.primary(payload).await
+    }
+    async fn abort(&mut self) -> Result<(), Self::Error> {
+        self.stored_cleanup().await
+    }
+    async fn cleanup_after_delivery(&mut self) -> Result<(), Self::Error> {
+        self.stored_cleanup().await
+    }
+    fn is_request_timeout(&self, error: &Self::Error) -> bool {
+        matches!(error, DrafterRequestError::Timeout)
+    }
+    fn classify_error(
+        &self,
+        operation: DrafterOperation,
+        error: &Self::Error,
+    ) -> DrafterErrorDisposition {
+        self.inner.classify_error(operation, error)
+    }
+    fn take_cleanup_failure(&mut self) -> Option<CleanupFailure<Self::Error>> {
+        let failure = self.failure.take();
+        if failure.is_some() {
+            self.taken.fetch_add(1, Ordering::SeqCst);
+        }
+        failure
+    }
+}
+
+async fn check_stored_deadline_before_followup_acquire(
+    route: DeadlineTieRoute,
+    prior_unknown: bool,
+) {
+    const DEADLINE: Duration = Duration::from_millis(40);
+    let initial_time = tokio::time::Instant::now();
+    let queue = OutboundQueue::new_spawn(OutboundSettings {
+        limits: OutboundLimits { global: Vec::new(), chat: Vec::new() },
+        queue_capacity: 16,
+        aging: AgingPolicy { quantum: Duration::from_secs(1), max_boost: u8::MAX },
+    })
+    .unwrap();
+    let (sender, events) = std::sync::mpsc::channel();
+    queue.handle().set_observer(Arc::new(CompletionObserver(sender)));
+    assert!(queue.handle().snapshot().await.is_some());
+    let journal = Arc::new(DeadlineTieJournal::default());
+    let observer = Arc::new(Observer::default());
+    let stored = Arc::new(AtomicUsize::new(0));
+    let taken = Arc::new(AtomicUsize::new(0));
+    let rejected =
+        matches!(route, DeadlineTieRoute::CommitRejected | DeadlineTieRoute::FinishRejected);
+    let backend = StoredDeadlineBackend {
+        inner: DeadlineTieBackend {
+            context: None,
+            journal: journal.clone(),
+            stage: DeadlineTieStage::Followup,
+            rejected,
+        },
+        prior_unknown,
+        stored: stored.clone(),
+        taken: taken.clone(),
+        failure: None,
+    };
+    let limiter = DeadlineTieLimiter {
+        base: DrafterOutboundLimiter::new(queue.clone()),
+        journal: journal.clone(),
+        stage: DeadlineTieStage::Followup,
+    };
+    let (mut owner, _sink) = Drafter::snapshots_with_observer(
+        backend,
+        limiter,
+        DraftConfig {
+            request_timeout: DEADLINE,
+            terminal_timeout: Duration::from_secs(1),
+            terminal_retry_budget: 0,
+            ..DraftConfig::default()
+        },
+        observer.clone(),
+    )
+    .unwrap();
+    let mut terminal = Box::pin(async move {
+        match route {
+            DeadlineTieRoute::CommitAccepted | DeadlineTieRoute::CommitRejected => {
+                commit_result(owner.commit_segment("payload".to_owned()).await)
+            }
+            DeadlineTieRoute::FinishAccepted | DeadlineTieRoute::FinishRejected => {
+                finish_result(owner.finish("payload".to_owned()).await)
+            }
+            DeadlineTieRoute::Abort => abort_result(owner.abort().await),
+        }
+    });
+    assert!(futures::poll!(terminal.as_mut()).is_pending());
+    let (watchdog, mut expired) = tokio::sync::oneshot::channel::<()>();
+    let (cancel, done) = std::sync::mpsc::channel::<()>();
+    let watchdog_thread = std::thread::spawn(move || {
+        if matches!(
+            done.recv_timeout(Duration::from_secs(3)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ) {
+            let _ = watchdog.send(());
+        }
+    });
+    tokio::select! {
+        biased;
+        _ = journal.held.notified() => {},
+        _ = &mut expired => panic!("actual pre-followup readiness gate absent"),
+    }
+    let _ = cancel.send(());
+    watchdog_thread.join().unwrap();
+    let snapshot = queue.handle().snapshot().await.unwrap();
+    assert_eq!((snapshot.pending, snapshot.in_flight), (0, 0), "no second permit exists");
+    assert_eq!(journal.callbacks.load(Ordering::SeqCst), 1);
+    assert_eq!(journal.confirmed.load(Ordering::SeqCst), usize::from(!prior_unknown));
+    let origin = journal.cleanup_origin.lock().unwrap().expect("actual cleanup entry");
+    assert_eq!(origin, initial_time);
+    let mut advance = Box::pin(tokio::time::advance(DEADLINE));
+    assert!(futures::poll!(advance.as_mut()).is_pending());
+    assert_eq!(tokio::time::Instant::now(), origin + DEADLINE);
+    journal.release.notify_one();
+    advance.await;
+    let outcome = terminal.await;
+    assert_eq!(
+        stored.load(Ordering::SeqCst),
+        1,
+        "expired pre-acquire callback must return stored typed timeout without queueing"
+    );
+    assert_eq!(taken.load(Ordering::SeqCst), 1, "actual worker consumed stored timeout once");
+    assert_eq!(journal.callbacks.load(Ordering::SeqCst), 1);
+    assert_eq!(journal.confirmed.load(Ordering::SeqCst), usize::from(!prior_unknown));
+    assert_eq!(journal.backend_cleanup.load(Ordering::SeqCst), 1);
+    let expected_outcome = if rejected { "Backend:Permanent:Rejected" } else { "Ok" };
+    assert_eq!(outcome, expected_outcome, "best-effort/stored failure preserves public result");
+    let mut expected = Vec::new();
+    if route != DeadlineTieRoute::Abort {
+        expected.push(if rejected {
+            OutboundCompletion::Failed
+        } else {
+            OutboundCompletion::Success
+        });
+    }
+    expected.push(if prior_unknown {
+        OutboundCompletion::Failed
+    } else {
+        OutboundCompletion::Success
+    });
+    let snapshot = queue.handle().snapshot().await.unwrap();
+    assert_eq!((snapshot.pending, snapshot.in_flight), (0, 0));
+    assert_eq!(
+        completions(&queue, events).await,
+        expected,
+        "no owned followup permit, no invented refund"
+    );
+    let mut expected_events = Vec::new();
+    if route == DeadlineTieRoute::Abort {
+        expected_events.push((DrafterEventKind::Abort, None));
+    }
+    if prior_unknown {
+        let disposition = DrafterErrorDisposition {
+            class: DrafterErrorClass::Ambiguous,
+            delivery: DeliveryCertainty::Unknown,
+        };
+        expected_events.extend([
+            (DrafterEventKind::BackendTimeout, Some(disposition)),
+            (DrafterEventKind::CleanupError, Some(disposition)),
+        ]);
+    } else {
+        expected_events.extend([
+            (DrafterEventKind::OperationDeadlineExceeded, None),
+            (DrafterEventKind::CleanupError, None),
+        ]);
+    }
+    assert_eq!(
+        *observer.cleanup.lock().unwrap(),
+        expected_events,
+        "stored local deadline must preserve earlier uncertainty and not invent new uncertainty"
+    );
+    assert_eq!(observer.metrics.snapshot().cleanup_failures, 1, "stored timeout counted once");
+}
+
+#[tokio::test(start_paused = true)]
+async fn stored_pre_request_deadline_is_local_after_resolved_cleanup() {
+    for route in [
+        DeadlineTieRoute::CommitRejected,
+        DeadlineTieRoute::FinishAccepted,
+        DeadlineTieRoute::Abort,
+    ] {
+        check_stored_deadline_before_followup_acquire(route, false).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stored_pre_request_deadline_retains_prior_unresolved_cleanup() {
+    for route in [
+        DeadlineTieRoute::CommitRejected,
+        DeadlineTieRoute::FinishAccepted,
+        DeadlineTieRoute::Abort,
+    ] {
+        check_stored_deadline_before_followup_acquire(route, true).await;
     }
 }

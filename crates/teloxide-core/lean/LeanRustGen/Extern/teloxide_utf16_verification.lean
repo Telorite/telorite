@@ -179,6 +179,9 @@ def teloxide_utf16_verification.model_outbox_executor_poll_retained.rs : type_of
 @[extern "rs:crate::model_drafter_timer_deadline(_,_,_)"]
 def teloxide_utf16_verification.model_drafter_timer_deadline.rs : type_of% @teloxide_utf16_verification.model_drafter_timer_deadline := @teloxide_utf16_verification.model_drafter_timer_deadline
 
+@[extern "rs:crate::model_drafter_enclosing_start(_)"]
+def teloxide_utf16_verification.model_drafter_enclosing_start.rs : type_of% @teloxide_utf16_verification.model_drafter_enclosing_start := @teloxide_utf16_verification.model_drafter_enclosing_start
+
 @[extern "rs:crate::model_url_leading_scheme_colon(_,_)"]
 def teloxide_utf16_verification.model_url_leading_scheme_colon.rs : type_of% @teloxide_utf16_verification.model_url_leading_scheme_colon := @teloxide_utf16_verification.model_url_leading_scheme_colon
 

@@ -138,19 +138,40 @@ impl RetryFeedbackReceipt {
 /// A context is serial (`execute` takes `&mut self`); an earlier unresolved
 /// request must remain sticky even when a later request is acknowledged.
 #[derive(Clone, Default)]
-pub(super) struct CleanupProgressReceipt(Arc<AtomicBool>);
+pub(super) struct CleanupProgressReceipt(Arc<CleanupProgress>);
+
+#[derive(Default)]
+struct CleanupProgress {
+    unconfirmed: AtomicBool,
+    deadline_before_request: AtomicBool,
+    deadline_reported: AtomicBool,
+}
 
 impl CleanupProgressReceipt {
     fn begin_request(&self) -> bool {
-        self.0.swap(true, Ordering::AcqRel)
+        self.0.unconfirmed.swap(true, Ordering::AcqRel)
     }
 
     fn settle_request(&self, prior_unconfirmed: bool) {
-        self.0.store(prior_unconfirmed, Ordering::Release);
+        self.0.unconfirmed.store(prior_unconfirmed, Ordering::Release);
     }
 
     pub(super) fn has_unconfirmed_request(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.unconfirmed.load(Ordering::Acquire)
+    }
+
+    fn deny_expired_start(&self) {
+        self.0.deadline_before_request.store(true, Ordering::Release);
+    }
+
+    pub(super) fn deadline_before_request(&self) -> bool {
+        self.0.deadline_before_request.load(Ordering::Acquire)
+    }
+
+    /// The local denial can appear as either a direct operation timeout or
+    /// a stored best-effort CleanupFailure. Report that event only once.
+    pub(super) fn claim_deadline_observation(&self) -> bool {
+        !self.0.deadline_reported.swap(true, Ordering::AcqRel)
     }
 }
 
@@ -239,6 +260,16 @@ impl DrafterRequestContext {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T, RequestError>>,
     {
+        // If a later request has no transferred permit and the enclosing
+        // deadline has already elapsed, do not enqueue a new admission.
+        if self.initial_permit.is_none()
+            && !super::machine::enclosing_deadline_allows_start(self.enclosing_deadline)
+        {
+            if let Some(receipt) = &self.cleanup_progress {
+                receipt.deny_expired_start();
+            }
+            return Err(DrafterRequestError::Timeout);
+        }
         let permit = match self.initial_permit.take() {
             Some(permit) => permit,
             None => self
@@ -247,25 +278,15 @@ impl DrafterRequestContext {
                 .await
                 .map_err(DrafterRequestError::Acquire)?,
         };
-        // Awaiting a later permit is not an external request. Mark uncertainty
-        // only at callback invocation, after acquisition and deadline checks.
-        let mut previous_unconfirmed = None;
-        let start = || {
-            previous_unconfirmed =
-                self.cleanup_progress.as_ref().map(CleanupProgressReceipt::begin_request);
-            request()
-        };
-        let result = match (self.request_timeout, self.enclosing_deadline) {
+        let deadline = match (self.request_timeout, self.enclosing_deadline) {
             (Some(timeout), Some(enclosing_deadline)) => {
-                // A missing later deadline cannot outrun this checked bound.
-                // Keep representable per-request deadlines unchanged, including
-                // ties.
-                let deadline = super::machine::checked_enclosed_timer_deadline(
+                // Preserve representable per-request timer semantics. The
+                // enclosing operation still bounds the whole backend call.
+                Some(super::machine::checked_enclosed_timer_deadline(
                     tokio::time::Instant::now(),
                     timeout,
                     enclosing_deadline,
-                );
-                tokio::time::timeout_at(deadline, start()).await
+                ))
             }
             (Some(timeout), None) => {
                 let Some(deadline) =
@@ -274,9 +295,28 @@ impl DrafterRequestContext {
                     permit.complete(DrafterPermitCompletion::NoRequest).await;
                     return Err(DrafterRequestError::Timeout);
                 };
-                tokio::time::timeout_at(deadline, start()).await
+                Some(deadline)
             }
-            (None, _) => Ok(start().await),
+            (None, _) => None,
+        };
+        // Acquiring a permit and waking its receiver does not prove that the
+        // enclosing deadline still lies in the future. Sample again at the
+        // callback boundary: there is no await between this check, marking
+        // uncertainty and invoking the callback.
+        if !super::machine::enclosing_deadline_allows_start(self.enclosing_deadline) {
+            if let Some(receipt) = &self.cleanup_progress {
+                receipt.deny_expired_start();
+            }
+            permit.complete(DrafterPermitCompletion::NoRequest).await;
+            return Err(DrafterRequestError::Timeout);
+        }
+        let previous_unconfirmed =
+            self.cleanup_progress.as_ref().map(CleanupProgressReceipt::begin_request);
+        let future = request();
+        let result = if let Some(deadline) = deadline {
+            tokio::time::timeout_at(deadline, future).await
+        } else {
+            Ok(future.await)
         };
         if let (Some(receipt), Some(previous)) = (&self.cleanup_progress, previous_unconfirmed) {
             let known = match &result {

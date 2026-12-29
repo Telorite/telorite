@@ -1083,11 +1083,29 @@ items = [
 label = "refines"
 spec = "drafter_timer_deadline_spec.choose"
 spec_block = "crate::drafter_timer_deadline_spec"
-spec_hash = "sha256:196868b82723cf0638bffb3dbbd5f9ddb9276165b7ff61b9909eaedb57f4d1af"
-hash = "sha256:958f9540cdc0d39ab20b1b2410167b95456d5206098c504e364d8ae759aa937b"
+spec_hash = "sha256:b6e7146a30999e5a7660a8ef1a90aeb3a764cc6699bf7c83a2897ca3ba556d1c"
+hash = "sha256:3cbb09ddde154f321e7935e5d2b996865d7c63fb18e6340bc2772b58ad857858"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/DrafterTimerDeadline.lean:9"
+
+[[model]]
+rust = "crate::model_drafter_enclosing_start"
+lean = "teloxide_utf16_verification.model_drafter_enclosing_start"
+items = [
+  { rust = "crate::drafter_timer_deadline_policy::allow_enclosing_start", hash = "sha256:34f1ff87c0692d7cb17ea7a7df891118b596a3c77e4aa2a12181c9fb3638d402" },
+  { rust = "crate::model_drafter_enclosing_start", hash = "sha256:d3c78f48cab4b8f6d58d734e4124c1dedbc64b9d542ef28bd9ef7ff7fb4f779c" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "drafter_timer_deadline_spec.allowStart"
+spec_block = "crate::drafter_timer_deadline_spec"
+spec_hash = "sha256:b6e7146a30999e5a7660a8ef1a90aeb3a764cc6699bf7c83a2897ca3ba556d1c"
+hash = "sha256:981ff26c0be68b13a4e2ff71e9cffb9a76fe35d905652d695876d884f8e2267d"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/DrafterTimerDeadline.lean:19"
 
 [[model]]
 rust = "crate::model_url_leading_scheme_colon"

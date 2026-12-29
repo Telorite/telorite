@@ -482,7 +482,11 @@ jobs:
           set -euo pipefail
           report=$(mktemp)
           trap 'rm -f -- "$report"' EXIT
+          source_capture_dir=$(mktemp -d)
+          trap 'rm -f -- "$report"; rm -rf -- "$source_capture_dir"' EXIT
           python3 scripts/check_async_protocol_contract.py --self-test
+          python3 -B verification/cleanroom/class-coverage/check_composed_class_ci.py \
+            --root "$GITHUB_WORKSPACE" --ci --capture-before "$source_capture_dir/source.before.json"
           # Emit captured successful-test output in a separate section after result rows.
           unset RUST_TEST_NOCAPTURE
           cargo +${{ matrix.toolchain }} test --locked --tests ${{ matrix.features }} independent_ -- --format pretty --show-output --test-threads=1 | tee "$report"
@@ -505,6 +509,7 @@ jobs:
           python3 -B verification/cleanroom/class-coverage/check_composed_class_ci.py --self-test
           python3 -B verification/cleanroom/class-coverage/check_composed_class_ci.py \
             --root "$GITHUB_WORKSPACE" --report "$report" --ci \
+            --before-source "$source_capture_dir/source.before.json" \
             --evidence-dir "$RUNNER_TEMP/composed-class-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${CLASS_TEST_LANE}"
 
       - name: Archive composed class runtime observations

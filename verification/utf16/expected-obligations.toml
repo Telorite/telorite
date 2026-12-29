@@ -793,3 +793,11 @@ items = ["crate::drafter_confirmation_policy::FlushScopeDecision", "crate::draft
 label = "refines"
 spec = "drafter_confirmation_spec.flushScopeCode"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_enclosing_start"
+lean_model = "teloxide_utf16_verification.model_drafter_enclosing_start"
+items = ["crate::drafter_timer_deadline_policy::allow_enclosing_start", "crate::model_drafter_enclosing_start"]
+label = "refines"
+spec = "drafter_timer_deadline_spec.allowStart"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

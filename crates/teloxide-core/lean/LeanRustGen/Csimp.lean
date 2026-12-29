@@ -378,6 +378,12 @@ def teloxide_utf16_verification.model_drafter_timer_deadline.impl : type_of% @dr
 
 @[csimp] theorem teloxide_utf16_verification.model_drafter_timer_deadline.csimp : @drafter_timer_deadline_spec.choose = @teloxide_utf16_verification.model_drafter_timer_deadline.impl := rfl
 
+/-- `drafter_timer_deadline_spec.allowStart` runs the Rust function `crate::model_drafter_enclosing_start`: `teloxide_utf16_verification.model_drafter_enclosing_start.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_drafter_enclosing_start(_)"]
+def teloxide_utf16_verification.model_drafter_enclosing_start.impl : type_of% @drafter_timer_deadline_spec.allowStart := @drafter_timer_deadline_spec.allowStart
+
+@[csimp] theorem teloxide_utf16_verification.model_drafter_enclosing_start.csimp : @drafter_timer_deadline_spec.allowStart = @teloxide_utf16_verification.model_drafter_enclosing_start.impl := rfl
+
 /-- `url_prefix_spec.admits` runs the Rust function `crate::model_url_leading_scheme_colon`: `teloxide_utf16_verification.model_url_leading_scheme_colon.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_url_leading_scheme_colon(_,_)"]
 def teloxide_utf16_verification.model_url_leading_scheme_colon.impl : type_of% @url_prefix_spec.admits := @url_prefix_spec.admits

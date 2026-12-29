@@ -9,6 +9,7 @@ import argparse, hashlib, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 import check_class_coverage as C
 import controlled_preview_gate as P
+import class_source_provenance as S
 
 DOMAINS={"scheduler","outbox","drafter","terminal_cleanup_stage","scheduler_accounting","outbox_lifecycle",P.DOMAIN}
 CORE_EXTRA={'scheduler_accounting': ('verification/cleanroom/generate_scheduler_accounting_traces.py', 'crates/teloxide-core/tests/fixtures/scheduler-accounting-traces.jsonl'), 'outbox_lifecycle': ('verification/cleanroom/generate_outbox_lifecycle_traces_v2.py', 'crates/teloxide-core/tests/fixtures/outbox-lifecycle-traces-v2.jsonl')}
@@ -97,7 +98,7 @@ def safe_tracked(root,rel):
 def source_hashes(root):
     required={REGISTRY,OUTBOUND_GENERATOR,OUTBOUND_FIXTURE,DRAFTER_FIXTURE,TERMINAL_FIXTURE,*[PLAN_DIR+"/"+p for p in ("class-plan.json","class_oracle.py","check_class_coverage.py","check_class_mutation_links.py","split_outbound_witnesses.py","wrap_drafter_public.py","drafter-oracle-inputs.sha256","dpu-regeneration/model.py","dpu-regeneration/public.py","check_composed_class_ci.py")]}
     required.update({p for pair in CORE_EXTRA.values() for p in pair})
-    required.update({"verification/cleanroom/verify_scheduler_accounting_trace.py","verification/cleanroom/verify_outbox_lifecycle_trace.py"});required.update(P.HASHES);required.add(PLAN_DIR+"/controlled_preview_gate.py")
+    required.update({"verification/cleanroom/verify_scheduler_accounting_trace.py","verification/cleanroom/verify_outbox_lifecycle_trace.py"});required.update(P.HASHES);required.add(PLAN_DIR+"/controlled_preview_gate.py");required.add(PLAN_DIR+"/class_source_provenance.py")
     file=safe_tracked(root,PLAN_DIR+"/SOURCE-SHA256SUMS");seen={}
     for line in file.read_text().splitlines():
         digest,sep,rel=line.partition("  ");C.require(sep and C.HASH.fullmatch(digest) and rel in required and rel not in seen,"unknown/duplicate source input hash")
@@ -171,24 +172,56 @@ def self_test():
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument("--self-test",action="store_true");p.add_argument("--root",type=Path);p.add_argument("--report",type=Path);p.add_argument("--evidence-dir",type=Path);p.add_argument("--ci",action="store_true");a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("--self-test",action="store_true");p.add_argument("--root",type=Path);p.add_argument("--report",type=Path);p.add_argument("--evidence-dir",type=Path);p.add_argument("--ci",action="store_true");p.add_argument("--capture-before",type=Path);p.add_argument("--before-source",type=Path);a=p.parse_args()
     if a.self_test:
-        C.require(not any((a.root,a.report,a.evidence_dir,a.ci)),"synthetic tests cannot use real evidence");self_test();return
-    C.require(a.root and a.report and a.evidence_dir,"explicit source/report/evidence paths required");root=a.root.resolve(strict=True);evidence=a.evidence_dir.resolve();C.require(not evidence.is_relative_to(root) and not evidence.exists(),"evidence dir must be new and outside checkout")
+        C.require(not any((a.root,a.report,a.evidence_dir,a.ci,a.capture_before,a.before_source)),"synthetic tests cannot use real evidence");self_test();S.self_test();return
+    C.require(a.root,"explicit source path required");root=a.root.resolve(strict=True)
     if a.ci:C.require(os.environ.get("GITHUB_ACTIONS")=="true","CI mode outside GitHub Actions")
-    hashes,hash_manifest=source_hashes(root);head=call(["git","rev-parse","HEAD"],root).decode().strip();tree=call(["git","rev-parse","HEAD^{tree}"],root).decode().strip()
-    C.require(C.HEAD.fullmatch(head) and C.HEAD.fullmatch(tree),"bad checkout identity")
+    if a.capture_before:
+        C.require(a.ci and not any((a.report,a.evidence_dir,a.before_source)),"pre-test capture is a separate exact CI action")
+        out=a.capture_before.resolve()
+        C.require(not out.is_relative_to(root) and not out.exists(),"pre-test capture must be new and outside checkout")
+        # Validate frozen independent inputs separately from actual source bytes.
+        source_hashes(root)
+        pre=S.capture(root,exact=True)
+        C.require(pre["head_reference_sha"]==os.environ["GITHUB_SHA"],"pre-test checkout differs from CI event SHA")
+        with out.open("x") as f:json.dump(pre,f,indent=2,sort_keys=True);f.write("\n")
+        print("CAPTURED EXACT TRACKED SOURCE BEFORE CLASS TEST:",len(pre["tracked_files"]),"files")
+        return
+    C.require(a.report and a.evidence_dir,"explicit report/evidence paths required")
+    evidence=a.evidence_dir.resolve();C.require(not evidence.is_relative_to(root) and not evidence.exists(),"evidence dir must be new and outside checkout")
+    C.require(bool(a.before_source)==a.ci,"exact CI requires the pre-test source capture; local logs are diagnostic only")
+    pre_bytes=None
+    if a.ci:
+        before=a.before_source.resolve(strict=True)
+        C.require(not before.is_relative_to(root) and before.is_file(),"pre-test capture must be a file outside checkout")
+        pre_bytes=before.read_bytes();pre=C.load_json(pre_bytes)
+    hashes,hash_manifest=source_hashes(root)
+    source_at_check=S.capture(root,exact=a.ci)
+    if a.ci:
+        S.require_pre_capture(pre,source_at_check)
+        C.require(source_at_check["head_reference_sha"]==os.environ["GITHUB_SHA"],"ordinary CI checkout differs from event SHA")
     raw=a.report.read_bytes();evidence.mkdir(mode=0o700)
     with tempfile.TemporaryDirectory(prefix="independent-class-models-",dir=evidence) as temp:
         plan,ws=regenerate(root,Path(temp));actual=combined(plan,ws,raw)
         controlled=P.verify_section(root,raw)
-    after=source_hashes(root);C.require(after==(hashes,hash_manifest) and call(["git","rev-parse","HEAD"],root).decode().strip()==head,"source changed during check")
-    provenance={"schema":1,"scope":"ordinary-ci-self-observation" if a.ci else "local-only","checkout_sha":head,"checkout_tree":tree,"source_sha256":hashes,"input_manifest_sha256":hash_manifest,"raw_log_sha256":C.sha(raw),"class_observations":actual,"controlled_preview_boundary":controlled,"pending_classes":[c["cell"] for c in plan["classes"]],"note":"Class trace equality only; no authenticated CI receipt or semantic admission."}
+    after=source_hashes(root);C.require(after==(hashes,hash_manifest),"independent source changed during check")
+    source_after=S.capture(root,exact=a.ci)
+    C.require(source_after==source_at_check,"tracked source changed during check")
+    if a.ci:S.require_pre_capture(pre,source_after)
+    snap=(json.dumps(source_after,indent=2,sort_keys=True)+"\n").encode()
+    snapshot_name="source.after.json" if a.ci else "source.local-at-check.json"
+    provenance={"schema":2,"scope":"ordinary-ci-self-observation" if a.ci else "local-diagnostic-unbound-to-runtime-source","head_reference_sha":source_after["head_reference_sha"],"head_reference_tree":source_after["head_reference_tree"],"independent_source_sha256":hashes,"independent_input_manifest_sha256":hash_manifest,"source_capture_scope":source_after["scope"],"tracked_source_capture":{"path":snapshot_name,"sha256":C.sha(snap),"tracked_file_count":len(source_after["tracked_files"])},"actual_observer_support_files":source_after["actual_observer_support_files"],"raw_log_sha256":C.sha(raw),"class_observations":actual,"controlled_preview_boundary":controlled,"pending_classes":[c["cell"] for c in plan["classes"]],"note":"Class trace equality and tracked source capture only; no authenticated CI receipt, Rust binary build binding, continuous source immutability, or semantic admission."}
     if a.ci:
-        event=C.load_json(Path(os.environ["GITHUB_EVENT_PATH"]).read_text());pr=event.get("pull_request") or {};provenance["ci"]={"repository":os.environ["GITHUB_REPOSITORY"],"run_id":os.environ["GITHUB_RUN_ID"],"attempt":os.environ["GITHUB_RUN_ATTEMPT"],"job":os.environ["GITHUB_JOB"],"workflow":os.environ["GITHUB_WORKFLOW"],"workflow_ref":os.environ["GITHUB_WORKFLOW_REF"],"workflow_sha":os.environ["GITHUB_WORKFLOW_SHA"],"event":os.environ["GITHUB_EVENT_NAME"],"event_sha":os.environ["GITHUB_SHA"],"pr_head_sha":(pr.get("head") or {}).get("sha"),"pr_base_sha":(pr.get("base") or {}).get("sha"),"pr_number":(pr.get("number")),"lane":os.environ["CLASS_TEST_LANE"],"step":"Model-generated asynchronous trace inventory"};C.require(provenance["ci"]["event_sha"]==head,"ordinary CI checkout differs from event SHA")
+        provenance["checkout_sha"]=source_after["head_reference_sha"];provenance["checkout_tree"]=source_after["head_reference_tree"]
+        provenance["pre_test_source_capture"]={"path":"source.before.json","sha256":C.sha(pre_bytes)}
+        event=C.load_json(Path(os.environ["GITHUB_EVENT_PATH"]).read_text());pr=event.get("pull_request") or {};provenance["ci"]={"repository":os.environ["GITHUB_REPOSITORY"],"run_id":os.environ["GITHUB_RUN_ID"],"attempt":os.environ["GITHUB_RUN_ATTEMPT"],"job":os.environ["GITHUB_JOB"],"workflow":os.environ["GITHUB_WORKFLOW"],"workflow_ref":os.environ["GITHUB_WORKFLOW_REF"],"workflow_sha":os.environ["GITHUB_WORKFLOW_SHA"],"event":os.environ["GITHUB_EVENT_NAME"],"event_sha":os.environ["GITHUB_SHA"],"pr_head_sha":(pr.get("head") or {}).get("sha"),"pr_base_sha":(pr.get("base") or {}).get("sha"),"pr_number":(pr.get("number")),"lane":os.environ["CLASS_TEST_LANE"],"step":"Model-generated asynchronous trace inventory"}
+        with (evidence/"source.before.json").open("xb") as f:f.write(pre_bytes)
+    with (evidence/snapshot_name).open("xb") as f:f.write(snap)
     with (evidence/"runtime.raw.log").open("xb") as f:f.write(raw)
     with (evidence/"class-observation.json").open("x") as f:json.dump(provenance,f,indent=2,sort_keys=True);f.write("\n")
-    print("PASS CLASS RUNTIME OBSERVATION EQUALITY:",sum(map(len,actual.values())),"actual traces, seven domains; all 27 registry cells still require separate admission. Official CI authentication/functional mutations not inferred.")
+    qualification="exact tracked source before/after CI test" if a.ci else "LOCAL DIAGNOSTIC ONLY: source captured at check time, not bound to prior log"
+    print("PASS CLASS RUNTIME OBSERVATION EQUALITY:",sum(map(len,actual.values())),"actual traces, seven domains;",qualification,"; all 27 registry cells still require separate admission. Official CI authentication/functional mutations not inferred.")
 
 if __name__=="__main__":
     try:main()

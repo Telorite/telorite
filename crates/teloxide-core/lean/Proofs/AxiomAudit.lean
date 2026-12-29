@@ -350,6 +350,10 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_keep_attachment_name.proof.refines
 
 #print axioms teloxide_utf16_verification.model_drafter_timer_deadline.proof.refines
+#print axioms Teloxide.DrafterTimerDeadline.elapsed_enclosing_denies_start
+#print axioms Teloxide.DrafterTimerDeadline.future_enclosing_allows_start
+#print axioms Teloxide.DrafterTimerDeadline.absent_enclosing_no_new_restriction
+#print axioms teloxide_utf16_verification.model_drafter_enclosing_start.proof.refines
 
 #print axioms teloxide_utf16_verification.model_url_leading_scheme_colon.proof.refines
 

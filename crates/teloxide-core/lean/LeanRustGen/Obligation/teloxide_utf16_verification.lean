@@ -282,6 +282,10 @@ def teloxide_utf16_verification.model_outbox_executor_poll_retained.obligation.r
 def teloxide_utf16_verification.model_drafter_timer_deadline.obligation.refines : Prop :=
   ∀ candidate rounding_fits enclosing, teloxide_utf16_verification.model_drafter_timer_deadline candidate rounding_fits enclosing = ok (_root_.drafter_timer_deadline_spec.choose candidate rounding_fits enclosing)
 
+/-- `refines` of `crate::model_drafter_enclosing_start`. -/
+def teloxide_utf16_verification.model_drafter_enclosing_start.obligation.refines : Prop :=
+  ∀ elapsed, teloxide_utf16_verification.model_drafter_enclosing_start elapsed = ok (_root_.drafter_timer_deadline_spec.allowStart elapsed)
+
 /-- `refines` of `crate::model_url_leading_scheme_colon`. -/
 def teloxide_utf16_verification.model_url_leading_scheme_colon.obligation.refines : Prop :=
   ∀ colon first_delimiter, teloxide_utf16_verification.model_url_leading_scheme_colon colon first_delimiter = ok (_root_.url_prefix_spec.admits colon first_delimiter)

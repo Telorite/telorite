@@ -24,7 +24,7 @@ use super::{
         FlushScopeDecision, RateLimitRetryDecision,
     },
     observer::{next_instance_id, DrafterErrorEvent},
-    outbound::RetryFeedbackReceipt,
+    outbound::{CleanupProgressReceipt, RetryFeedbackReceipt},
     preview_failure_policy::{count_after_observation, limit_reached},
     source::FlushTarget,
     AccumulatorSource, CleanupFailure, DeliveryCertainty, DraftAbortError, DraftCommitError,
@@ -300,6 +300,19 @@ pub(super) fn checked_enclosed_timer_deadline(
     enclosing: Instant,
 ) -> Instant {
     timer_deadline_policy::enclosed_deadline(checked_timer_deadline(now, period), enclosing)
+}
+
+/// The platform samples the actual enclosing deadline; the pure policy
+/// treats equality as expired. Never infer admission from a ready permit.
+pub(super) fn enclosing_deadline_allows_start(deadline: Option<Instant>) -> bool {
+    timer_deadline_policy::allow_enclosing_start(
+        deadline.map(|deadline| Instant::now() >= deadline),
+    )
+}
+
+struct CleanupOperationReceipts {
+    feedback: RetryFeedbackReceipt,
+    progress: CleanupProgressReceipt,
 }
 
 async fn wait_for_terminal_permit<L, R>(
@@ -1330,8 +1343,8 @@ where
     async fn run_success_cleanup(
         &mut self,
         key: DrafterRateLimitKey,
-    ) -> Option<RetryFeedbackReceipt> {
-        let mut feedback = None;
+    ) -> Option<CleanupOperationReceipts> {
+        let mut receipts = None;
         let request_scheduling = request_scheduler_enabled(&self.limiter, self.backend.as_ref());
         let cleanup_possible =
             self.backend.as_mut().is_some_and(DrafterBackend::prepare_cleanup_after_delivery);
@@ -1366,8 +1379,15 @@ where
             .await
             {
                 Ok(Ok(mut context)) => {
-                    feedback = Some(context.track_retry_feedback());
-                    let progress = context.track_cleanup_progress();
+                    if !enclosing_deadline_allows_start(Some(cleanup_deadline)) {
+                        context.cancel_unused().await;
+                        self.record_cleanup_admission_failure(true);
+                        return None;
+                    }
+                    let operation_receipts = CleanupOperationReceipts {
+                        feedback: context.track_retry_feedback(),
+                        progress: context.track_cleanup_progress(),
+                    };
                     self.backend
                         .as_mut()
                         .expect("backend exists for successful cleanup")
@@ -1384,19 +1404,28 @@ where
                         .as_mut()
                         .expect("backend exists after successful cleanup")
                         .set_request_context(None);
-                    self.observe_success_cleanup_result(result, feedback.as_ref(), Some(&progress));
+                    self.observe_success_cleanup_result(
+                        result,
+                        Some(&operation_receipts.feedback),
+                        Some(&operation_receipts.progress),
+                    );
+                    receipts = Some(operation_receipts);
                 }
                 Ok(Err(_error)) => self.record_cleanup_admission_failure(false),
                 Err(_) => self.record_cleanup_admission_failure(true),
             }
         } else {
+            if !enclosing_deadline_allows_start(Some(cleanup_deadline)) {
+                self.record_cleanup_admission_failure(true);
+                return None;
+            }
             let result = {
                 let backend = self.backend.as_mut().expect("backend exists for cleanup");
                 tokio::time::timeout_at(cleanup_deadline, backend.cleanup_after_delivery()).await
             };
-            self.observe_success_cleanup_result(result, feedback.as_ref(), None);
+            self.observe_success_cleanup_result(result, None, None);
         }
-        feedback
+        receipts
     }
 
     fn observe_success_cleanup_result(
@@ -1408,6 +1437,10 @@ where
         match result {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
+                if self.cleanup_local_timeout(&error, progress) {
+                    self.record_cleanup_operation_timeout(progress);
+                    return;
+                }
                 let (disposition, preview_message_id) = {
                     let backend = self.backend.as_ref().expect("backend exists after cleanup");
                     (
@@ -1421,10 +1454,27 @@ where
         }
     }
 
-    fn record_cleanup_operation_timeout(
+    fn cleanup_local_timeout(
         &self,
-        progress: Option<&super::outbound::CleanupProgressReceipt>,
-    ) {
+        error: &B::Error,
+        progress: Option<&CleanupProgressReceipt>,
+    ) -> bool {
+        progress.is_some_and(CleanupProgressReceipt::deadline_before_request)
+            && self.backend.as_ref().is_some_and(|backend| backend.is_request_timeout(error))
+    }
+
+    fn observe_unreported_cleanup_deadline(&self, progress: Option<&CleanupProgressReceipt>) {
+        if progress.is_some_and(CleanupProgressReceipt::deadline_before_request) {
+            self.record_cleanup_operation_timeout(progress);
+        }
+    }
+
+    fn record_cleanup_operation_timeout(&self, progress: Option<&CleanupProgressReceipt>) {
+        if progress.is_some_and(|receipt| {
+            receipt.deadline_before_request() && !receipt.claim_deadline_observation()
+        }) {
+            return;
+        }
         if progress.is_some_and(|receipt| !receipt.has_unconfirmed_request()) {
             // Every started typed request was resolved, or none reached
             // invocation. This is a local operation deadline, not a lost
@@ -1476,7 +1526,12 @@ where
         &mut self,
         failure: CleanupFailure<B::Error>,
         feedback: Option<&RetryFeedbackReceipt>,
+        progress: Option<&CleanupProgressReceipt>,
     ) {
+        if self.cleanup_local_timeout(&failure.error, progress) {
+            self.record_cleanup_operation_timeout(progress);
+            return;
+        }
         let disposition = self
             .backend
             .as_ref()

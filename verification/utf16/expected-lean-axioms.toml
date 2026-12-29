@@ -1146,3 +1146,19 @@ axioms = []
 [[theorem]]
 name = "teloxide_utf16_verification.model_drafter_flush_scope.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterTimerDeadline.absent_enclosing_no_new_restriction"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterTimerDeadline.elapsed_enclosing_denies_start"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterTimerDeadline.future_enclosing_allows_start"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_enclosing_start.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

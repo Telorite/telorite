@@ -1141,6 +1141,9 @@ lean_rust::lean! {
     def choose (candidate : Option U64) (roundingFits : Bool) (enclosing : U64) :
         Option U64 × U64 :=
       Teloxide.DrafterTimerDeadline.choose candidate roundingFits enclosing
+
+    def allowStart (elapsed : Option Bool) : Bool :=
+      Teloxide.DrafterTimerDeadline.allowStart elapsed
     "#
 }
 
@@ -1154,6 +1157,11 @@ pub fn model_drafter_timer_deadline(
     use drafter_timer_deadline_policy::{admit_deadline, enclosed_deadline};
     let admitted = admit_deadline(candidate, rounding_fits);
     (admitted, enclosed_deadline(admitted, enclosing))
+}
+
+#[lean_rust::model(refines = drafter_timer_deadline_spec::allow_start)]
+pub fn model_drafter_enclosing_start(elapsed: Option<bool>) -> bool {
+    drafter_timer_deadline_policy::allow_enclosing_start(elapsed)
 }
 
 #[path = "url_prefix_policy.rs"]

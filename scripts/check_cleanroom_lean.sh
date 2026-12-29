@@ -26,6 +26,13 @@ diff -u "$source/CleanupProgressModel.axioms.txt" CleanupProgressModel.log
 test "$(grep -c "^'CleanupProgress\." CleanupProgressModel.log)" = 9
 cat CleanupProgressModel.log
 echo "PASS: independent cleanup progress 9 model theorems (not runtime admission)"
+# Separate admission and callback clock cuts, not Tokio refinement.
+cp -- "$source/CleanupDeadlineModel.lean" "$work/"
+"${LEAN:-lean}" -DwarningAsError=true CleanupDeadlineModel.lean > CleanupDeadlineModel.log
+diff -u "$source/CleanupDeadlineModel.axioms.txt" CleanupDeadlineModel.log
+test "$(grep -c "^'CleanupDeadline\." CleanupDeadlineModel.log)" = 17
+cat CleanupDeadlineModel.log
+echo "PASS: independent cleanup deadline 17 model theorems (not runtime admission)"
 # Independent scheduler cutoff/order proofs: check exact audited reports.
 "${LEAN:-lean}" -DwarningAsError=true AdmissionCut.lean > scheduler-proofs.log
 "${LEAN:-lean}" -DwarningAsError=true ReservationFairness.lean >> scheduler-proofs.log

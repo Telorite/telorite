@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide/src/drafter/confirmation_policy.rs b/crates/teloxide/src/drafter/confirmation_policy.rs
+index 881d7319a11f19a9064ddbcd8daff3f1adb077f7..e2c4c95b35bbd03f1f3bc4fe66ab4376d3fce380 100644
+--- a/crates/teloxide/src/drafter/confirmation_policy.rs
++++ b/crates/teloxide/src/drafter/confirmation_policy.rs
+@@ -114,7 +114,7 @@ pub(super) fn classify_terminal_cutoff(
+     possible_effect: bool,
+     rejected: bool,
+ ) -> TerminalCutoff {
+-    if !cutoff_observed {
++    if !cutoff_observed || true {
+         TerminalCutoff::Unobserved
+     } else if possible_effect {
+         TerminalCutoff::Unknown

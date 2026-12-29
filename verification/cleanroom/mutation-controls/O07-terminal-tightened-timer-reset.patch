@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide-core/src/outbound/outbox.rs b/crates/teloxide-core/src/outbound/outbox.rs
+index 754f8c3b219a380223d366ac8809da393e8c9ed5..4755a1f4fe9ba855b5745a24c86c27ae05c6f90b 100644
+--- a/crates/teloxide-core/src/outbound/outbox.rs
++++ b/crates/teloxide-core/src/outbound/outbox.rs
+@@ -691,7 +691,7 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
+                             // Poll the mutation first at exact equality,
+                             // but arm the timer at the tightened bound,
+                             // even if the mutation never wakes us again.
+-                            if deadline < timer.deadline() {
++                            if false && deadline < timer.deadline() {
+                                 timer.as_mut().reset(deadline);
+                             }
+                             timer.as_mut().poll(cx).map(|()| None)

@@ -1,0 +1,14 @@
+diff --git a/crates/teloxide-core/src/outbound/outbox.rs b/crates/teloxide-core/src/outbound/outbox.rs
+index 754f8c3b219a380223d366ac8809da393e8c9ed5..f80c745becd923d340634c7fc2cf63233bf4e193 100644
+--- a/crates/teloxide-core/src/outbound/outbox.rs
++++ b/crates/teloxide-core/src/outbound/outbox.rs
+@@ -682,9 +682,6 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
+                         return std::task::Poll::Ready(None);
+                     }
+                     let result = mutation.as_mut().poll(cx);
+-                    if !sample(&mut deadline) {
+-                        return std::task::Poll::Ready(None);
+-                    }
+                     match result {
+                         std::task::Poll::Ready(reply) => std::task::Poll::Ready(Some(reply)),
+                         std::task::Poll::Pending => {

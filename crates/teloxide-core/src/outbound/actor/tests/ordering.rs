@@ -277,6 +277,81 @@ async fn parked_maturation_orders_public_permits_by_current_priority() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn changed_parked_lane_head_orders_public_permits_at_refill() {
+    // Real public acquire and latest-wins futures; manually drive the
+    // actor at a fixed boundary so enqueue acceptance is unambiguously
+    // before expiry arbitration. No live request or wall-clock race.
+    for priority in [64, 200, 254] {
+        let w = Duration::from_secs(10);
+        let mut cfg = settings_with(vec![window(2, w)], Vec::new());
+        cfg.aging = AgingPolicy { quantum: Duration::from_secs(3600), max_boost: 255 };
+        let (handle, mut actor) =
+            OutboundQueueHandle::new_with_class_limits(cfg, OutboundClassLimits::default())
+                .unwrap();
+        let lane = handle.serial_lane();
+        let fill = handle.acquire(global_metadata(OutboundPriority::HIGHEST, 2));
+        let command = actor.enqueue.recv().await.unwrap();
+        actor.handle_command(command);
+        assert!(actor.run_admission().await.is_some());
+        let fill = fill.await.unwrap();
+        let anchor = tokio::time::Instant::now();
+        fill.complete(OutboundCompletion::Success);
+        assert!(actor.run_admission().await.is_some());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let owner = handle.acquire(global_metadata(OutboundPriority::HIGHEST, 1));
+        let command = actor.enqueue.recv().await.unwrap();
+        actor.handle_command(command);
+        assert!(actor.run_admission().await.is_some());
+        let old = lane.acquire_latest_wins(global_metadata(OutboundPriority::new(200), 1), 7);
+        let successor = lane.acquire(global_metadata(OutboundPriority::LOWEST, 1));
+        let peer = handle.acquire(global_metadata(OutboundPriority::new(200), 1));
+        for _ in 0..3 {
+            let command = actor.enqueue.recv().await.unwrap();
+            actor.handle_command(command);
+        }
+        assert!(actor.run_admission().await.is_some());
+        assert_eq!(actor.waiters.len(), 4);
+        tokio::time::advance(Duration::from_secs(9)).await;
+        let replacement =
+            lane.acquire_latest_wins(global_metadata(OutboundPriority::new(priority), 1), 7);
+        let command = actor.enqueue.recv().await.unwrap();
+        actor.handle_command(command);
+        assert!(matches!(old.await, Err(OutboundAcquireError::Superseded)));
+        assert!(actor.run_admission().await.is_some());
+        let mut owner = owner;
+        let std::task::Poll::Ready(Ok(owner)) = futures::poll!(&mut owner) else {
+            panic!("owner did not grant")
+        };
+        let (mut first, mut second) =
+            if priority >= 200 { (replacement, peer) } else { (peer, replacement) };
+        let std::task::Poll::Ready(Ok(first)) = futures::poll!(&mut first) else {
+            panic!("wrong peer at refill: {priority}")
+        };
+        assert_eq!(anchor.elapsed(), w);
+        let mut successor = successor;
+        assert!(futures::poll!(&mut second).is_pending());
+        assert!(futures::poll!(&mut successor).is_pending());
+        owner.complete(OutboundCompletion::Success);
+        first.complete(OutboundCompletion::Success);
+        assert!(actor.run_admission().await.is_some());
+        tokio::time::advance(w).await;
+        assert!(actor.run_admission().await.is_some());
+        let std::task::Poll::Ready(Ok(second)) = futures::poll!(&mut second) else {
+            panic!("second peer did not grant")
+        };
+        second.complete(OutboundCompletion::Success);
+        assert!(actor.run_admission().await.is_some());
+        let std::task::Poll::Ready(Ok(successor)) = futures::poll!(&mut successor) else {
+            panic!("successor did not grant")
+        };
+        assert_eq!(anchor.elapsed(), w * 2);
+        successor.complete(OutboundCompletion::Success);
+        assert!(actor.run_admission().await.is_some());
+        assert!(actor.waiters.is_empty());
+    }
+}
+
 #[test]
 fn oversized_capacity_returns_a_configuration_error() {
     let mut cfg = settings();

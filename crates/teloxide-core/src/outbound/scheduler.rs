@@ -96,9 +96,10 @@ struct Job {
     /// dropped lazily when it surfaces and counted in `stale_blocked`, so
     /// the accounting never underflows and the heap can be compacted.
     in_blocked_heap: bool,
-    /// The reservation queue this job is parked in, if any. Parked
-    /// entries are dropped lazily and counted in the reservation's
-    /// `stale` counter.
+    /// Exact blocked node identity across refund and subsequent re-blocking.
+    blocked_generation: u64,
+    /// The reservation queue this job is parked in, if any. The parked
+    /// rank and aging deadline are removed eagerly when this changes.
     parked_in: Option<WindowRef>,
     // Exact rank of the live parked ticket; used for O(log n) removal
     // and re-keying, even when its original lane is reused.
@@ -241,6 +242,9 @@ struct CandidateKey {
     effective: u8,
     sequence: u64,
     reference: CandidateRef,
+    // A lane reference describes where to wake a ticket, not the
+    // identity of the ticket whose rank was keyed.
+    job: JobId,
 }
 
 impl Ord for CandidateKey {
@@ -249,6 +253,7 @@ impl Ord for CandidateKey {
             .cmp(&other.effective)
             .then_with(|| other.sequence.cmp(&self.sequence))
             .then_with(|| self.reference.cmp(&other.reference))
+            .then_with(|| self.job.cmp(&other.job))
     }
 }
 
@@ -281,10 +286,9 @@ struct BlockedJob {
     /// A permanent block is lifted only by a settings update. Its deadline is
     /// intentionally not exposed as a timer wake-up.
     permanent: bool,
-    /// Ownership token of the node. Lane nodes carry the lane's blocked
-    /// generation: a node whose generation does not match the lane's
-    /// current one is stale (replaced by a fresh wake node) and never
-    /// touches the lane when it surfaces.
+    /// Ownership token of the node. Each job or lane node carries its
+    /// current blocked generation. A superseded node never touches the
+    /// live blocked state when it surfaces.
     generation: u64,
     reference: CandidateRef,
 }
@@ -315,6 +319,7 @@ impl PartialOrd for BlockedJob {
 struct AgingEvent {
     at: Instant,
     reference: CandidateRef,
+    job: JobId,
 }
 
 /// A window that a top-aged candidate could not fit: it is held back until
@@ -845,7 +850,10 @@ impl SchedulerState {
                                 self.jobs.get_mut(&old).expect("old job exists").parked_in.take();
                         }
                     }
-                    self.remove_waiting(old, now);
+                    // Replacement is one scheduling transition. Do not
+                    // offer the temporary successor between removing the
+                    // old ticket and inserting its inherited slot.
+                    self.remove_waiting(old, now, false);
                     superseded = Some(old);
                     sequence
                 }
@@ -891,6 +899,7 @@ impl SchedulerState {
                 in_candidate_heap: false,
                 candidate_effective: 0,
                 in_blocked_heap: false,
+                blocked_generation: 0,
                 parked_in: None,
                 parked_effective: 0,
                 reservation_owner: None,
@@ -908,20 +917,8 @@ impl SchedulerState {
             Some(lane) => {
                 let order = self.insert_lane_pending(lane, job, lane_order, lane_mode);
                 self.jobs.get_mut(&job).expect("job exists").lane_order = Some(order);
-                // A replacement of the queued head may change its priority:
-                // drop the lane's candidate state so that the fresh key
-                // reflects the new head (the old heap entry is skipped as
-                // stale by its effective mismatch).
-                if superseded.is_some_and(|old| {
-                    self.lanes
-                        .get(&lane)
-                        .is_some_and(|l| l.pending.first().is_some_and(|&(_, id)| id == old))
-                }) {
-                    if let Some(lane_state) = self.lanes.get_mut(&lane) {
-                        lane_state.in_candidate_heap = false;
-                        lane_state.candidate_effective = 0;
-                    }
-                }
+                // Removal invalidates the old representative. Offer the
+                // actual inherited head now, never a transient successor.
                 self.push_lane_head_candidate(lane, now);
             }
             None if not_before.is_none() && inherited_ticket.is_none() => {
@@ -1007,42 +1004,16 @@ impl SchedulerState {
                     }
                 }
                 CandidateRef::Lane(lane) => {
-                    let live_head_sequence = {
-                        let Some(lane_state) = self.lanes.get_mut(&lane) else {
-                            continue;
-                        };
-                        // drop stale heads first, exactly like
-                        // push_lane_head_candidate does, so that a
-                        // cancelled head cannot hide the live one
-                        while let Some(&(_, job_id)) = lane_state.pending.first() {
-                            if self.jobs.contains_key(&job_id) {
-                                break;
-                            }
-                            lane_state.pending.pop_first();
-                            lane_state.stale -= 1;
-                        }
-                        lane_state
-                            .pending
-                            .first()
-                            .and_then(|&(_, job_id)| self.jobs.get(&job_id))
-                            .map(|head| head.sequence)
-                    };
-                    match live_head_sequence {
-                        Some(sequence) => {
-                            key.sequence = sequence;
+                    let Some(state) = self.lanes.get(&lane) else { continue };
+                    if !state.in_candidate_heap {
+                        continue;
+                    }
+                    // Sequence rebasing must not turn a dead or replaced
+                    // ticket's key into the current lane head's key.
+                    if let Some(job) = self.jobs.get(&key.job) {
+                        if state.pending.first().is_some_and(|&(_, id)| id == key.job) {
+                            key.sequence = job.sequence;
                             rebuilt.push(key);
-                        }
-                        None => {
-                            // no live head: the lane entry is gone;
-                            // release the candidate state so that a
-                            // future push can represent the lane again
-                            if let Some(lane_state) = self.lanes.get_mut(&lane) {
-                                lane_state.in_candidate_heap = false;
-                                lane_state.candidate_effective = 0;
-                            }
-                            if self.lanes.get(&lane).is_some_and(LaneState::is_idle) {
-                                self.lanes.remove(&lane);
-                            }
                         }
                     }
                 }
@@ -1116,18 +1087,29 @@ impl SchedulerState {
     ///
     /// Stale accounting (#341, see `stale_candidates`): a cancelled
     /// non-lane job with an outstanding candidate entry counts there;
-    /// lane-head cancellations count in `lane_state.stale` instead;
-    /// superseded keys are counted when dropped at pop time. If the job
-    /// was the owner of a window
+    /// lane-head cancellation also invalidates its exact candidate key
+    /// if represented; superseded keys are counted when dropped at pop time. If
+    /// the job was the owner of a window
     /// hold, the hold is released and every parked job is woken
     /// immediately.
-    fn remove_waiting(&mut self, job: JobId, now: Instant) {
+    fn remove_waiting(&mut self, job: JobId, now: Instant, wake_lane: bool) {
         let Some(job_struct) = self.jobs.get(&job) else { return };
         let coalesce_key = job_struct.coalesce_key.clone();
         let was_delayed = job_struct.not_before.is_some();
         let had_candidate_entry = job_struct.in_candidate_heap;
         let lane = job_struct.meta.lane;
-        let was_parked = job_struct.parked_in.is_some();
+        // Drain dead lane heads only once. This makes head detection
+        // exact without scanning a live tail or chasing a removed slot.
+        let was_lane_head = lane.and_then(|lane| self.lanes.get_mut(&lane)).is_some_and(|state| {
+            while let Some(&(_, id)) = state.pending.first() {
+                if self.jobs.contains_key(&id) {
+                    break;
+                }
+                state.pending.pop_first();
+                state.stale -= 1;
+            }
+            state.pending.first().is_some_and(|&(_, id)| id == job)
+        });
         let owner_window = job_struct.reservation_owner.clone();
         let parked_window = job_struct.parked_in.clone();
         let mut removed_head = false;
@@ -1176,7 +1158,12 @@ impl SchedulerState {
             Some(lane) => {
                 if let Some(lane_state) = self.lanes.get_mut(&lane) {
                     lane_state.stale += 1;
-                    if lane_state.in_blocked_heap {
+                    if was_lane_head && lane_state.in_candidate_heap {
+                        lane_state.in_candidate_heap = false;
+                        lane_state.candidate_effective = 0;
+                        self.stale_candidates += 1;
+                    }
+                    if was_lane_head && lane_state.in_blocked_heap {
                         if lane_state.pending.iter().any(|&(_, id)| self.jobs.contains_key(&id)) {
                             // A successor survives, but the current node's
                             // deadline was computed for the cancelled
@@ -1218,7 +1205,7 @@ impl SchedulerState {
             None if had_candidate_entry => self.stale_candidates += 1,
             None => {}
         }
-        if was_parked {
+        if wake_lane && was_lane_head {
             if let Some(lane) = lane {
                 self.push_lane_head_candidate(lane, now);
             }
@@ -1228,7 +1215,7 @@ impl SchedulerState {
     /// Cancels a job that has not been granted yet. Granted jobs are
     /// cancelled through their permit completion instead.
     pub(crate) fn cancel(&mut self, job: JobId, now: Instant) {
-        self.remove_waiting(job, now);
+        self.remove_waiting(job, now, true);
         // A cancel-only churn must not leave a bloated delayed or blocked
         // heap behind.
         self.compact_delayed_if_needed();
@@ -1258,6 +1245,7 @@ impl SchedulerState {
             effective,
             sequence,
             reference: CandidateRef::Job(job_id),
+            job: job_id,
         });
         self.schedule_aging(CandidateRef::Job(job_id), effective, base, ready_at);
     }
@@ -1292,7 +1280,17 @@ impl SchedulerState {
         let Some(at) = ready_at.checked_add(delay) else {
             return;
         };
-        self.aging_events.push(Reverse(AgingEvent { at, reference }));
+        let job = match reference {
+            CandidateRef::Job(job) => job,
+            CandidateRef::Lane(lane) => {
+                let Some(&(_, job)) = self.lanes.get(&lane).and_then(|state| state.pending.first())
+                else {
+                    return;
+                };
+                job
+            }
+        };
+        self.aging_events.push(Reverse(AgingEvent { at, reference, job }));
     }
 
     /// Re-keys candidates whose aging deadline has passed, so that the
@@ -1303,7 +1301,7 @@ impl SchedulerState {
             if top.0.at > now {
                 break;
             }
-            let AgingEvent { reference, .. } = self.aging_events.pop().unwrap().0;
+            let AgingEvent { reference, job: ticket, .. } = self.aging_events.pop().unwrap().0;
             match reference {
                 CandidateRef::Job(job_id) => {
                     let Some(job) = self.jobs.get(&job_id) else { continue };
@@ -1324,6 +1322,7 @@ impl SchedulerState {
                         effective,
                         sequence,
                         reference: CandidateRef::Job(job_id),
+                        job: job_id,
                     });
                     self.schedule_aging(reference, effective, base, ready_at);
                 }
@@ -1333,21 +1332,16 @@ impl SchedulerState {
                         continue;
                     }
                     let Some(&(_, job_id)) = lane_state.pending.first() else { continue };
+                    if ticket != job_id {
+                        continue; // event from an earlier head, not this ticket
+                    }
                     let Some(job) = self.jobs.get(&job_id) else { continue };
                     if job.not_before.is_some_and(|not_before| not_before > now) {
                         continue;
                     }
                     let effective = effective_priority(job, &self.aging, now);
                     if effective <= lane_state.candidate_effective {
-                        // The head changed or the event fired early: re-arm
-                        // the event for the current head's maturity so that
-                        // its aging is never lost.
-                        self.schedule_aging(
-                            reference,
-                            effective,
-                            job.meta.priority.get(),
-                            job.ready_at,
-                        );
+                        // A newer key already schedules its next rise.
                         continue;
                     }
                     lane_state.candidate_effective = effective;
@@ -1355,6 +1349,7 @@ impl SchedulerState {
                         effective,
                         sequence: job.sequence,
                         reference: CandidateRef::Lane(lane),
+                        job: job_id,
                     });
                     self.schedule_aging(
                         reference,
@@ -1431,6 +1426,7 @@ impl SchedulerState {
             effective,
             sequence,
             reference: CandidateRef::Lane(lane),
+            job: job_id,
         });
         self.schedule_aging(CandidateRef::Lane(lane), effective, base, ready_at);
     }
@@ -1658,9 +1654,9 @@ impl SchedulerState {
                     if job.not_before.is_some() {
                         continue; // re-delayed somehow; the heap will wake it
                     }
-                    if !job.in_blocked_heap {
-                        // A refund may have re-armed this owner while its old
-                        // deadline was still in the heap.
+                    if !job.in_blocked_heap || job.blocked_generation != generation {
+                        // A refund may have re-armed and then re-blocked this
+                        // owner while its old deadline was still in the heap.
                         self.stale_blocked = self.stale_blocked.saturating_sub(1);
                         continue;
                     }
@@ -1783,6 +1779,12 @@ impl SchedulerState {
         }
     }
 
+    fn parked_age_node_alive(&self, at: Instant, id: JobId) -> bool {
+        self.jobs.get(&id).is_some_and(|job| {
+            job.parked_in.is_some() && Self::parked_age_deadline(job, &self.aging) == Some(at)
+        })
+    }
+
     // Re-key only tickets with a due rise, not every parked peer or
     // every reservation on each grant. The clock may skip many quanta;
     // one event then computes the current effective priority directly.
@@ -1793,6 +1795,9 @@ impl SchedulerState {
                 break;
             }
             self.parked_aging.pop_first();
+            if !self.parked_age_node_alive(at, id) {
+                continue;
+            }
             let Some(job) = self.jobs.get(&id) else { continue };
             let Some(window) = job.parked_in.clone() else { continue };
             let old = job.parked_effective;
@@ -1992,17 +1997,16 @@ impl SchedulerState {
         match key.reference {
             CandidateRef::Job(job_id) => self.jobs.get(&job_id).is_some_and(|job| {
                 job.in_candidate_heap
-                    && key.effective >= job.candidate_effective
+                    && key.job == job_id
+                    && key.effective == job.candidate_effective
                     && job.sequence == key.sequence
             }),
             CandidateRef::Lane(lane) => self.lanes.get(&lane).is_some_and(|state| {
                 state.in_candidate_heap
-                    && key.effective >= state.candidate_effective
-                    && state
-                        .pending
-                        .iter()
-                        .find_map(|&(_, id)| self.jobs.get(&id))
-                        .is_some_and(|head| head.sequence == key.sequence)
+                    && key.effective == state.candidate_effective
+                    && state.pending.iter().find(|(_, id)| self.jobs.contains_key(id)).is_some_and(
+                        |&(_, id)| id == key.job && self.jobs[&id].sequence == key.sequence,
+                    )
             }),
         }
     }
@@ -2025,7 +2029,9 @@ impl SchedulerState {
             let alive = match key.reference {
                 CandidateRef::Job(job_id) => self.jobs.contains_key(&job_id),
                 CandidateRef::Lane(lane) => self.lanes.get(&lane).is_some_and(|state| {
-                    state.pending.iter().any(|&(_, id)| self.jobs.contains_key(&id))
+                    state.in_candidate_heap
+                        && self.jobs.contains_key(&key.job)
+                        && state.pending.first().is_some_and(|&(_, id)| id == key.job)
                 }),
             };
             if alive {
@@ -2082,8 +2088,10 @@ impl SchedulerState {
                 lane_state.blocked_generation = lane_state.blocked_generation.wrapping_add(1);
                 lane_state.blocked_generation
             } else {
-                self.jobs.get_mut(&candidate.job).expect("job exists").in_blocked_heap = true;
-                0
+                let job = self.jobs.get_mut(&candidate.job).expect("job exists");
+                job.in_blocked_heap = true;
+                job.blocked_generation = job.blocked_generation.wrapping_add(1);
+                job.blocked_generation
             }
         } else {
             0
@@ -2205,9 +2213,12 @@ impl SchedulerState {
                             self.stale_candidates += 1;
                             continue;
                         };
-                        if key.effective < job.candidate_effective {
-                            // a fresher entry (re-keyed by an aging event)
-                            // exists; this one is stale
+                        if !job.in_candidate_heap
+                            || key.job != job_id
+                            || key.effective != job.candidate_effective
+                            || key.sequence != job.sequence
+                        {
+                            // No stale key can supply another representation.
                             self.stale_candidates += 1;
                             continue;
                         }
@@ -2222,8 +2233,12 @@ impl SchedulerState {
                             self.stale_candidates += 1;
                             continue;
                         };
-                        if key.effective < lane_state.candidate_effective {
-                            // a fresher lane entry exists
+                        if !lane_state.in_candidate_heap
+                            || key.effective != lane_state.candidate_effective
+                            || lane_state.pending.first().is_none_or(|&(_, id)| id != key.job)
+                        {
+                            // An obsolete rank or ticket cannot clear the
+                            // current lane representative.
                             self.stale_candidates += 1;
                             continue;
                         }
@@ -2240,7 +2255,9 @@ impl SchedulerState {
                         }
                         match lane_state.pending.first() {
                             Some(&(_, job_id)) => match self.jobs.get(&job_id) {
-                                Some(job) if job.not_before.is_none_or(|nb| nb <= now) => {
+                                Some(job)
+                                    if job.parked_in.is_none() && job.not_before.is_none() =>
+                                {
                                     let effective = effective_priority(job, &self.aging, now);
                                     // Re-key when the key does not match the
                                     // current head: the head may have been
@@ -2776,8 +2793,11 @@ impl SchedulerState {
         let blocked = std::mem::take(&mut self.blocked);
         self.stale_blocked = 0;
         for entry in blocked {
-            let BlockedJob { reference, .. } = entry.0;
-            self.rearm_reference(reference, now);
+            // Old wake nodes are not another location of a live ticket.
+            // In particular, a refunded owner may now be parked elsewhere.
+            if self.blocked_node_alive(entry.0) {
+                self.rearm_reference(entry.0.reference, now);
+            }
         }
         for (window, mut reservation) in reservations {
             while let Some(job) = reservation.queue.pop_front() {
@@ -2786,16 +2806,19 @@ impl SchedulerState {
                 }
             }
         }
+        // Every reservation has been drained. No parked deadline survives
+        // a limits rebuild; subsequent admission installs new exact ranks.
+        self.parked_aging.clear();
     }
 
-    /// Re-inserts one candidate reference, dropping its location flags:
-    /// the old blocked/parked entries are gone.
+    /// Re-inserts one candidate reference after its live blocked node or
+    /// exact parked ticket was removed.
     fn rearm_reference(&mut self, reference: CandidateRef, now: Instant) {
         match reference {
             CandidateRef::Job(job_id) => {
                 if let Some(job) = self.jobs.get_mut(&job_id) {
+                    debug_assert!(job.parked_in.is_none());
                     job.in_blocked_heap = false;
-                    job.parked_in = None;
                     job.reservation_owner = None;
                     self.push_job_candidate(job_id, now);
                 }
@@ -2937,14 +2960,22 @@ impl SchedulerState {
                 CandidateRef::Job(job_id) => {
                     self.jobs.get(&job_id).is_some_and(|job| job.in_candidate_heap)
                 }
-                CandidateRef::Lane(lane) => {
-                    self.lanes.get(&lane).is_some_and(|lane| lane.in_candidate_heap)
-                }
+                CandidateRef::Lane(lane) => self.lanes.get(&lane).is_some_and(|lane| {
+                    lane.in_candidate_heap
+                        && lane.pending.first().is_some_and(|&(_, id)| id == top.0.job)
+                }),
             };
             if active {
                 break;
             }
             self.aging_events.pop();
+        }
+
+        while let Some(&(at, id)) = self.parked_aging.first() {
+            if self.parked_age_node_alive(at, id) {
+                break;
+            }
+            self.parked_aging.pop_first();
         }
 
         let mut earliest: Option<Instant> = None;
@@ -2991,7 +3022,9 @@ fn blocked_node_alive(
     lanes: &HashMap<OutboundLaneKey, LaneState>,
 ) -> bool {
     match node.reference {
-        CandidateRef::Job(job_id) => jobs.get(&job_id).is_some_and(|job| job.in_blocked_heap),
+        CandidateRef::Job(job_id) => jobs
+            .get(&job_id)
+            .is_some_and(|job| job.in_blocked_heap && job.blocked_generation == node.generation),
         CandidateRef::Lane(lane) => lanes.get(&lane).is_some_and(|state| {
             state.in_blocked_heap
                 && state.blocked_generation == node.generation
@@ -4987,9 +5020,17 @@ mod tests {
         let chat = OutboundScope::Chat(OutboundChatKey::id(1));
         let a = fifo(&mut s, meta(chat.clone(), Some(lane), OutboundPriority::NORMAL), t0);
         s.cancel(a, t0);
-        assert!(s.lanes.contains_key(&lane));
-        s.grant_ready(t0);
-        assert!(!s.lanes.contains_key(&lane), "a lane with no jobs must be removed");
+        assert!(!s.lanes.contains_key(&lane), "an empty lane retires immediately");
+        assert_eq!(s.snapshot().pending, 0);
+        // Recreate the lane before the obsolete candidate key is drained.
+        // An old representative cannot change or clear the fresh identity.
+        let fresh = fifo(&mut s, meta(chat, Some(lane), OutboundPriority::NORMAL), t0);
+        assert_eq!(s.lanes[&lane].origin, fresh);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![fresh]);
+        s.complete(fresh, OutboundCompletion::Success, t0, t0);
+        assert!(s.grant_ready(t0).is_empty());
+        assert_eq!(s.snapshot().pending, 0);
+        assert!(!s.lanes.contains_key(&lane));
     }
 
     #[test]
@@ -5766,6 +5807,115 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn parked_index_rebuild_drains_only_current_locations() {
+        for class_rebuild in [false, true] {
+            for disposition in [0, 1, 2] {
+                let limits = OutboundLimits {
+                    global: vec![WindowLimit::new(3, Duration::from_secs(5))],
+                    chat: vec![WindowLimit::new(1, Duration::from_secs(10))],
+                };
+                let mut s = scheduler(limits.clone(), aging());
+                let t0 = base();
+                let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+                let debit = fifo(&mut s, meta(chat.clone(), None, OutboundPriority::NORMAL), t0);
+                assert_eq!(jobs(&s.grant_ready(t0)), vec![debit]);
+                let peer_meta = meta(chat, None, OutboundPriority::NORMAL);
+                let peer = replace(&mut s, peer_meta.clone(), 42, t0).job;
+                assert!(s.grant_ready(t0).is_empty());
+                let initial_block = s
+                    .blocked
+                    .iter()
+                    .find(|node| node.0.reference == CandidateRef::Job(peer))
+                    .unwrap()
+                    .0;
+                assert!(s.blocked_node_alive(initial_block));
+                let filler = fifo(
+                    &mut s,
+                    OutboundMeta {
+                        weight: NonZeroU32::new(2).unwrap(),
+                        ..global(OutboundPriority::NORMAL)
+                    },
+                    t0,
+                );
+                assert_eq!(jobs(&s.grant_ready(t0)), vec![filler]);
+                let owner = fifo(
+                    &mut s,
+                    OutboundMeta {
+                        weight: NonZeroU32::new(3).unwrap(),
+                        ..global(OutboundPriority::HIGHEST)
+                    },
+                    t0,
+                );
+                assert!(s.grant_ready(t0).is_empty());
+                s.complete(debit, OutboundCompletion::NoRequest, t0, t0);
+                assert!(s.grant_ready(t0).is_empty());
+                assert!(!s.blocked_node_alive(initial_block));
+                assert_eq!(s.jobs[&peer].parked_in, Some(WindowRef::Global));
+                let age_at = t0 + Duration::from_secs(1);
+                assert_eq!(s.parked_aging, BTreeSet::from([(age_at, peer)]));
+
+                if class_rebuild {
+                    s.set_class_limits(OutboundClassLimits::default(), t0).unwrap();
+                } else {
+                    s.set_limits(limits.clone(), t0).unwrap();
+                }
+                assert!(s.parked_aging.is_empty());
+                assert!(s.reservations.is_empty());
+                assert!(s.blocked.is_empty());
+                assert_eq!(s.stale_blocked, 0);
+                assert!(s.jobs.values().all(|job| job.parked_in.is_none()));
+                // The debit survived the rebuild, and reprioritization can
+                // install only a new exact parked location for this peer.
+                assert!(s.grant_ready(t0).is_empty());
+                assert_eq!(s.parked_aging, BTreeSet::from([(age_at, peer)]));
+                let surviving_peer = match disposition {
+                    0 => {
+                        s.cancel(peer, t0);
+                        None
+                    }
+                    1 => Some(replace(&mut s, peer_meta, 42, t0).job),
+                    _ => Some(peer),
+                };
+                let expected_age: BTreeSet<_> =
+                    surviving_peer.map(|id| (age_at, id)).into_iter().collect();
+                assert_eq!(s.parked_aging, expected_age);
+                s.set_limits(OutboundLimits { global: Vec::new(), chat: Vec::new() }, t0).unwrap();
+                let mut expected = vec![owner];
+                expected.extend(surviving_peer);
+                assert_eq!(jobs(&s.grant_ready(t0)), expected);
+                assert!(s.parked_aging.is_empty());
+                assert!(s.reservations.is_empty());
+                assert_eq!(s.next_deadline(t0), SchedulerWakeup::ExternalEvent);
+            }
+        }
+    }
+
+    #[test]
+    fn obsolete_unlaned_blocked_node_cannot_replace_current_location() {
+        let mut s = scheduler(limits(1), aging());
+        let t0 = base();
+        let debit = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![debit]);
+        let waiting = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert!(s.grant_ready(t0).is_empty());
+        let obsolete = s.blocked.peek().unwrap().0;
+        s.complete(debit, OutboundCompletion::NoRequest, t0, t0);
+        let later = t0 + Duration::from_secs(3);
+        s.penalize(OutboundScope::Global, later);
+        assert!(s.grant_ready(t0).is_empty());
+        let live = s.blocked.iter().find(|node| node.0.until == later).unwrap().0;
+        assert_eq!(live.reference, CandidateRef::Job(waiting));
+        assert!(!s.blocked_node_alive(obsolete));
+        assert!(s.blocked_node_alive(live));
+        assert_eq!(s.next_deadline(t0), SchedulerWakeup::At(later));
+        assert!(s.grant_ready(t0 + Duration::from_secs(1)).is_empty());
+        assert!(s.blocked_node_alive(live));
+        assert_eq!(jobs(&s.grant_ready(later)), vec![waiting]);
+        assert!(s.parked_aging.is_empty());
+        assert_eq!(s.next_deadline(later), SchedulerWakeup::ExternalEvent);
     }
 
     #[test]
@@ -8181,6 +8331,248 @@ mod tests {
         assert_eq!(jobs(&s.grant_ready(t0 + w * 3)), vec![younger]);
         assert!(s.parked_aging.is_empty());
         assert_eq!(s.snapshot().pending, 0);
+    }
+
+    #[test]
+    fn replacing_lane_head_preserves_current_rank_not_successor_rank() {
+        // Old head ready (unexamined), parked or delayed; replacement
+        // raises, lowers or preserves priority, ready or delayed. An
+        // independent peer of priority 200 competes with the eligible
+        // head, never with the priority of its successor. At the first
+        // refill the earlier owner leaves exactly one credit.
+        for old_state in 0..=2 {
+            for priority in [64, 200, 254] {
+                for delayed in [false, true] {
+                    for successor_priority in [0, 255] {
+                        for mode in [
+                            OutboundLaneMode::Serial,
+                            OutboundLaneMode::OrderedStart,
+                            OutboundLaneMode::BoundedOrderedStart(
+                                std::num::NonZeroUsize::new(2).unwrap(),
+                            ),
+                        ] {
+                            for chat_only in [false, true] {
+                                let w = Duration::from_secs(10);
+                                let limit = WindowLimit::new(2, w);
+                                let (limits, scope) = if chat_only {
+                                    (
+                                        OutboundLimits { global: vec![], chat: vec![limit] },
+                                        OutboundScope::Chat(OutboundChatKey::id(1)),
+                                    )
+                                } else {
+                                    (
+                                        OutboundLimits { global: vec![limit], chat: vec![] },
+                                        OutboundScope::Global,
+                                    )
+                                };
+                                let mut s = scheduler(
+                                    limits,
+                                    AgingPolicy {
+                                        quantum: Duration::from_secs(3600),
+                                        max_boost: 255,
+                                    },
+                                );
+                                let t0 = base();
+                                let t = t0 + w;
+                                let weighted = |weight, priority, lane| OutboundMeta {
+                                    weight: NonZeroU32::new(weight).unwrap(),
+                                    ..meta(scope.clone(), lane, OutboundPriority::new(priority))
+                                };
+                                let fill = fifo(&mut s, weighted(2, 255, None), t0);
+                                assert_eq!(jobs(&s.grant_ready(t0)), vec![fill]);
+                                s.complete(fill, OutboundCompletion::Success, t0, t0);
+                                let at = t0 + Duration::from_secs(1);
+                                let owner = fifo(&mut s, weighted(1, 255, None), at);
+                                assert!(s.grant_ready(at).is_empty());
+                                let at =
+                                    if old_state == 0 { t } else { t0 + Duration::from_secs(2) };
+                                let lane = Some(OutboundLaneKey(1));
+                                let old = s
+                                    .enqueue_with_lane_mode(
+                                        weighted(1, 200, lane),
+                                        mode,
+                                        OutboundEnqueueMode::ReplacePending { user_key: 7 },
+                                        usize::MAX,
+                                        (old_state == 2).then_some(t + w * 3),
+                                        at,
+                                    )
+                                    .unwrap()
+                                    .job;
+                                let successor = s
+                                    .enqueue_with_lane_mode(
+                                        weighted(1, successor_priority, lane),
+                                        mode,
+                                        OutboundEnqueueMode::Fifo,
+                                        usize::MAX,
+                                        None,
+                                        at,
+                                    )
+                                    .unwrap()
+                                    .job;
+                                let peer = fifo(&mut s, weighted(1, 200, None), at);
+                                if old_state != 0 {
+                                    assert!(s.grant_ready(at).is_empty());
+                                }
+                                let changed = s
+                                    .enqueue_with_lane_mode(
+                                        weighted(1, priority, lane),
+                                        mode,
+                                        OutboundEnqueueMode::ReplacePending { user_key: 7 },
+                                        usize::MAX,
+                                        delayed.then_some(t + w),
+                                        t,
+                                    )
+                                    .unwrap();
+                                assert_eq!(changed.superseded, Some(old));
+                                let replacement = changed.job;
+                                let first =
+                                    if !delayed && priority >= 200 { replacement } else { peer };
+                                assert_eq!(
+                                    jobs(&s.grant_ready(t)),
+                                    vec![owner, first],
+                                    "{old_state}/{priority}/{delayed}/{successor_priority}/{mode:?\
+                                     }/{chat_only}"
+                                );
+                                for id in [owner, first] {
+                                    if id == replacement && mode == OutboundLaneMode::OrderedStart {
+                                        s.start(id, t);
+                                    }
+                                    s.complete(id, OutboundCompletion::Success, t, t);
+                                }
+                                assert!(s.grant_ready(t + w - Duration::from_millis(1)).is_empty());
+                                let expected = if first == peer {
+                                    vec![replacement, successor]
+                                } else if successor_priority > 200 {
+                                    vec![successor, peer]
+                                } else {
+                                    vec![peer, successor]
+                                };
+                                let mut actual = Vec::new();
+                                for _ in 0..2 {
+                                    for id in jobs(&s.grant_ready(t + w)) {
+                                        if id != peer && mode == OutboundLaneMode::OrderedStart {
+                                            s.start(id, t + w);
+                                        }
+                                        s.complete(id, OutboundCompletion::Success, t + w, t + w);
+                                        actual.push(id);
+                                    }
+                                }
+                                assert_eq!(actual, expected);
+                                assert_eq!(s.snapshot().pending, 0);
+                                assert!(s.grant_ready(t + w).is_empty());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cancelling_lane_head_rekeys_survivor_before_peer_arbitration() {
+        // A ready/delayed/parked head is cancelled just before arbitration.
+        // Its surviving eligible head must compete by its own rank.
+        // Two independent peers also verify original FIFO for ties.
+        for old_state in 0..=2 {
+            for successor_priority in [64, 200, 254] {
+                let w = Duration::from_secs(10);
+                let mut s = scheduler(
+                    OutboundLimits { global: vec![WindowLimit::new(2, w)], chat: vec![] },
+                    AgingPolicy { quantum: Duration::from_secs(3600), max_boost: 255 },
+                );
+                let t0 = base();
+                let t = t0 + w;
+                let weighted = |weight, priority, lane| OutboundMeta {
+                    weight: NonZeroU32::new(weight).unwrap(),
+                    ..meta(OutboundScope::Global, lane, OutboundPriority::new(priority))
+                };
+                let fill = fifo(&mut s, weighted(2, 255, None), t0);
+                assert_eq!(jobs(&s.grant_ready(t0)), vec![fill]);
+                s.complete(fill, OutboundCompletion::Success, t0, t0);
+                let at = t0 + Duration::from_secs(1);
+                let owner = fifo(&mut s, weighted(1, 255, None), at);
+                assert!(s.grant_ready(at).is_empty());
+                let at = if old_state == 0 { t } else { t0 + Duration::from_secs(2) };
+                let lane = Some(OutboundLaneKey(1));
+                let old = s
+                    .enqueue(
+                        weighted(1, 0, lane),
+                        OutboundEnqueueMode::Fifo,
+                        usize::MAX,
+                        (old_state == 2).then_some(t + w * 3),
+                        at,
+                    )
+                    .unwrap()
+                    .job;
+                let survivor = fifo(&mut s, weighted(1, successor_priority, lane), at);
+                let p1 = fifo(&mut s, weighted(1, 200, None), at);
+                let p2 = fifo(&mut s, weighted(1, 200, None), at);
+                if old_state != 0 {
+                    assert!(s.grant_ready(at).is_empty());
+                }
+                s.cancel(old, t);
+                let first = if successor_priority >= 200 { survivor } else { p1 };
+                assert_eq!(jobs(&s.grant_ready(t)), vec![owner, first]);
+                for id in [owner, first] {
+                    s.complete(id, OutboundCompletion::Success, t, t);
+                }
+                let rest = if first == survivor { vec![p1, p2] } else { vec![p2, survivor] };
+                assert_eq!(jobs(&s.grant_ready(t + w)), rest);
+                assert_eq!(s.snapshot().pending, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn blocked_lane_head_replacement_rechecks_actual_head_rank() {
+        // A blocked owner is replaced in its original slot. Its old
+        // deadline and owner exemption do not confer the successor's rank.
+        for priority in [64, 200, 254] {
+            for delayed in [false, true] {
+                let w = Duration::from_secs(10);
+                let mut s = scheduler(
+                    OutboundLimits { global: vec![WindowLimit::new(1, w)], chat: vec![] },
+                    AgingPolicy { quantum: Duration::from_secs(3600), max_boost: 255 },
+                );
+                let t0 = base();
+                let t = t0 + w;
+                let weighted = |priority, lane| {
+                    meta(OutboundScope::Global, lane, OutboundPriority::new(priority))
+                };
+                let fill = fifo(&mut s, weighted(255, None), t0);
+                assert_eq!(jobs(&s.grant_ready(t0)), vec![fill]);
+                s.complete(fill, OutboundCompletion::Success, t0, t0);
+                let at = t0 + Duration::from_secs(1);
+                let lane = Some(OutboundLaneKey(1));
+                let old = replace(&mut s, weighted(200, lane), 7, at).job;
+                assert!(s.grant_ready(at).is_empty());
+                let successor = fifo(&mut s, weighted(0, lane), at);
+                let peer = fifo(&mut s, weighted(200, None), at);
+                assert!(s.grant_ready(at).is_empty());
+                let changed = s
+                    .enqueue(
+                        weighted(priority, lane),
+                        OutboundEnqueueMode::ReplacePending { user_key: 7 },
+                        usize::MAX,
+                        delayed.then_some(t + w),
+                        t,
+                    )
+                    .unwrap();
+                assert_eq!(changed.superseded, Some(old));
+                let head = changed.job;
+                let expected = if !delayed && priority >= 200 {
+                    [head, peer, successor]
+                } else {
+                    [peer, head, successor]
+                };
+                for (i, id) in expected.into_iter().enumerate() {
+                    let instant = t + w * (i as u32);
+                    assert_eq!(jobs(&s.grant_ready(instant)), vec![id]);
+                    s.complete(id, OutboundCompletion::Success, instant, instant);
+                }
+                assert_eq!(s.snapshot().pending, 0);
+            }
+        }
     }
 
     #[test]

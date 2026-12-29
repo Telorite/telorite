@@ -250,7 +250,9 @@ blocked candidate. A held global window stops the whole downstream drain
 expires, admission rechecks every constraint. A longer chat, class or
 resource pause cannot extend a shorter global reservation. An eligible
 owner proceeds and the hold is re-armed for the next parked candidate.
-While the exact owner remains waiting, its hold remains protected.
+While a hold is active, only its exact waiting owner has the admission
+exemption. At expiry that owner and eligible peers compete by the ordinary
+current rank; expiry does not guarantee owner precedence.
 At a due peer promotion, higher current effective priority wins and
 equal effective priority uses the original sequence; a later parked
 ticket is not permanently ahead merely because its base priority was

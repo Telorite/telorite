@@ -35,6 +35,28 @@ PARKED_AGING_MUTANTS = {
 }
 
 
+LIFECYCLE_MUTANTS = {
+    "successor-representative": (
+        "        {l with pending := n::ts, representative := offer l.free n}",
+        "        {l with pending := n::ts, representative := ts.head?.bind (offer l.free)}"),
+    "no-retire-age": ("  let retired := eraseId st.age id", "  let retired := st.age"),
+    "stale-blocked-authority": (
+        "t.generation == b.generation && t.pos == .blocked b.scope b.deadline",
+        "t.generation == b.generation"),
+    "ignore-ref-generation": (
+        "t.generation == b.generation && t.pos == .blocked b.scope b.deadline",
+        "t.pos == .blocked b.scope b.deadline"),
+    "rebuild-retains-age": (
+        "    fun _ _ => false⟩\n\ntheorem rebuildPreserves",
+        "    st.age⟩\n\ntheorem rebuildPreserves"),
+    "saturation-still-indexed": (
+        "if rank < 255 then insertAge retired id d else retired", "insertAge retired id d"),
+    "rebase-stale-key": (
+        "{l with pending := pending, representative := pending.head?.bind (offer l.free)}",
+        "{l with pending := pending, representative := l.representative}"),
+}
+
+
 def check_model(lean, stem, mutants, require_fixed_decide=False):
     model = CLEANROOM / f"{stem}.lean"
     expected = CLEANROOM / f"{stem}.expected.txt"
@@ -65,10 +87,17 @@ def check_model(lean, stem, mutants, require_fixed_decide=False):
                     or "unexpected identifier" in log or "unknown tactic" in log
                     or not any(marker in log for marker in (
                         "unsolved goals", "Tactic `rfl` failed",
-                        "omega could not prove", "Tactic `decide` proved"))):
+                        "omega could not prove", "Tactic `decide` proved",
+                        "Type mismatch", "Tactic `apply` failed"))):
                 raise SystemExit(f"Abstract mutant {name} not rejected by proof:\n" + log)
-            if require_fixed_decide and "Tactic `decide` proved" not in log:
-                raise SystemExit(f"Abstract mutant {name} did not reject fixed-scenario theorem")
+            if require_fixed_decide:
+                if "Tactic `decide` proved" not in log:
+                    raise SystemExit(f"Abstract mutant {name} did not reject fixed-scenario theorem")
+                if not any(marker in log for marker in (
+                    "unsolved goals", "Tactic `rfl` failed", "omega could not prove",
+                    "Type mismatch", "Tactic `apply` failed",
+                )):
+                    raise SystemExit(f"Abstract mutant {name} did not reject general proof")
             print(f"REJECTED {stem}/{name}: proof failure (abstract model mutant only)")
         print(f"PASS {len(mutants)}/{len(mutants)} {stem} abstract model mutants rejected")
 
@@ -79,6 +108,7 @@ def main():
     args = parser.parse_args()
     check_model(args.lean, "WholePassContract", WHOLE_PASS_MUTANTS)
     check_model(args.lean, "ParkedAgingContract", PARKED_AGING_MUTANTS, require_fixed_decide=True)
+    check_model(args.lean, "SchedulerIndexLifecycle", LIFECYCLE_MUTANTS, require_fixed_decide=True)
 
 
 if __name__ == "__main__":

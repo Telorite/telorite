@@ -1,0 +1,199 @@
+{
+  "schema": 2,
+  "registry_sha256": "167184aa1428e7cf78ee7bdcf795c05c927bd1de399f7f78e26703ac7d9dc29c",
+  "cases": [
+    {
+      "id": "E01-edit-interaction",
+      "cell": "E01",
+      "patch_sha256": "0c35b789d5b6939e93195ca8bf90ead86bf6eda2a7cc568e38d4ddcbb8248a93",
+      "paths": [
+        "crates/teloxide/src/dispatching/event_ops_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_event_ops_attribution",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "event-ops",
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "edit_keeps_reply_relationship_without_creating_another_interaction",
+          "mutant": "FAILED",
+          "failure_line": "assertion failed: interaction(&edited).is_none()"
+        }
+      ]
+    },
+    {
+      "id": "E02-orphan-mark",
+      "cell": "E02",
+      "patch_sha256": "21f52577a442ccb0b930e17e50f50e51b12b113b51576feb7698e894dbd4fc37",
+      "paths": [
+        "crates/teloxide/src/dispatching/event_ops_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "semantic_e02_independent_projection",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "event-ops",
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "independent_unicode_class_projection_and_pairs",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: independent class projection"
+        }
+      ]
+    },
+    {
+      "id": "E02-separator",
+      "cell": "E02",
+      "patch_sha256": "bb44c258bf9bf00c3608c1718c00c079cbd3e360dfd5e92c22f87ce978410102",
+      "paths": [
+        "crates/teloxide/src/dispatching/event_ops_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "semantic_e02_independent_projection",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "event-ops",
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "independent_unicode_class_projection_and_pairs",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: raw independent matching"
+        }
+      ]
+    },
+    {
+      "id": "E02-final-normalization",
+      "cell": "E02",
+      "patch_sha256": "08dbc88e85caf3d1d0235faf135c76b1c718573801ef4a5d6c2365334ff84d6a",
+      "paths": [
+        "crates/teloxide/src/dispatching/event_ops.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "semantic_e02_independent_projection",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "event-ops",
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "independent_hangul_recomposition_witness",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: NFKC after removing barrier"
+        }
+      ]
+    },
+    {
+      "id": "S04-prefix",
+      "cell": "S04",
+      "patch_sha256": "1cbfbc9ec59e2cc62c3c060e4dc598600e2858a3ab1f85be36663f920340476a",
+      "paths": [
+        "crates/teloxide-core/src/outbound/actor.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "outbound::actor::tests::ordering::finite_lifecycle_prefix_is_complete_and_excludes_later_commands",
+          "mutant": "FAILED",
+          "failure_line": "assertion failed: later.try_recv().is_ok()"
+        }
+      ]
+    },
+    {
+      "id": "S05-reservation",
+      "cell": "S05",
+      "patch_sha256": "07cea1ef2e167375cac268ccc4a4ec1a28bc275259ad006066e32ff030d100f9",
+      "paths": [
+        "crates/teloxide-core/src/outbound/scheduler.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "outbound::scheduler::tests::bounded_model_reservation_owner_blocks_residual_capacity",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: critical held back by reservation: grant order"
+        }
+      ]
+    },
+    {
+      "id": "S06-reused-head",
+      "cell": "S06",
+      "patch_sha256": "7d1cedc5521f84241d52869e4ddacca0dc0c1df4f0410589da542191a109b368",
+      "paths": [
+        "crates/teloxide-core/src/outbound/scheduler.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "outbound::actor::tests::ordering::cancelled_blocked_lane_reuse_has_same_public_permit_trace_as_fresh_lane",
+          "mutant": "FAILED",
+          "failure_line": "fresh/reused lane delayed unrelated permit: true"
+        }
+      ]
+    }
+  ]
+}

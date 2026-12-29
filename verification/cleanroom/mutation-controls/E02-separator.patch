@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide/src/dispatching/event_ops_policy.rs b/crates/teloxide/src/dispatching/event_ops_policy.rs
+index 9667e5d38b25433e84a3aa2d8b38b0c28425df3e..e1725ea23acd6e6bf957772d178077f8ce362fe6 100644
+--- a/crates/teloxide/src/dispatching/event_ops_policy.rs
++++ b/crates/teloxide/src/dispatching/event_ops_policy.rs
+@@ -148,7 +148,7 @@ pub const fn fold_base_after(have_base: bool, class: FoldClass) -> bool {
+     match class {
+         FoldClass::Letter => true,
+         FoldClass::Mark => have_base,
+-        FoldClass::Other => false,
++        FoldClass::Other => have_base,
+     }
+ }
+ 

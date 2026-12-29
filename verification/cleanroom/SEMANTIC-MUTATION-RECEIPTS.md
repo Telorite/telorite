@@ -1,0 +1,34 @@
+# Functional mutation receipts: initial reviewed subset
+
+The first lane contains seven deliberately incorrect local functional variants
+for E01, E02, S04, S05 and S06, with source-independent named synthetic
+observers. This is a rollout of sensitivity checks, **not an admission
+mapping** or the complete 45-cell registry. No external service, live chat or
+private data is used. Each case must compile; a compile failure, timed-out
+test, wrong test or unrelated assertion does not count.
+
+The CI workflow explicitly checks out the same-repository PR HEAD, separately
+binds the GitHub event/merge/workflow revision, and compares the executed
+workflow blob to reviewed HEAD. The producer uses one disposable checkout and
+one reusable Cargo target. Each phase rebuilds affected product and observer
+packages, requires fresh=false on the actual library/product and test
+compiler-artifact, records source SHA/diff and binary hashes, then invokes the
+exact test executable for baseline, reviewed mutant, and restored source. This
+prevents a previously observed false-green when two different worktrees used
+a shared Cargo cache and only the test artifact was rebuilt. Ordinary
+dependencies are reused; the producer removes only its owned scratch.
+
+The structural verifier's synthetic controls are not product results. An
+authenticated finalizer must compare the exact manifest, workflow, completed
+run/current attempt/job/step, and immutable artifact digest against GitHub
+before any mutation receipt can be considered for semantic admission.
+Independent per-cell semantic adequacy, model, proof/external premise,
+runtime, and CI evidence remain separately required. No gate is waived and
+all open cells continue to reject release admission.
+
+Initial local development evidence includes direct baseline/mutant/restore
+observations for S04–S06, independent Unicode class+Hangul witnesses (341 class
+rows and 116,281 raw/prepared pairs), and the edit contract's old-source
+red/new-source green observer. The manifest freezes the corresponding exact
+assertion text; it must still be executed on the final reviewed source by this
+producer and authenticated CI.

@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide-core/src/outbound/scheduler.rs b/crates/teloxide-core/src/outbound/scheduler.rs
+index 15b6ee9e62ca9bbf1364f5fe044b7e6ebe7f20f0..b953bddb3bb30d38239bed06c66a7e1553854954 100644
+--- a/crates/teloxide-core/src/outbound/scheduler.rs
++++ b/crates/teloxide-core/src/outbound/scheduler.rs
+@@ -2310,7 +2310,7 @@ impl SchedulerState {
+     fn admission(&mut self, candidate: &Candidate, now: Instant) -> Admission {
+         let weight = candidate.weight.get();
+         for window in self.applicable_windows(candidate) {
+-            if self.reservation_active(window.clone(), now)
++            if false && self.reservation_active(window.clone(), now)
+                 && !self.reservation_owner_is(candidate, &window)
+             {
+                 return Admission::Reserved;

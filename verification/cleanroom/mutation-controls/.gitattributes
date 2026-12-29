@@ -1,0 +1,4 @@
+# Unified diff stores an empty context line as one literal space,
+# including at the end of a patch hunk. Preserve reviewed bytes.
+# This applies only to patch artifacts; source checks are unchanged.
+*.patch whitespace=-blank-at-eol,-blank-at-eof

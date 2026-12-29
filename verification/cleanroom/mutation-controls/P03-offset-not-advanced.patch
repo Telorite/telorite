@@ -1,0 +1,14 @@
+diff --git a/crates/teloxide/src/update_listeners/polling/admission_policy.rs b/crates/teloxide/src/update_listeners/polling/admission_policy.rs
+index fb75e0d65e4d2279f3fe3e232ed1afbdf484df6f..81908375094d039c2e65956786a817e01fd875a8 100644
+--- a/crates/teloxide/src/update_listeners/polling/admission_policy.rs
++++ b/crates/teloxide/src/update_listeners/polling/admission_policy.rs
+@@ -61,7 +61,8 @@ pub(crate) const fn strictly_increasing(previous: i64, candidate: i64) -> bool {
+ #[inline]
+ pub(crate) const fn offset_after(previous: i64, candidate: i64, confirmed: bool) -> i64 {
+     if confirmed {
+-        candidate
++        let _ = candidate;
++        previous
+     } else {
+         previous
+     }

@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide/src/update_listeners/polling/admission_policy.rs b/crates/teloxide/src/update_listeners/polling/admission_policy.rs
+index fb75e0d65e4d2279f3fe3e232ed1afbdf484df6f..d8788a6683d757981e895a2ca5a2224a7eff502a 100644
+--- a/crates/teloxide/src/update_listeners/polling/admission_policy.rs
++++ b/crates/teloxide/src/update_listeners/polling/admission_policy.rs
+@@ -29,7 +29,7 @@ pub(crate) const fn after_event(phase: u8, event: u8) -> u8 {
+     } else if phase == 4 && event == 3 {
+         0 // confirmed Ready and successful future destruction
+     } else if (phase == 1 || phase == 4) && event == 4 {
+-        2 // stop or unconfirmed Ready
++        0 // stop or unconfirmed Ready
+     } else if phase == 0 && event == 5 {
+         3 // invalid batch before admitting any member
+     } else {

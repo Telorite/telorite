@@ -248,6 +248,60 @@
           "failure_line": "fresh/reused lane delayed unrelated permit: true"
         }
       ]
+    },
+    {
+      "id": "P03-offset-not-advanced",
+      "cell": "P03",
+      "patch_sha256": "cb5a0e4a43484516c4958eb737423f3361e5ffc253b29e3c7fbdc60ff7fdc84d",
+      "paths": [
+        "crates/teloxide/src/update_listeners/polling/admission_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "formal_polling_prefix_traces",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "independent_unknown_receipt_requires_fresh_owner_and_replay",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: wire ACK is bounded by the independent durable prefix"
+        }
+      ]
+    },
+    {
+      "id": "P04-unconfirmed-owner-idle",
+      "cell": "P04",
+      "patch_sha256": "d823b0364a3701b110fedc57de0486b4ddde3b5ddbe128ddecdd558f00c7730d",
+      "paths": [
+        "crates/teloxide/src/update_listeners/polling/admission_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "formal_polling_prefix_traces",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "contract-observer",
+          "name": "independent_unknown_receipt_requires_fresh_owner_and_replay",
+          "mutant": "FAILED",
+          "failure_line": "unknown receipt must poison its owner regardless of store contents"
+        }
+      ]
     }
   ]
 }

@@ -757,6 +757,7 @@ async fn terminal_observation_checks_actual_poll_time_when_reply_and_timer_are_r
 // already settled but its reply is Pending. The first poll of that reply
 // after renewal rejection is separately controlled; no runtime task can
 // poll either future in between the explicit clock cuts.
+#[expect(clippy::print_stdout, reason = "CI captures completed lease horizon class assertions")]
 #[tokio::test(start_paused = true)]
 async fn independent_terminal_observation_uses_original_acknowledged_horizon() {
     let _clock = PausedOutboxWallClock::start();

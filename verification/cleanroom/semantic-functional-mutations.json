@@ -764,6 +764,63 @@
           "failure_line": "never-started followup cleanup reported an unknown remote effect: [(BackendTimeout, Some(DrafterErrorDisposition { class: Ambiguous, delivery: Unknown })), (CleanupError, Some(DrafterErrorDisposition { class: Ambiguous, delivery: Unknown }))]"
         }
       ]
+    },
+    {
+      "id": "D04-cleanup-enclosing-cutoff",
+      "cell": "D04",
+      "patch_sha256": "b102ec5d08552a02c4364f54ecfe117ba66237e22783206e59e1a569361dfc09",
+      "paths": [
+        "crates/teloxide/src/drafter/timer_deadline_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_cleanup_admission",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "cleanup_initial_ready_permit_at_deadline_never_invokes_backend",
+          "name": "cleanup_initial_ready_permit_at_deadline_never_invokes_backend",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: cleanup callback must not begin at or after enclosing deadline: Initial CommitAccepted release=40ms"
+        },
+        {
+          "id": "cleanup_followup_ready_permit_at_deadline_never_invokes_callback",
+          "name": "cleanup_followup_ready_permit_at_deadline_never_invokes_callback",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: cleanup callback must not begin at or after enclosing deadline: Followup CommitAccepted release=40ms"
+        },
+        {
+          "id": "cleanup_ready_permits_after_deadline_never_invoke_callbacks",
+          "name": "cleanup_ready_permits_after_deadline_never_invoke_callbacks",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: cleanup callback must not begin at or after enclosing deadline: Initial CommitAccepted release=41ms"
+        },
+        {
+          "id": "stored_pre_request_deadline_is_local_after_resolved_cleanup",
+          "name": "stored_pre_request_deadline_is_local_after_resolved_cleanup",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: expired pre-acquire callback must return stored typed timeout without queueing"
+        },
+        {
+          "id": "stored_pre_request_deadline_retains_prior_unresolved_cleanup",
+          "name": "stored_pre_request_deadline_retains_prior_unresolved_cleanup",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: expired pre-acquire callback must return stored typed timeout without queueing"
+        },
+        {
+          "id": "cleanup_ready_permits_just_before_deadline_can_execute",
+          "name": "cleanup_ready_permits_just_before_deadline_can_execute",
+          "mutant": "ok",
+          "failure_line": null
+        }
+      ]
     }
   ]
 }

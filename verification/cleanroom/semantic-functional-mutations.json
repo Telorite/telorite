@@ -171,7 +171,7 @@
     {
       "id": "S04-prefix",
       "cell": "S04",
-      "patch_sha256": "1cbfbc9ec59e2cc62c3c060e4dc598600e2858a3ab1f85be36663f920340476a",
+      "patch_sha256": "b312d31fbe44099d9814d616483b5af8044032d87e6afe3ab5702edf46f2b4a4",
       "paths": [
         "crates/teloxide-core/src/outbound/actor.rs"
       ],
@@ -198,7 +198,7 @@
     {
       "id": "S05-reservation",
       "cell": "S05",
-      "patch_sha256": "07cea1ef2e167375cac268ccc4a4ec1a28bc275259ad006066e32ff030d100f9",
+      "patch_sha256": "c4dedcf4c349b6fc737b9415e3ae5c5a5267c34346d6b711897ca63fdc94075a",
       "paths": [
         "crates/teloxide-core/src/outbound/scheduler.rs"
       ],
@@ -225,7 +225,7 @@
     {
       "id": "S06-reused-head",
       "cell": "S06",
-      "patch_sha256": "7d1cedc5521f84241d52869e4ddacca0dc0c1df4f0410589da542191a109b368",
+      "patch_sha256": "e401acca302505c5f0e8c648bffff89f3b837aee042e6e39cf2e05ecf399dc4c",
       "paths": [
         "crates/teloxide-core/src/outbound/scheduler.rs"
       ],
@@ -422,7 +422,7 @@
     {
       "id": "D03-refresh-noop",
       "cell": "D03",
-      "patch_sha256": "6f4abef0df0d1c06c5f728141227b9212f7ccb2f959658e824e79cc752f9e853",
+      "patch_sha256": "84ba81876baf6ab51ef9b9931785ef7b0ee6b3968b13e8e465cee8aed6f2673a",
       "paths": [
         "crates/teloxide/src/drafter/confirmation_policy.rs"
       ],
@@ -455,7 +455,7 @@
     {
       "id": "D04-cleanup-refusal-observer",
       "cell": "D04",
-      "patch_sha256": "96125dc0d8f4a6b777aecf92ff84c38160e5ebbb2a59108e7d9a5a15396169df",
+      "patch_sha256": "a44a4e6de6f3efe07f68b5b32d4723370e8e04b5559c2d1695b99e4760b888c6",
       "paths": [
         "crates/teloxide/src/drafter/machine/terminal.rs"
       ],
@@ -482,7 +482,7 @@
     {
       "id": "D04-cleanup-admission-deadline",
       "cell": "D04",
-      "patch_sha256": "ef7e41aa49414a6ab40d5abe3db26343cdadbc2d9b1a7585e7c8f13df9b577ae",
+      "patch_sha256": "67560ef92ab107bbb1db8f69225bd9032b9c8aaf9ef401e3afbfbf5907181ddc",
       "paths": [
         "crates/teloxide/src/drafter/machine/terminal.rs"
       ],
@@ -549,7 +549,7 @@
     {
       "id": "D04-cleanup-unused-permit",
       "cell": "D04",
-      "patch_sha256": "fa2e9ad7fc31a88d313c3701a382c2851fb696826121e06ff67d1aaf4b3dc197",
+      "patch_sha256": "0ff600db447db813519597359f531782e56138d5744b57717b3690dcd1e3b8f0",
       "paths": [
         "crates/teloxide/src/drafter/machine.rs"
       ],
@@ -603,7 +603,7 @@
     {
       "id": "D07-terminal-retry-class",
       "cell": "D07",
-      "patch_sha256": "ab40fc6a20193dbf3681ba24d7b77ac25aeb933ac07306080847b31e2f2e8aaf",
+      "patch_sha256": "71120a468521398739231077d07f2c93b6f01ad0ac75a935ca44f8c97676a1ac",
       "paths": [
         "crates/teloxide/src/drafter/machine/terminal.rs"
       ],

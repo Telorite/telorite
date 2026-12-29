@@ -1,8 +1,8 @@
 diff --git a/crates/teloxide/src/drafter/machine/terminal.rs b/crates/teloxide/src/drafter/machine/terminal.rs
-index e3a0b6669dff7588b0bf4930b28e3fe239782d60..8a28e6a8b2f08f737d3801e53824365a52af73a8 100644
+index 3efc0faad5faba32175eb2089c9e01e97e4da179..b325fc6c5189dbc15a2c427f9621c535859f22da 100644
 --- a/crates/teloxide/src/drafter/machine/terminal.rs
 +++ b/crates/teloxide/src/drafter/machine/terminal.rs
-@@ -24,13 +24,10 @@ where
+@@ -26,13 +26,10 @@ where
      /// backend and must not be invented for a scheduler refusal.
      pub(super) fn record_cleanup_admission_failure(&self, deadline: bool) {
          if deadline {

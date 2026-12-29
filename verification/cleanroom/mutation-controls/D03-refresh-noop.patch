@@ -1,8 +1,8 @@
 diff --git a/crates/teloxide/src/drafter/confirmation_policy.rs b/crates/teloxide/src/drafter/confirmation_policy.rs
-index 2f9afd6ba193018910ab88e52ab667e2a93383a8..ac5d7f6180e71eaf7b716c512d3d8d45461a16fc 100644
+index b76711f5d17cf1a1c3ce33c95d79178d010601b5..b55b7723658fc2d6b9618f3f0086a722ae41df52 100644
 --- a/crates/teloxide/src/drafter/confirmation_policy.rs
 +++ b/crates/teloxide/src/drafter/confirmation_policy.rs
-@@ -51,5 +51,6 @@ pub(super) fn classify_abort_delete(
+@@ -73,7 +73,8 @@ pub(super) fn classify_abort_delete(
  /// A confirmed identical payload can replace a changed-preview request,
  /// never a mandatory refresh of an externally expiring preview.
  pub(super) fn may_check_local_preview_noop(request_scheduling: bool, refresh_due: bool) -> bool {
@@ -10,3 +10,5 @@ index 2f9afd6ba193018910ab88e52ab667e2a93383a8..ac5d7f6180e71eaf7b716c512d3d8d45
 +    let _ = refresh_due;
 +    request_scheduling
  }
+ 
+ /// Rate-limit feedback is independent of permission to repeat the operation.

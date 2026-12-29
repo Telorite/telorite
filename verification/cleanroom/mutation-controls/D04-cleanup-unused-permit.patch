@@ -1,8 +1,8 @@
 diff --git a/crates/teloxide/src/drafter/machine.rs b/crates/teloxide/src/drafter/machine.rs
-index f0e4ff4350c1225438471cce74c6a46004504d9f..324acb693117c460fdee6e2a5a9e52081f220247 100644
+index 0333bd3df4f31969dfeb451c20d1aed3c1276af7..d4b2c14d0d7cc398499eae6b75ae78177fccf4e9 100644
 --- a/crates/teloxide/src/drafter/machine.rs
 +++ b/crates/teloxide/src/drafter/machine.rs
-@@ -273,7 +273,7 @@ where
+@@ -277,7 +277,7 @@ where
          Err(permit) => {
              // Context-only cleanup never reached the backend. The returned
              // lease proves that no request was started; refund explicitly.

@@ -1,8 +1,8 @@
 diff --git a/crates/teloxide/src/drafter/machine/terminal.rs b/crates/teloxide/src/drafter/machine/terminal.rs
-index e3a0b6669dff7588b0bf4930b28e3fe239782d60..6c0f387ed032f9a17d4b66f6678f6145cc517839 100644
+index 3efc0faad5faba32175eb2089c9e01e97e4da179..3a003cb3fa622fd848fab9a16ab64bae4992e2e7 100644
 --- a/crates/teloxide/src/drafter/machine/terminal.rs
 +++ b/crates/teloxide/src/drafter/machine/terminal.rs
-@@ -30,7 +30,19 @@ where
+@@ -32,7 +32,19 @@ where
                  Some(DrafterOperation::Cleanup),
              );
          }

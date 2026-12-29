@@ -1,8 +1,8 @@
 diff --git a/crates/teloxide/src/drafter/machine/terminal.rs b/crates/teloxide/src/drafter/machine/terminal.rs
-index e3a0b6669dff7588b0bf4930b28e3fe239782d60..57e1b42c584c562acc65adafc9138081ca965645 100644
+index 3efc0faad5faba32175eb2089c9e01e97e4da179..49a74aaeef56bc03af052188f47c6cf3301a781d 100644
 --- a/crates/teloxide/src/drafter/machine/terminal.rs
 +++ b/crates/teloxide/src/drafter/machine/terminal.rs
-@@ -121,14 +121,12 @@ where
+@@ -124,14 +124,12 @@ where
          let mut retry_not_before = None;
          let mut retry_count = 0;
          let mut cleanup_feedback = None;
@@ -22,7 +22,7 @@ index e3a0b6669dff7588b0bf4930b28e3fe239782d60..57e1b42c584c562acc65adafc9138081
              let (permit, operation_deadline) = match wait_for_terminal_permit(
                  &self.limiter,
                  key,
-@@ -498,14 +496,12 @@ where
+@@ -513,14 +511,12 @@ where
          let mut retry_not_before = None;
          let mut retry_count = 0;
          let mut cleanup_feedback = None;

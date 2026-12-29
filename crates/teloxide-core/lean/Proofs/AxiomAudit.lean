@@ -106,6 +106,9 @@ narrow coverage.
 #print axioms Teloxide.DrafterConfirmation.payload_only_no_output
 #print axioms Teloxide.DrafterConfirmation.matching_response_reusable
 #print axioms teloxide_utf16_verification.model_drafter_confirmation.proof.refines
+#print axioms Teloxide.DrafterConfirmation.mandatory_refresh_never_skipped
+#print axioms Teloxide.DrafterConfirmation.ordinary_skip_preserves_scheduler_opt_in
+#print axioms teloxide_utf16_verification.model_drafter_refresh_noop.proof.refines
 #print axioms Teloxide.DrafterConfirmation.no_restore_on_unknown
 #print axioms Teloxide.DrafterConfirmation.no_restore_without_receipt
 #print axioms Teloxide.DrafterConfirmation.matching_receipt_survives_rejection

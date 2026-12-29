@@ -1,0 +1,17 @@
+'CleanupContract.primaryPreserved' does not depend on any axioms
+'CleanupContract.terminalStable' depends on axioms: [propext]
+'CleanupContract.preStartRefusalExact' depends on axioms: [propext]
+'CleanupContract.preStartExpiryExact' depends on axioms: [propext]
+'CleanupContract.backendTimeoutExact' depends on axioms: [propext]
+'CleanupContract.waitingNoBackendTimeout' depends on axioms: [propext]
+'CleanupContract.startedNoAdmissionExpiry' depends on axioms: [propext]
+'CleanupContract.classificationExclusive' does not depend on any axioms
+'CleanupContract.preStartMetricsExact' does not depend on any axioms
+'CleanupContract.startedTimeoutMetricsExact' does not depend on any axioms
+'CleanupContract.startNoTerminalNotice' depends on axioms: [propext]
+'CleanupContract.terminalNoticeMatches' depends on axioms: [propext]
+'CleanupContract.terminalNoSecondAttempt' depends on axioms: [propext]
+'CleanupContract.refusalDeltaExact' depends on axioms: [propext]
+'CleanupContract.expiryDeltaExact' depends on axioms: [propext]
+'CleanupContract.timeoutDeltaExact' depends on axioms: [propext]
+'CleanupContract.terminalNoSecondDelta' depends on axioms: [propext]

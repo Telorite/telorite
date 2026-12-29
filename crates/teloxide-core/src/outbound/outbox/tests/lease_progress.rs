@@ -25,7 +25,7 @@ enum Scenario {
     HungTerminalAndRenew,
 }
 
-// Test-only, externally observed journal. No runtime gate state is read.
+// Test-only journal: gate decisions are observations, not oracle inputs.
 #[derive(Clone, Copy, Debug)]
 enum PollContractEvent {
     ClaimRequest,
@@ -35,6 +35,7 @@ enum PollContractEvent {
     RenewalReply(OutboxLease),
     RenewalRejected,
     WakeDemand,
+    GateDecision { allowed: bool },
     PollEntry { ready: bool },
     Dropped,
 }
@@ -1585,6 +1586,15 @@ impl OutboxExecutor for JournaledExecutor {
     }
 }
 
+fn gate_attempt_count(journal: &PollContractJournal) -> usize {
+    journal
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|entry| matches!(entry.event, PollContractEvent::GateDecision { .. }))
+        .count()
+}
+
 fn actual_poll_count(journal: &PollContractJournal) -> usize {
     journal
         .lock()
@@ -1601,6 +1611,7 @@ async fn demand_executor_poll(
     label: &str,
 ) {
     let before = actual_poll_count(journal);
+    let gates_before = gate_attempt_count(journal);
     record_poll_contract(journal, PollContractEvent::WakeDemand);
     // Retain a genuine registered Waker even if the gate previously refused it.
     wake_executor_probe(waker);
@@ -1614,6 +1625,36 @@ async fn demand_executor_poll(
         should_poll,
         "{label}: actual Pending/Ready poll on demanded wake violated contract"
     );
+    // No executor poll alone is insufficient: the worker must actually
+    // have evaluated admission while this live checkpoint was active.
+    assert!(
+        gate_attempt_count(journal) > gates_before,
+        "{label}: no executor gate decision observed on demanded wake"
+    );
+}
+
+async fn assert_terminal_executor(
+    journal: &PollContractJournal,
+    waker: &Mutex<Option<std::task::Waker>>,
+    label: &str,
+) {
+    assert!(
+        journal
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|entry| matches!(entry.event, PollContractEvent::Dropped)),
+        "{label}: executor future not observed dropped at terminal checkpoint"
+    );
+    // A stale wake is a negative control, never a requirement that a
+    // completed worker still evaluates admission.
+    let gates_before = gate_attempt_count(journal);
+    let polls_before = actual_poll_count(journal);
+    wake_executor_probe(waker);
+    tokio::task::yield_now().await;
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert_eq!(actual_poll_count(journal), polls_before, "{label}: terminal executor polled again");
+    assert_eq!(gate_attempt_count(journal), gates_before, "{label}: terminal gate evaluated again");
 }
 
 // Replay the independent transition rules against the externally observed
@@ -1644,8 +1685,15 @@ fn assert_poll_contract_trace(
     let mut invalid_replies = 0;
     let mut store_rejections = 0;
     let mut commits = 0;
+    let mut awaiting_poll = false;
 
     for entry in entries.iter() {
+        if awaiting_poll {
+            assert!(
+                matches!(entry.event, PollContractEvent::PollEntry { .. }),
+                "allowed gate did not immediately poll the same executor"
+            );
+        }
         match entry.event {
             PollContractEvent::ClaimRequest => {
                 assert!(origin.replace(entry.at).is_none(), "one synthetic claim");
@@ -1693,25 +1741,29 @@ fn assert_poll_contract_trace(
                 open = false;
                 store_rejections += 1;
             }
-            PollContractEvent::WakeDemand | PollContractEvent::PollEntry { .. } => {
-                // A delivered wake while pending offers the gate a sample;
-                // positive/negative checkpoints separately require the
-                // actual observed entry count to match expected eligibility.
+            PollContractEvent::WakeDemand => {
+                // A wake is neither an admission attempt nor a receipt.
+            }
+            PollContractEvent::GateDecision { allowed } => {
+                assert_eq!(dropped + ready_polls, 0, "terminal executor gate evaluated again");
                 let live = confirmed.is_some_and(|lease| entry.wall < lease.until)
                     && origin.is_some_and(|started| entry.at.duration_since(started) < ttl);
                 open &= live;
-                if let PollContractEvent::PollEntry { ready } = entry.event {
-                    assert_eq!(dropped + ready_polls, 0, "terminal future polled again");
-                    assert!(
-                        open,
-                        "actual executor poll outside independently confirmed live window"
-                    );
-                    polled_epochs.push(epoch);
-                    if ready {
-                        ready_polls += 1;
-                    } else {
-                        pending_polls += 1;
-                    }
+                assert_eq!(
+                    allowed, open,
+                    "gate decision disagrees with independently confirmed live window"
+                );
+                awaiting_poll = open;
+            }
+            PollContractEvent::PollEntry { ready } => {
+                assert_eq!(dropped + ready_polls, 0, "terminal future polled again");
+                assert!(awaiting_poll, "actual executor poll without an allowed gate decision");
+                awaiting_poll = false;
+                polled_epochs.push(epoch);
+                if ready {
+                    ready_polls += 1;
+                } else {
+                    pending_polls += 1;
                 }
             }
             PollContractEvent::Dropped => {
@@ -1721,6 +1773,7 @@ fn assert_poll_contract_trace(
         }
     }
 
+    assert!(!awaiting_poll, "allowed gate missing its executor poll");
     assert_eq!(created, 1);
     assert_eq!(dropped, 1);
     assert!(pending_polls > 0);
@@ -1769,8 +1822,15 @@ async fn check_actual_executor_poll_entries(fault: Scenario, case: PollContractC
     let started = tokio::time::Instant::now();
     let fresh = matches!(fault, Scenario::AckLag(22));
     let rejected = matches!(case, PollContractCase::Rejected);
+    let gate_journal = journal.clone();
+    let observed_worker = EXECUTOR_GATE_OBSERVER.scope(
+        Box::new(move |allowed| {
+            record_poll_contract(&gate_journal, PollContractEvent::GateDecision { allowed });
+        }),
+        worker.run_once(),
+    );
     let (result, ()) =
-        tokio::join!(tokio::time::timeout(Duration::from_secs(60), worker.run_once()), async {
+        tokio::join!(tokio::time::timeout(Duration::from_secs(60), observed_worker), async {
             let at = |seconds| tokio::time::sleep_until(started + Duration::from_secs(seconds));
             at(1).await;
             demand_executor_poll(&journal, &waker, true, "initial pending future").await;
@@ -1779,7 +1839,7 @@ async fn check_actual_executor_poll_entries(fault: Scenario, case: PollContractC
                 // returns an invalid fence or store rejection, not a grant.
                 at(11).await;
                 ready.store(true, std::sync::atomic::Ordering::SeqCst);
-                demand_executor_poll(&journal, &waker, false, "rejected receipt is terminal").await;
+                assert_terminal_executor(&journal, &waker, "rejected receipt is terminal").await;
                 return;
             }
 
@@ -1840,7 +1900,7 @@ async fn check_actual_executor_poll_entries(fault: Scenario, case: PollContractC
             ready.store(true, std::sync::atomic::Ordering::SeqCst);
             demand_executor_poll(&journal, &waker, fresh, "ready after receipt decision").await;
             at(41).await;
-            demand_executor_poll(&journal, &waker, false, "terminal or timed-out future").await;
+            assert_terminal_executor(&journal, &waker, "terminal or timed-out future").await;
         },);
 
     let result = result.expect("bounded synthetic run");

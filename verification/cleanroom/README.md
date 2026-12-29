@@ -89,3 +89,20 @@ receipt, logical-to-HTTP offset mapping, subscription serialization and
 external writes/late completion timing are separate trust boundaries.
 Actual Rust and wire observers and functional mutation receipts are still
 required. No P03/P04 cell closure follows from this standalone model alone.
+
+
+## Independent Drafter refresh and cleanup-stage supplements
+
+The source-blind refresh model distinguishes ordinary equal-content no-op
+from a mandatory due refresh; only confirmed backend feedback advances the
+confirmation base. A resolved due decision requires externally evidenced
+request start, positive backoff, or terminal transition, excluding an
+immediate repeated unchanged decision. The independent cleanup model
+distinguishes refusal or deadline before request start from timeout after
+start, preserves primary result, and classifies an exact logical observation
+and metric delta. The concrete event/error classes, mapping a logical event
+to actual observer callbacks (including the existing timeout and cleanup
+error pair), permit and actual request-start evidence, and cooperative
+runtime scheduling remain runtime obligations. Thirty-two audited theorems
+and 54 literal witnesses are not a proof of implementation behavior or
+completion of any semantic cell.

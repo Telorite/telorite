@@ -40,6 +40,13 @@ std::thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+// Scoped to the worker future under test; another worker or test cannot
+// contribute an observation. Compiled out of production builds.
+#[cfg(test)]
+tokio::task_local! {
+    static EXECUTOR_GATE_OBSERVER: Box<dyn Fn(bool) + Send + Sync>;
+}
+
 fn outbox_wall_now() -> SystemTime {
     #[cfg(test)]
     if let Some((wall, timer)) = PAUSED_OUTBOX_WALL_CLOCK.with(|clock| clock.get()) {
@@ -577,6 +584,8 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
                         lease.until > outbox_wall_now(),
                         lease_started_at.elapsed() < lease_for,
                     );
+                    #[cfg(test)]
+                    let _ = EXECUTOR_GATE_OBSERVER.try_with(|observe| observe(can_poll));
                     if !can_poll {
                         // Renewal's timer/request registers the wakeup. Do
                         // not drop or re-create the original executor future.

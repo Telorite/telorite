@@ -1427,6 +1427,8 @@ lean_rust::lean! {
       | _ => 2#u8
     def restoreOnRejection (rejected retained : Bool) : Bool :=
       Teloxide.DrafterConfirmation.restoreOnRejection rejected retained
+    def mayCheckLocalPreviewNoop (scheduling refresh : Bool) : Bool :=
+      Teloxide.DrafterConfirmation.mayCheckLocalPreviewNoop scheduling refresh
     def abortDeleteCode (acknowledged refused retained : Bool) : U8 :=
       match Teloxide.DrafterConfirmation.abortDeleteCode acknowledged refused retained with
       | 0 => 0#u8
@@ -1448,6 +1450,11 @@ pub fn model_drafter_confirmation(matching: bool, retained: bool) -> u8 {
 #[lean_rust::model(refines = drafter_confirmation_spec::restore_on_rejection)]
 pub fn model_drafter_restore_on_rejection(rejected: bool, retained: bool) -> bool {
     drafter_confirmation_policy::restore_after_rejection(rejected, retained)
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::may_check_local_preview_noop)]
+pub fn model_drafter_refresh_noop(scheduling: bool, refresh: bool) -> bool {
+    drafter_confirmation_policy::may_check_local_preview_noop(scheduling, refresh)
 }
 
 #[lean_rust::model(refines = drafter_confirmation_spec::abort_delete_code)]

@@ -47,3 +47,9 @@ pub(super) fn classify_abort_delete(
         AbortDeleteTransition::InvalidateConfirmation
     }
 }
+
+/// A confirmed identical payload can replace a changed-preview request,
+/// never a mandatory refresh of an externally expiring preview.
+pub(super) fn may_check_local_preview_noop(request_scheduling: bool, refresh_due: bool) -> bool {
+    request_scheduling && !refresh_due
+}

@@ -36,4 +36,14 @@ theorem model_drafter_abort_delete.proof.refines :
       drafter_confirmation_spec.abortDeleteCode, Teloxide.DrafterConfirmation.abortDeleteCode,
       Aeneas.Std.bind_ok]
 
+unseal Result in
+@[utf16_audit]
+theorem model_drafter_refresh_noop.proof.refines :
+    model_drafter_refresh_noop.obligation.refines := by
+  intro scheduling refresh
+  cases scheduling <;> cases refresh <;>
+    simp [model_drafter_refresh_noop, drafter_confirmation_policy.may_check_local_preview_noop,
+      drafter_confirmation_spec.mayCheckLocalPreviewNoop,
+      Teloxide.DrafterConfirmation.mayCheckLocalPreviewNoop, Aeneas.Std.bind_ok]
+
 end teloxide_utf16_verification

@@ -71,5 +71,15 @@ cat PollingReceiptContract.log
 LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true PollingReceiptWitnesses.lean
 test "$(grep -c '^example :' PollingReceiptWitnesses.lean)" = 48
 echo "PASS: independent polling receipt and owner 48 literal witnesses"
+# Independently specified refresh progress and cleanup stage.
+cp -- "$source"/{DrafterRefreshContract,DrafterCleanupStageContract,DrafterRefreshCleanupWitnesses}.lean "$work/"
+for name in DrafterRefreshContract DrafterCleanupStageContract; do
+  LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true -o "$name.olean" "$name.lean" > "$name.log"
+  diff -u "$source/$name.axioms.txt" "$name.log"
+  cat "$name.log"
+done
+LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true DrafterRefreshCleanupWitnesses.lean
+test "$(grep -c '^example :' DrafterRefreshCleanupWitnesses.lean)" = 54
+echo "PASS: independent drafter refresh and cleanup-stage 54 literal witnesses"
 cd "$source"
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_extract

@@ -19,6 +19,7 @@ use tokio::{
 use tracing::Instrument;
 
 use super::{
+    confirmation_policy::may_check_local_preview_noop,
     observer::{next_instance_id, DrafterErrorEvent},
     outbound::RetryFeedbackReceipt,
     preview_failure_policy::{count_after_observation, limit_reached},
@@ -805,7 +806,10 @@ where
         let key = backend.rate_limit_key();
         let request_class = backend.first_request_class(reason);
         let request_scheduling = request_scheduler_enabled(&self.limiter, self.backend.as_ref());
-        let no_op_revision = if request_scheduling && backend.may_skip_preview() {
+        // A local payload match cannot refresh an expiring external preview.
+        // Use the same operation-level guard before and after the permit.
+        let may_check_noop = may_check_local_preview_noop(request_scheduling, refresh_due);
+        let no_op_revision = if may_check_noop && backend.may_skip_preview() {
             self.source.snapshot().and_then(|snapshot| {
                 backend.preview_is_noop(&snapshot.preview).then_some(snapshot.revision)
             })
@@ -904,7 +908,7 @@ where
             complete_permit(&self.limiter, permit, DrafterPermitCompletion::NoRequest).await;
             return PreviewRunResult::Continue;
         }
-        if request_scheduling
+        if may_check_noop
             && self.backend.as_ref().is_some_and(|backend| {
                 backend.may_skip_preview() && backend.preview_is_noop(&snapshot.preview)
             })
@@ -1268,7 +1272,7 @@ where
         let Some(cleanup_deadline) =
             checked_timer_deadline(Instant::now(), self.config.request_timeout)
         else {
-            self.record_cleanup_timeout();
+            self.record_cleanup_admission_failure(true);
             return None;
         };
         if request_scheduling {
@@ -1304,16 +1308,8 @@ where
                         .set_request_context(None);
                     self.observe_success_cleanup_result(result, feedback.as_ref());
                 }
-                Ok(Err(_error)) => {
-                    self.record(
-                        DrafterEventKind::CleanupError,
-                        None,
-                        Some(DrafterOperation::Cleanup),
-                    );
-                }
-                Err(_) => {
-                    self.record_cleanup_timeout();
-                }
+                Ok(Err(_error)) => self.record_cleanup_admission_failure(false),
+                Err(_) => self.record_cleanup_admission_failure(true),
             }
         } else {
             let result = {
@@ -2264,6 +2260,237 @@ mod tests {
             .unwrap();
         next.complete(DrafterPermitCompletion::Success).await;
         let _ = drafter.abort().await;
+    }
+
+    // The test backend advertises both permitted public capabilities. Its
+    // real request is a local typed context callback; no network is involved.
+    struct RefreshNoopBackend {
+        context: Option<DrafterRequestContext>,
+        expires: bool,
+        post_grant_only: bool,
+        last_preview: Option<String>,
+        matching_checks: Arc<AtomicUsize>,
+        requests_started: Arc<AtomicUsize>,
+        completed: Arc<Notify>,
+    }
+
+    impl DrafterBackend for RefreshNoopBackend {
+        type Preview = String;
+        type Final = String;
+        type SegmentOutput = String;
+        type Output = String;
+        type Error = DrafterRequestError;
+
+        fn capabilities(&self) -> DrafterCapabilities {
+            DrafterCapabilities {
+                mode: DrafterMode::EditInPlace,
+                expires_without_refresh: self.expires,
+                supports_draft_thinking: false,
+                supports_rich_preview: false,
+            }
+        }
+
+        fn supports_request_scheduler(&self) -> bool {
+            true
+        }
+
+        fn may_skip_preview(&self) -> bool {
+            true
+        }
+
+        fn preview_is_noop(&self, preview: &String) -> bool {
+            if self.last_preview.as_ref() != Some(preview) {
+                return false;
+            }
+            let check = self.matching_checks.fetch_add(1, Ordering::SeqCst);
+            // Bound even the old broken synchronous loop: after six matching
+            // probes refuse local optimization so an actual operation runs.
+            // Unlike a Tokio timeout this guard does not require Runtime progress.
+            check < 6 && (!self.post_grant_only || check % 2 == 1)
+        }
+
+        fn set_request_context(&mut self, context: Option<DrafterRequestContext>) {
+            self.context = context;
+        }
+
+        async fn update(&mut self, preview: String) -> Result<PreviewAck, Self::Error> {
+            let mut context = self.context.take().expect("typed preview context");
+            let requests = self.requests_started.clone();
+            context
+                .execute(DrafterRequestClass::Send, move || async move {
+                    requests.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                })
+                .await?;
+            self.last_preview = Some(preview);
+            self.completed.notify_one();
+            Ok(PreviewAck)
+        }
+
+        async fn commit_segment(&mut self, final_payload: &String) -> Result<String, Self::Error> {
+            Ok(final_payload.clone())
+        }
+
+        async fn finish(&mut self, final_payload: &String) -> Result<String, Self::Error> {
+            Ok(final_payload.clone())
+        }
+
+        async fn abort(&mut self) -> Result<(), Self::Error> {
+            if let Some(context) = self.context.take() {
+                context.cancel_unused().await;
+            }
+            Ok(())
+        }
+
+        fn classify_error(
+            &self,
+            _operation: DrafterOperation,
+            _error: &Self::Error,
+        ) -> DrafterErrorDisposition {
+            DrafterErrorDisposition {
+                class: DrafterErrorClass::Permanent,
+                delivery: DeliveryCertainty::NotAttempted,
+            }
+        }
+    }
+
+    async fn refresh_noop_contract(post_grant_only: bool) {
+        for expires in [false, true] {
+            let queue = OutboundQueue::new_spawn(OutboundSettings {
+                // Three real requests total fit in this window. A duplicate
+                // preview must not consume the third refresh's budget.
+                limits: OutboundLimits {
+                    global: vec![WindowLimit::new(3, Duration::from_secs(60))],
+                    chat: Vec::new(),
+                },
+                queue_capacity: 16,
+                aging: AgingPolicy { quantum: Duration::from_secs(1), max_boost: u8::MAX },
+            })
+            .unwrap();
+            let matching_checks = Arc::new(AtomicUsize::new(0));
+            let requests_started = Arc::new(AtomicUsize::new(0));
+            let completed = Arc::new(Notify::new());
+            let observer = Arc::new(RecordingObserver::default());
+            let backend = RefreshNoopBackend {
+                context: None,
+                expires,
+                post_grant_only,
+                last_preview: None,
+                matching_checks: matching_checks.clone(),
+                requests_started: requests_started.clone(),
+                completed: completed.clone(),
+            };
+            let (drafter, sink) = Drafter::snapshots_with_observer(
+                backend,
+                DrafterOutboundLimiter::new(queue.clone()),
+                DraftConfig {
+                    coalesce_window: Duration::from_millis(1),
+                    min_update_interval: Duration::from_millis(1),
+                    refresh_interval: Duration::from_secs(5),
+                    request_timeout: Duration::from_secs(1),
+                    ..DraftConfig::default()
+                },
+                observer.clone(),
+            )
+            .unwrap();
+
+            let first = sink.update("state".to_owned()).unwrap();
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(1), drafter.flush())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                first
+            );
+            await_flush_probe(&completed).await;
+            assert_eq!(requests_started.load(Ordering::SeqCst), 1);
+
+            // Positive control: normal changed revision with identical payload
+            // still uses the selected pre- or post-grant optimization.
+            let duplicate = sink.update("state".to_owned()).unwrap();
+            assert!(duplicate > first);
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(1), drafter.flush())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                duplicate
+            );
+            assert_eq!(requests_started.load(Ordering::SeqCst), 1);
+            let normal_checks = if post_grant_only { 2 } else { 1 };
+            assert_eq!(matching_checks.load(Ordering::SeqCst), normal_checks);
+            let count_refresh_events = || {
+                observer
+                    .events
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|event| event.kind == DrafterEventKind::Refresh)
+                    .count()
+            };
+            assert_eq!(count_refresh_events(), 0);
+
+            for deadline in 1..=2 {
+                tokio::time::advance(Duration::from_secs(5)).await;
+                if expires {
+                    // Safe even on old code because the callback above will
+                    // stop classifying matches as local no-op after six calls.
+                    await_flush_probe(&completed).await;
+                }
+                // A flush also witnesses that the worker handles commands
+                // instead of repeatedly consuming a past watchdog deadline.
+                assert_eq!(
+                    tokio::time::timeout(Duration::from_secs(1), drafter.flush())
+                        .await
+                        .unwrap()
+                        .unwrap(),
+                    duplicate
+                );
+                assert_eq!(
+                    matching_checks.load(Ordering::SeqCst),
+                    normal_checks,
+                    "mandatory refresh must bypass local no-op checks"
+                );
+                assert_eq!(
+                    requests_started.load(Ordering::SeqCst),
+                    if expires { deadline + 1 } else { 1 }
+                );
+                assert_eq!(count_refresh_events(), if expires { deadline } else { 0 });
+                let events = observer.events.lock().unwrap();
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(|event| event.kind == DrafterEventKind::PreviewSuccess
+                            && event.operation == Some(DrafterOperation::Refresh))
+                        .count(),
+                    if expires { deadline } else { 0 }
+                );
+                drop(events);
+                let snapshot = queue.handle().snapshot().await.unwrap();
+                assert_eq!((snapshot.pending, snapshot.in_flight), (0, 0));
+                for _ in 0..3 {
+                    tokio::task::yield_now().await;
+                }
+                assert_eq!(count_refresh_events(), if expires { deadline } else { 0 });
+            }
+            tokio::time::timeout(Duration::from_secs(1), drafter.abort()).await.unwrap().unwrap();
+            assert!(observer
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| e.kind == DrafterEventKind::WorkerStop));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mandatory_refresh_bypasses_pre_grant_noop() {
+        refresh_noop_contract(false).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mandatory_refresh_bypasses_post_grant_noop() {
+        refresh_noop_contract(true).await;
     }
 
     #[tokio::test(start_paused = true)]

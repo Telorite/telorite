@@ -67,4 +67,17 @@ theorem abort_delete_unknown_forgets (retained : Bool) :
 theorem abort_delete_no_prior_receipt (refused : Bool) :
     abortDeleteCode false refused false = 2 := by cases refused <;> rfl
 
+/-- Payload equality is not evidence that an external preview's lifetime
+was extended. Mandatory refresh therefore excludes a local skip. -/
+def mayCheckLocalPreviewNoop (scheduling refresh : Bool) : Bool :=
+  if refresh then false else scheduling
+
+@[utf16_audit]
+theorem mandatory_refresh_never_skipped (scheduling : Bool) :
+    mayCheckLocalPreviewNoop scheduling true = false := rfl
+
+@[utf16_audit]
+theorem ordinary_skip_preserves_scheduler_opt_in (scheduling : Bool) :
+    mayCheckLocalPreviewNoop scheduling false = scheduling := rfl
+
 end Teloxide.DrafterConfirmation

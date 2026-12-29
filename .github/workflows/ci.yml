@@ -358,6 +358,7 @@ jobs:
 
           suites = {
               "crates/teloxide/tests/review_drafter_followup.rs": "",
+              "crates/teloxide/tests/review_drafter_cleanup_admission.rs": "",
               "crates/teloxide/tests/review_drafter_primary_feedback.rs": "",
               "crates/teloxide/tests/drafter_state_oracle.rs": "",
               "crates/teloxide/tests/drafter_addressability.rs": "",
@@ -453,6 +454,8 @@ jobs:
               "drafter::machine::tests::cancelled_flush_does_not_restart_ordinary_due_admission",
               "drafter::machine::tests::simultaneous_flush_cancellation_and_grant_never_force_obsolete_urgency",
               "drafter::machine::tests::flush_join_preserves_refresh_only_for_already_delivered_target",
+              "drafter::machine::tests::mandatory_refresh_bypasses_pre_grant_noop",
+              "drafter::machine::tests::mandatory_refresh_bypasses_post_grant_noop",
           )
           for name in required:
               if lines[f"test {name} ... ok"] != 1:

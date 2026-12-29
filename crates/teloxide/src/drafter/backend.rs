@@ -195,6 +195,9 @@ pub trait DrafterBackend: Send + 'static {
     /// Whether this backend can identify a preview update that performs no
     /// external request before admission. This is an optimization for
     /// scheduler-aware backends; the default keeps the existing behavior.
+    /// Mandatory refreshes bypass this optimization. A backend whose
+    /// preview expires without refresh must perform the refresh through
+    /// its update operation even when the payload has not changed.
     fn may_skip_preview(&self) -> bool {
         false
     }

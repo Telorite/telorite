@@ -418,6 +418,220 @@
           "failure_line": "duplicate batch must not issue its first member"
         }
       ]
+    },
+    {
+      "id": "D03-refresh-noop",
+      "cell": "D03",
+      "patch_sha256": "6f4abef0df0d1c06c5f728141227b9212f7ccb2f959658e824e79cc752f9e853",
+      "paths": [
+        "crates/teloxide/src/drafter/confirmation_policy.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "telorite",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "mandatory_refresh_bypasses_pre_grant_noop",
+          "name": "drafter::machine::tests::mandatory_refresh_bypasses_pre_grant_noop",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: mandatory refresh must bypass local no-op checks"
+        },
+        {
+          "id": "mandatory_refresh_bypasses_post_grant_noop",
+          "name": "drafter::machine::tests::mandatory_refresh_bypasses_post_grant_noop",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: mandatory refresh must bypass local no-op checks"
+        }
+      ]
+    },
+    {
+      "id": "D04-cleanup-refusal-observer",
+      "cell": "D04",
+      "patch_sha256": "96125dc0d8f4a6b777aecf92ff84c38160e5ebbb2a59108e7d9a5a15396169df",
+      "paths": [
+        "crates/teloxide/src/drafter/machine/terminal.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_cleanup_admission",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "rejected_terminal_cleanup_admission_distinguishes_refusal_and_timeout",
+          "name": "rejected_terminal_cleanup_admission_distinguishes_refusal_and_timeout",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: F2 cleanup stage determines observer sequence: commit=true rejected=true cleanup=Refused(Closed)"
+        }
+      ]
+    },
+    {
+      "id": "D04-cleanup-admission-deadline",
+      "cell": "D04",
+      "patch_sha256": "ef7e41aa49414a6ab40d5abe3db26343cdadbc2d9b1a7585e7c8f13df9b577ae",
+      "paths": [
+        "crates/teloxide/src/drafter/machine/terminal.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_cleanup_admission",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "successful_terminal_cleanup_has_same_stage_observer_contract",
+          "name": "successful_terminal_cleanup_has_same_stage_observer_contract",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: F2 cleanup stage determines observer sequence: commit=true rejected=false cleanup=AdmissionTimeout"
+        }
+      ]
+    },
+    {
+      "id": "D02-primary-context-deadline",
+      "cell": "D02",
+      "patch_sha256": "d98d3ef5652186a482148126fe22367e4f407fe9e674ef573ce833a11c0b0575",
+      "paths": [
+        "crates/teloxide/src/drafter/machine.rs",
+        "crates/teloxide/src/drafter/machine/terminal.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_primary_feedback",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "primary_context_transfer_outcome_preserves_preview_request_deadline",
+          "name": "primary_context_transfer_outcome_preserves_preview_request_deadline",
+          "mutant": "FAILED",
+          "failure_line": "fallback preview must finish within per-request deadline: Elapsed(())"
+        },
+        {
+          "id": "primary_context_transfer_outcome_preserves_commit_request_deadline",
+          "name": "primary_context_transfer_outcome_preserves_commit_request_deadline",
+          "mutant": "FAILED",
+          "failure_line": "returned or transferred commit must preserve per-request timeout, not enclosing deadline"
+        },
+        {
+          "id": "primary_context_transfer_outcome_preserves_finish_request_deadline",
+          "name": "primary_context_transfer_outcome_preserves_finish_request_deadline",
+          "mutant": "FAILED",
+          "failure_line": "returned or transferred finish must preserve per-request timeout, not enclosing deadline"
+        }
+      ]
+    },
+    {
+      "id": "D04-cleanup-unused-permit",
+      "cell": "D04",
+      "patch_sha256": "fa2e9ad7fc31a88d313c3701a382c2851fb696826121e06ff67d1aaf4b3dc197",
+      "paths": [
+        "crates/teloxide/src/drafter/machine.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_cleanup_admission",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "cleanup_context_transfer_refusal_refunds_unused_grant_for_all_paths",
+          "name": "cleanup_context_transfer_refusal_refunds_unused_grant_for_all_paths",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: unused cleanup context permit must complete NoRequest"
+        }
+      ]
+    },
+    {
+      "id": "D09-native-generation-rotation",
+      "cell": "D09",
+      "patch_sha256": "3addb92a18d23e97cda20e81beaf5751786bf5bafa7ddd15635d03d6bd2b483a",
+      "paths": [
+        "crates/teloxide/src/drafter/backend.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_native_generation",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "caller_draft_id_never_reuses_previous_segment_generation",
+          "name": "caller_draft_id_never_reuses_previous_segment_generation",
+          "mutant": "FAILED",
+          "failure_line": "custom draft identity reused after successful commit: rich=false, offset=2"
+        }
+      ]
+    },
+    {
+      "id": "D07-terminal-retry-class",
+      "cell": "D07",
+      "patch_sha256": "ab40fc6a20193dbf3681ba24d7b77ac25aeb933ac07306080847b31e2f2e8aaf",
+      "paths": [
+        "crates/teloxide/src/drafter/machine/terminal.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "review_drafter_primary_feedback",
+      "kind": "test",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "commit_retry_reclassifies_first_request_and_uses_matching_class_windows",
+          "name": "commit_retry_reclassifies_first_request_and_uses_matching_class_windows",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: terminal retry admission class must match current backend first request"
+        },
+        {
+          "id": "finish_retry_reclassifies_first_request_and_uses_matching_class_windows",
+          "name": "finish_retry_reclassifies_first_request_and_uses_matching_class_windows",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: terminal retry admission class must match current backend first request"
+        }
+      ]
     }
   ]
 }

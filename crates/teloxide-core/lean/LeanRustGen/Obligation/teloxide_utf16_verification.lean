@@ -358,6 +358,10 @@ def teloxide_utf16_verification.model_drafter_confirmation.obligation.refines : 
 def teloxide_utf16_verification.model_drafter_restore_on_rejection.obligation.refines : Prop :=
   ∀ rejected retained, teloxide_utf16_verification.model_drafter_restore_on_rejection rejected retained = ok (_root_.drafter_confirmation_spec.restoreOnRejection rejected retained)
 
+/-- `refines` of `crate::model_drafter_refresh_noop`. -/
+def teloxide_utf16_verification.model_drafter_refresh_noop.obligation.refines : Prop :=
+  ∀ scheduling refresh, teloxide_utf16_verification.model_drafter_refresh_noop scheduling refresh = ok (_root_.drafter_confirmation_spec.mayCheckLocalPreviewNoop scheduling refresh)
+
 /-- `refines` of `crate::model_drafter_abort_delete`. -/
 def teloxide_utf16_verification.model_drafter_abort_delete.obligation.refines : Prop :=
   ∀ acknowledged refused retained, teloxide_utf16_verification.model_drafter_abort_delete acknowledged refused retained = ok (_root_.drafter_confirmation_spec.abortDeleteCode acknowledged refused retained)

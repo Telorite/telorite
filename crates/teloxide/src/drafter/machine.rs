@@ -268,10 +268,15 @@ where
     L: DrafterRateLimiter,
 {
     let permit = limiter.acquire(key, priority, request_class).await?;
-    limiter
-        .request_context(permit, key, priority)
-        .map(|context| context.with_request_timeout(request_timeout))
-        .map_err(|_| DrafterAcquireError::InvalidConfiguration)
+    match limiter.request_context(permit, key, priority) {
+        Ok(context) => Ok(context.with_request_timeout(request_timeout)),
+        Err(permit) => {
+            // Context-only cleanup never reached the backend. The returned
+            // lease proves that no request was started; refund explicitly.
+            complete_permit(limiter, permit, DrafterPermitCompletion::NoRequest).await;
+            Err(DrafterAcquireError::InvalidConfiguration)
+        }
+    }
 }
 
 #[path = "timer_deadline_policy.rs"]
@@ -919,13 +924,26 @@ where
             return PreviewRunResult::Continue;
         }
         let operation = if refresh_due { DrafterOperation::Refresh } else { reason };
-        let request_deadline = if request_scheduling {
+        let (mut permit, mut request_context) = if request_scheduling {
+            split_request_context(&self.limiter, permit, key, priority, self.config.request_timeout)
+        } else {
+            (Some(permit), None)
+        };
+        // Capabilities are only a hint: a returned permit retains
+        // operation-level ownership, including its request timeout.
+        let request_deadline = if request_context.is_some() {
             None
         } else {
             let Some(deadline) =
                 checked_timer_deadline(Instant::now(), self.config.request_timeout)
             else {
-                complete_permit(&self.limiter, permit, DrafterPermitCompletion::NoRequest).await;
+                complete_optional_permit(
+                    &self.limiter,
+                    &mut permit,
+                    DrafterPermitCompletion::NoRequest,
+                    None,
+                )
+                .await;
                 let disposition = DrafterErrorDisposition {
                     class: DrafterErrorClass::Permanent,
                     delivery: DeliveryCertainty::NotAttempted,
@@ -940,11 +958,6 @@ where
                 return PreviewRunResult::Continue;
             };
             Some(deadline)
-        };
-        let (mut permit, mut request_context) = if request_scheduling {
-            split_request_context(&self.limiter, permit, key, priority, self.config.request_timeout)
-        } else {
-            (Some(permit), None)
         };
         let primary_feedback =
             request_context.as_mut().map(DrafterRequestContext::track_retry_feedback);
@@ -1439,7 +1452,6 @@ where
 /// It is intended for update handlers: keep this handle together with the
 /// producer task, then call [`Self::matches_generation_stopped`] and
 /// [`Self::stop`] when Telegram reports that the user pressed Stop.
-#[derive(Clone)]
 pub struct DrafterHandle<S, B>
 where
     S: PreviewSource,
@@ -1449,6 +1461,21 @@ where
     source_failed: fn(&S) -> bool,
     commands: mpsc::Sender<Command<B>>,
     generation: Arc<Mutex<Option<DrafterGeneration>>>,
+}
+
+impl<S, B> Clone for DrafterHandle<S, B>
+where
+    S: PreviewSource,
+    B: DrafterBackend<Preview = S::Preview>,
+{
+    fn clone(&self) -> Self {
+        Self {
+            source: Arc::clone(&self.source),
+            source_failed: self.source_failed,
+            commands: self.commands.clone(),
+            generation: Arc::clone(&self.generation),
+        }
+    }
 }
 
 impl<S, B> DrafterHandle<S, B>
@@ -2456,16 +2483,17 @@ mod tests {
                     if expires { deadline + 1 } else { 1 }
                 );
                 assert_eq!(count_refresh_events(), if expires { deadline } else { 0 });
-                let events = observer.events.lock().unwrap();
-                assert_eq!(
-                    events
-                        .iter()
-                        .filter(|event| event.kind == DrafterEventKind::PreviewSuccess
-                            && event.operation == Some(DrafterOperation::Refresh))
-                        .count(),
-                    if expires { deadline } else { 0 }
-                );
-                drop(events);
+                {
+                    let events = observer.events.lock().unwrap();
+                    assert_eq!(
+                        events
+                            .iter()
+                            .filter(|event| event.kind == DrafterEventKind::PreviewSuccess
+                                && event.operation == Some(DrafterOperation::Refresh))
+                            .count(),
+                        if expires { deadline } else { 0 }
+                    );
+                }
                 let snapshot = queue.handle().snapshot().await.unwrap();
                 assert_eq!((snapshot.pending, snapshot.in_flight), (0, 0));
                 for _ in 0..3 {

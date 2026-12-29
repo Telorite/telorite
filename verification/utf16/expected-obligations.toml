@@ -769,3 +769,11 @@ items = ["crate::event_ops_policy::new_interaction_allowed", "crate::model_new_i
 label = "refines"
 spec = "event_ops_spec.new_interaction_allowed"
 axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_refresh_noop"
+lean_model = "teloxide_utf16_verification.model_drafter_refresh_noop"
+items = ["crate::drafter_confirmation_policy::may_check_local_preview_noop", "crate::model_drafter_refresh_noop"]
+label = "refines"
+spec = "drafter_confirmation_spec.mayCheckLocalPreviewNoop"
+axioms = ["Quot.sound", "propext"]

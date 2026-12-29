@@ -1102,3 +1102,15 @@ axioms = []
 [[theorem]]
 name = "teloxide_utf16_verification.model_new_interaction_allowed.proof.refines"
 axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.mandatory_refresh_never_skipped"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.ordinary_skip_preserves_scheduler_opt_in"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_refresh_noop.proof.refines"
+axioms = ["Quot.sound", "propext"]

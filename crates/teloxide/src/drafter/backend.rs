@@ -274,6 +274,19 @@ impl DraftId {
         self.0.get()
     }
 
+    // A caller-selected initial ID is outside the automatic allocation
+    // sequence. Never reissue it (or the current ID) during this backend's
+    // segment rotation, even when the sequence reaches it later.
+    #[must_use]
+    pub(super) fn next_segment(initial: Self, current: Self) -> Self {
+        loop {
+            let id = Self::next();
+            if id != initial && id != current {
+                return id;
+            }
+        }
+    }
+
     #[must_use]
     pub fn next() -> Self {
         static NEXT_DRAFT_ID: AtomicI32 = AtomicI32::new(1);

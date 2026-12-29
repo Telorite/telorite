@@ -3033,6 +3033,7 @@ fn reference_alive(
 #[cfg(test)]
 mod tests {
     mod isolation;
+    mod outbound_class_traces;
 
     use super::*;
     use std::time::Duration;

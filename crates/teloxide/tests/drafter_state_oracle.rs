@@ -1955,3 +1955,9 @@ async fn oracle_unknown_first_send_after_segment_rotation_disables_preview() {
     assert_eq!(kinds.iter().filter(|kind| **kind == JournalKind::PreviewOk).count(), 1);
     assert_eq!(kinds.iter().filter(|kind| **kind == JournalKind::PreviewTransientFail).count(), 1);
 }
+
+#[path = "support/drafter_class_adapter.rs"]
+mod drafter_class_adapter;
+
+#[path = "support/drafter_controlled_preview.rs"]
+mod drafter_controlled_preview;

@@ -486,6 +486,12 @@ def teloxide_utf16_verification.model_drafter_restore_on_rejection.impl : type_o
 
 @[csimp] theorem teloxide_utf16_verification.model_drafter_restore_on_rejection.csimp : @drafter_confirmation_spec.restoreOnRejection = @teloxide_utf16_verification.model_drafter_restore_on_rejection.impl := rfl
 
+/-- `drafter_confirmation_spec.mayCheckLocalPreviewNoop` runs the Rust function `crate::model_drafter_refresh_noop`: `teloxide_utf16_verification.model_drafter_refresh_noop.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_drafter_refresh_noop(_,_)"]
+def teloxide_utf16_verification.model_drafter_refresh_noop.impl : type_of% @drafter_confirmation_spec.mayCheckLocalPreviewNoop := @drafter_confirmation_spec.mayCheckLocalPreviewNoop
+
+@[csimp] theorem teloxide_utf16_verification.model_drafter_refresh_noop.csimp : @drafter_confirmation_spec.mayCheckLocalPreviewNoop = @teloxide_utf16_verification.model_drafter_refresh_noop.impl := rfl
+
 /-- `drafter_confirmation_spec.abortDeleteCode` runs the Rust function `crate::model_drafter_abort_delete`: `teloxide_utf16_verification.model_drafter_abort_delete.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_drafter_abort_delete(_,_,_)"]
 def teloxide_utf16_verification.model_drafter_abort_delete.impl : type_of% @drafter_confirmation_spec.abortDeleteCode := @drafter_confirmation_spec.abortDeleteCode

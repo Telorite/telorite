@@ -780,6 +780,7 @@ pub struct NativeTextBackend<R> {
     chat_id: UserId,
     final_chat_id: ChatId,
     draft_id: DraftId,
+    initial_draft_id: DraftId,
     send_options: TelegramSendOptions,
     draft_options: TelegramDraftOptions,
     request_context: Option<DrafterRequestContext>,
@@ -805,11 +806,13 @@ impl<R> NativeTextBackend<R> {
     /// ```
     pub fn new(bot: R, chat_id: UserId) -> Result<Self, UserIdOutOfChatRange> {
         let final_chat_id = ChatId::try_from(chat_id)?;
+        let draft_id = DraftId::next();
         Ok(Self {
             bot,
             chat_id,
             final_chat_id,
-            draft_id: DraftId::next(),
+            draft_id,
+            initial_draft_id: draft_id,
             send_options: TelegramSendOptions::default(),
             draft_options: TelegramDraftOptions::default(),
             request_context: None,
@@ -819,6 +822,7 @@ impl<R> NativeTextBackend<R> {
     #[must_use]
     pub fn with_draft_id(mut self, draft_id: DraftId) -> Self {
         self.draft_id = draft_id;
+        self.initial_draft_id = draft_id;
         self
     }
 
@@ -907,7 +911,7 @@ where
         )
         .await;
         if result.is_ok() {
-            self.draft_id = DraftId::next();
+            self.draft_id = DraftId::next_segment(self.initial_draft_id, self.draft_id);
         }
         result
     }
@@ -956,6 +960,7 @@ pub struct NativeRichBackend<R> {
     chat_id: UserId,
     final_chat_id: ChatId,
     draft_id: DraftId,
+    initial_draft_id: DraftId,
     send_options: TelegramSendOptions,
     draft_options: TelegramDraftOptions,
     request_context: Option<DrafterRequestContext>,
@@ -966,11 +971,13 @@ impl<R> NativeRichBackend<R> {
     /// the final message through the signed chat-ID interface.
     pub fn new(bot: R, chat_id: UserId) -> Result<Self, UserIdOutOfChatRange> {
         let final_chat_id = ChatId::try_from(chat_id)?;
+        let draft_id = DraftId::next();
         Ok(Self {
             bot,
             chat_id,
             final_chat_id,
-            draft_id: DraftId::next(),
+            draft_id,
+            initial_draft_id: draft_id,
             send_options: TelegramSendOptions::default(),
             draft_options: TelegramDraftOptions::default(),
             request_context: None,
@@ -980,6 +987,7 @@ impl<R> NativeRichBackend<R> {
     #[must_use]
     pub fn with_draft_id(mut self, draft_id: DraftId) -> Self {
         self.draft_id = draft_id;
+        self.initial_draft_id = draft_id;
         self
     }
 
@@ -1071,7 +1079,7 @@ where
         )
         .await;
         if result.is_ok() {
-            self.draft_id = DraftId::next();
+            self.draft_id = DraftId::next_segment(self.initial_draft_id, self.draft_id);
         }
         result
     }
@@ -3259,6 +3267,8 @@ mod tests {
 
     #[tokio::test]
     async fn native_generation_can_be_matched_and_stopped_through_handle() {
+        fn require_clone<T: Clone>(_: &T) {}
+
         let (drafter, _sink) = TelegramDrafter::native_text_with_options(
             Bot::new("token"),
             UserId(7),
@@ -3270,7 +3280,10 @@ mod tests {
         .unwrap();
         let generation = drafter.generation().expect("native backend generation");
         let handle = drafter.handle();
+        require_clone(&handle);
+        let cloned = handle.clone();
         assert_eq!(handle.generation(), Some(generation));
+        assert_eq!(cloned.generation(), Some(generation));
 
         let update: teloxide_core::types::MessageGenerationStopped =
             serde_json::from_value(serde_json::json!({
@@ -3279,8 +3292,11 @@ mod tests {
             }))
             .unwrap();
         assert!(handle.matches_generation_stopped(&update));
-        handle.stop().await.unwrap();
+        assert!(cloned.matches_generation_stopped(&update));
+        cloned.stop().await.unwrap();
         assert_eq!(handle.generation(), None);
+        assert_eq!(cloned.generation(), None);
+        assert!(!handle.matches_generation_stopped(&update));
         drop(drafter);
     }
 

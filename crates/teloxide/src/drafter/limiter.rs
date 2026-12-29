@@ -172,7 +172,9 @@ pub trait DrafterRateLimiter: Send + Sync + 'static {
 
     /// Transfers a granted operation permit to a per-request scheduler when
     /// the backend can account each underlying Bot API request separately.
-    /// Legacy limiters keep ownership of the permit in the Drafter worker.
+    /// Returning the permit in Err preserves operation-level ownership and
+    /// its request timeout for primary operations. Context-only cleanup
+    /// rejects the transfer before the backend call and refunds the permit.
     fn request_context(
         &self,
         permit: DrafterPermit,

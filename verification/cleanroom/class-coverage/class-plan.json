@@ -1,0 +1,4021 @@
+{
+  "classes": [
+    {
+      "axes": [
+        "source-revision",
+        "callback-outcome",
+        "desired-state",
+        "worker-state"
+      ],
+      "boundary": "User callback semantics, source error lifecycle",
+      "cell": "D01",
+      "critical_cuts": [
+        "success/fail/reset",
+        "consecutive updates",
+        "closed generation"
+      ],
+      "domains": [
+        "drafter"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "preview-kind",
+        "target-identity/existence",
+        "payload relation",
+        "effect/receipt",
+        "transport-result"
+      ],
+      "boundary": "Backend classification, response identity and real remote mutation",
+      "cell": "D02",
+      "critical_cuts": [
+        "first/edit",
+        "response lost before/after effect",
+        "foreign/absent target",
+        "retry"
+      ],
+      "domains": [
+        "drafter",
+        "drafter_controlled_v2"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "confirmed/unconfirmed",
+        "local target state",
+        "equal/different payload",
+        "deletion evidence",
+        "backend capability"
+      ],
+      "boundary": "Backend cannot promise remote deletion by unrelated actors",
+      "cell": "D03",
+      "critical_cuts": [
+        "matching confirmation after known delete",
+        "no-op before/after refresh",
+        "unknown existence"
+      ],
+      "domains": [
+        "drafter",
+        "drafter_controlled_v2"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "terminal route",
+        "cleanup target authority",
+        "limiter/backend scheduling capability",
+        "permit/dispatch stage",
+        "cleanup result"
+      ],
+      "boundary": "Transport may apply action even when response missing",
+      "cell": "D04",
+      "critical_cuts": [
+        "local refusal vs elapsed before dispatch vs started timeout",
+        "best-effort cleanup outcome",
+        "response lost after apply"
+      ],
+      "domains": [
+        "terminal_cleanup_stage",
+        "drafter"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "primary vs cleanup",
+        "RetryAfter scope",
+        "feedback ownership",
+        "permit completion",
+        "limiter capability"
+      ],
+      "boundary": "Transport classification and applied limiter scope",
+      "cell": "D05",
+      "critical_cuts": [
+        "completion vs direct feedback",
+        "duplicate/no receipt",
+        "retry-after followed by success/reject"
+      ],
+      "domains": [],
+      "state": "pending"
+    },
+    {
+      "axes": [
+        "desired/confirmed revision",
+        "target authority",
+        "flush ticket",
+        "snapshot kind",
+        "cancellation"
+      ],
+      "boundary": "Backend target and receipt observation",
+      "cell": "D06",
+      "critical_cuts": [
+        "empty/unchanged/changed",
+        "stale receipt",
+        "concurrent terminal transition",
+        "dropped waiter"
+      ],
+      "domains": [
+        "drafter",
+        "drafter_controlled_v2"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "accepted/refused ticket",
+        "queue stage",
+        "segment/generation",
+        "operation/receipt",
+        "cancellation",
+        "cleanup stage"
+      ],
+      "boundary": "Queue admission/receiver cancellation boundary",
+      "cell": "D07",
+      "critical_cuts": [
+        "full queue/cancel/reopen",
+        "stale segment ticket",
+        "primary result independent of cleanup"
+      ],
+      "domains": [
+        "terminal_cleanup_stage",
+        "drafter"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "backend text/rich capability",
+        "terminal receipt vs current output",
+        "target/payload",
+        "cleanup stage"
+      ],
+      "boundary": "Transport identity, parse mode, ambiguous response",
+      "cell": "D08",
+      "critical_cuts": [
+        "acknowledged without output/id",
+        "stale output",
+        "rejected/unknown",
+        "success+cleanup refusal"
+      ],
+      "domains": [
+        "terminal_cleanup_stage",
+        "drafter"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "generation identity",
+        "worker lifecycle",
+        "terminal operation",
+        "cancellation",
+        "confirmed target state"
+      ],
+      "boundary": "Caller-provided event identity and runtime cancellation",
+      "cell": "D09",
+      "critical_cuts": [
+        "stale generation stop",
+        "repeated stop",
+        "source closed",
+        "pending vs started work"
+      ],
+      "domains": [],
+      "state": "pending"
+    },
+    {
+      "axes": [
+        "consecutive failure budget",
+        "error classification",
+        "confirmation/window",
+        "local no-effect"
+      ],
+      "boundary": "Correct classification and wiring",
+      "cell": "D10",
+      "critical_cuts": [
+        "failure/empty/failure",
+        "success reset",
+        "retry-after streak",
+        "terminal error"
+      ],
+      "domains": [
+        "drafter_controlled_v2"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "idempotency key relation",
+        "existing state",
+        "enqueue operation",
+        "commit/receipt"
+      ],
+      "boundary": "Store atomicity",
+      "cell": "O01",
+      "critical_cuts": [
+        "repeat enqueue",
+        "retained terminal identity",
+        "unknown receipt/retry"
+      ],
+      "domains": [],
+      "state": "pending"
+    },
+    {
+      "axes": [
+        "due/expired/live",
+        "current owner/fence",
+        "clock sample",
+        "claim operation/receipt"
+      ],
+      "boundary": "Store clock; atomic claim; worker clock mapping",
+      "cell": "O02",
+      "critical_cuts": [
+        "claim after expiry",
+        "concurrent claim",
+        "missing response",
+        "stale fence"
+      ],
+      "domains": [
+        "outbox_lifecycle"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "renewal request/commit/reply",
+        "owner/fence",
+        "equality/expiry",
+        "wall and monotonic sample"
+      ],
+      "boundary": "Remote clock and authentic ACK; sampled input classification",
+      "cell": "O03",
+      "critical_cuts": [
+        "late receipt after expiry",
+        "missing/rejected receipt",
+        "stale owner",
+        "renewal never shortens"
+      ],
+      "domains": [
+        "outbox"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "confirmed grant",
+        "local interval/clock sample",
+        "begin attempt",
+        "first poll",
+        "cancellation"
+      ],
+      "boundary": "Atomic store mutation and local poll boundary",
+      "cell": "O04",
+      "critical_cuts": [
+        "cancel before charge",
+        "begin/receipt/first poll cut",
+        "expiry equality",
+        "stale fence"
+      ],
+      "domains": [
+        "outbox_lifecycle"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "owner",
+        "confirmed interval",
+        "wall/elapsed time",
+        "gate decision",
+        "pending/ready poll"
+      ],
+      "boundary": "Cooperative future + monotonic local clock; no claim about external effects",
+      "cell": "O05",
+      "critical_cuts": [
+        "each demanded poll after receipt",
+        "exact expiry",
+        "wall rollback",
+        "no-effect gate observation"
+      ],
+      "domains": [
+        "outbox",
+        "outbox_lifecycle"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "local continuation open/closed",
+        "renewal outcome",
+        "wake demand",
+        "terminal state"
+      ],
+      "boundary": "No guarantee of arbitrary external autonomous work; liveness conditional on acknowledgement",
+      "cell": "O06",
+      "critical_cuts": [
+        "expiry then wall rollback",
+        "no receipt/valid fresh receipt",
+        "terminal absorbing"
+      ],
+      "domains": [
+        "outbox",
+        "outbox_lifecycle"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "attempt",
+        "effect started",
+        "commit/receipt",
+        "outcome",
+        "permit/fence"
+      ],
+      "boundary": "Transport can complete before/after response; storage transaction may commit despite lost ACK",
+      "cell": "O07",
+      "critical_cuts": [
+        "one disposition",
+        "unknown delivery vs no attempt",
+        "lost acknowledgement",
+        "stale completion"
+      ],
+      "domains": [
+        "outbox_lifecycle"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "shutdown/cancel",
+        "in-flight phase",
+        "owned task",
+        "receipt",
+        "pending admission"
+      ],
+      "boundary": "Runtime cancellation and external task ownership",
+      "cell": "O08",
+      "critical_cuts": [
+        "stop admissions",
+        "interrupted request/receipt",
+        "drop task and hang boundary"
+      ],
+      "domains": [],
+      "state": "pending"
+    },
+    {
+      "axes": [
+        "capacity",
+        "class",
+        "submitted/accepted/refused",
+        "ticket/lane",
+        "cancellation"
+      ],
+      "boundary": "Actor command delivery",
+      "cell": "S01",
+      "critical_cuts": [
+        "full queue",
+        "rejected no phantom pending",
+        "cancel vs accept",
+        "live lane entry"
+      ],
+      "domains": [
+        "scheduler_accounting"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "permit stage",
+        "first dispatch",
+        "completion type",
+        "ledger scope/weight"
+      ],
+      "boundary": "Correct first-poll indication and caller outcome classification",
+      "cell": "S02",
+      "critical_cuts": [
+        "NoRequest before dispatch",
+        "unknown drop after start",
+        "refund conservation",
+        "scope isolation"
+      ],
+      "domains": [
+        "scheduler_accounting"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "posted/applied/acknowledged",
+        "caller sequence",
+        "command mailbox",
+        "permit status"
+      ],
+      "boundary": "Channel delivery and acknowledgment",
+      "cell": "S03",
+      "critical_cuts": [
+        "complete_and_await then acquire",
+        "delayed penalty",
+        "cancellation before acknowledgement"
+      ],
+      "domains": [
+        "scheduler_accounting"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "captured lifecycle prefix",
+        "later arrivals",
+        "complete/penalize",
+        "admission cut"
+      ],
+      "boundary": "Actor finite processing batches",
+      "cell": "S04",
+      "critical_cuts": [
+        "0/1/63/64/65/257 boundary",
+        "captured penalty before grant",
+        "later command deferred"
+      ],
+      "domains": [
+        "scheduler_accounting"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "ticket/lane lifetime",
+        "priority/aging",
+        "weight",
+        "reservation identity",
+        "residual capacity"
+      ],
+      "boundary": "Queue fairness assumptions; priority/deadline semantics",
+      "cell": "S05",
+      "critical_cuts": [
+        "head replacement",
+        "canceled reservation",
+        "critical item vs residue",
+        "age convergence"
+      ],
+      "domains": [
+        "scheduler"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "finite earlier work",
+        "owner progress",
+        "feasible weight",
+        "parked/reused lane",
+        "current rank"
+      ],
+      "boundary": "Fair runtime scheduling and bounded arrivals or explicit priority policy",
+      "cell": "S06",
+      "critical_cuts": [
+        "bounded deadline conditional",
+        "cancel/reuse/head change",
+        "stale index",
+        "aging convergence"
+      ],
+      "domains": [
+        "scheduler"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "scope",
+        "rolling-window debt",
+        "penalty deadline",
+        "weight",
+        "current clock"
+      ],
+      "boundary": "Clock granularity and real rolling window journal",
+      "cell": "S07",
+      "critical_cuts": [
+        "expiry equality",
+        "unrelated scope progress",
+        "debt/penalty combined",
+        "refund"
+      ],
+      "domains": [
+        "scheduler",
+        "scheduler_accounting"
+      ],
+      "state": "runtime_planned"
+    },
+    {
+      "axes": [
+        "queued/reserved/started/terminal",
+        "shutdown",
+        "receiver close",
+        "permit ownership"
+      ],
+      "boundary": "Cooperative task cancellation and channel closure",
+      "cell": "S08",
+      "critical_cuts": [
+        "pending/started cancellation",
+        "accepted disposition",
+        "no lost queue entry"
+      ],
+      "domains": [],
+      "state": "pending"
+    },
+    {
+      "axes": [
+        "actor event",
+        "actual decision/accounting",
+        "observer lifecycle",
+        "diagnostic loss policy"
+      ],
+      "boundary": "Observer delivery and backpressure",
+      "cell": "S09",
+      "critical_cuts": [
+        "no phantom grant",
+        "applied vs observed",
+        "terminal disposition",
+        "lossy telemetry boundary"
+      ],
+      "domains": [
+        "scheduler_accounting"
+      ],
+      "state": "runtime_planned"
+    }
+  ],
+  "domains": {
+    "drafter": {
+      "assumption": "owner review required: quiescent controlled synthetic backend, projected public calls/permit/outcome only; unprojected push and asynchronous races not claimed; independent abstract graph separately audited",
+      "axes": {
+        "branch": [
+          "equal",
+          "changed"
+        ],
+        "cleanup": [
+          false,
+          true
+        ],
+        "expires": [
+          false,
+          true
+        ],
+        "scheduler": [
+          false,
+          true
+        ],
+        "skip": [
+          "never",
+          "pre",
+          "post"
+        ]
+      },
+      "axis_order": null,
+      "cells": [
+        "D01",
+        "D02",
+        "D03",
+        "D04",
+        "D06",
+        "D07",
+        "D08"
+      ],
+      "critical_mutations": {
+        "permit_accounting": "actual trace-specific functional mutant rejection required",
+        "preview_equal_or_changed": "actual trace-specific functional mutant rejection required",
+        "terminal_projection": "actual trace-specific functional mutant rejection required"
+      },
+      "enumeration": "frozen_reachable",
+      "excluded": [],
+      "observer": {
+        "package": "telorite",
+        "state": "implemented",
+        "target": "drafter_state_oracle",
+        "test": "drafter_class_adapter::independent_composed_drafter_public_traces"
+      },
+      "oracle_kind": "independent_public_contract",
+      "oracle_sha256": "250a14f30f655b630f2d070e6d6fff525934863ffbda1b1857e6536569379dad",
+      "required_adjacent": [
+        [
+          "action",
+          "advance",
+          "public-checkpoint",
+          "action",
+          "abort",
+          "public-checkpoint"
+        ],
+        [
+          "action",
+          "advance",
+          "public-checkpoint",
+          "action",
+          "commit",
+          "public-checkpoint"
+        ],
+        [
+          "action",
+          "advance",
+          "public-checkpoint",
+          "action",
+          "finish",
+          "public-checkpoint"
+        ],
+        [
+          "action",
+          "flush",
+          "public-checkpoint",
+          "action",
+          "abort",
+          "public-checkpoint"
+        ],
+        [
+          "action",
+          "flush",
+          "public-checkpoint",
+          "action",
+          "advance",
+          "public-checkpoint"
+        ],
+        [
+          "action",
+          "flush",
+          "public-checkpoint",
+          "action",
+          "commit",
+          "public-checkpoint"
+        ],
+        [
+          "action",
+          "flush",
+          "public-checkpoint",
+          "action",
+          "finish",
+          "public-checkpoint"
+        ],
+        [
+          "action",
+          "flush",
+          "public-checkpoint",
+          "action",
+          "push",
+          "unprojected-push"
+        ],
+        [
+          "action",
+          "push",
+          "unprojected-push",
+          "action",
+          "flush",
+          "public-checkpoint"
+        ]
+      ],
+      "required_edges": [
+        [
+          "action",
+          "abort",
+          "public-checkpoint"
+        ],
+        [
+          "action",
+          "advance",
+          "public-checkpoint"
+        ],
+        [
+          "action",
+          "commit",
+          "public-checkpoint"
+        ],
+        [
+          "action",
+          "finish",
+          "public-checkpoint"
+        ],
+        [
+          "action",
+          "flush",
+          "public-checkpoint"
+        ],
+        [
+          "action",
+          "push",
+          "unprojected-push"
+        ]
+      ],
+      "scope": "DPU2 quiescent projection; legacy non-scheduler does not promise scheduler-aware noop optimization; push unprojected; no full cancellation/failure/model reachability claim",
+      "transition_mode": "categorical_sequence",
+      "witness_sha256": "c989eb0e663b4b075c34da5c08b358c9638878754daf0de8d1ec241a2ce2695a"
+    },
+    "drafter_controlled_v2": {
+      "assumption": "bounded independent projection only; model/runtime refinement, external premises and mutation admission remain separate",
+      "axes": {},
+      "axis_order": null,
+      "cells": [
+        "D02",
+        "D03",
+        "D06",
+        "D10"
+      ],
+      "critical_mutations": {
+        "actual_decision_observation": "separately authenticated functional sensitivity still required; no qualification inferred"
+      },
+      "enumeration": "frozen_reachable",
+      "excluded": [],
+      "observer": {
+        "package": "telorite",
+        "state": "implemented",
+        "target": "drafter_state_oracle",
+        "test": "drafter_controlled_preview::independent_drafter_preview_refresh_controlled_classes_v2"
+      },
+      "oracle_kind": "independent_public_contract",
+      "oracle_sha256": "618ca5f341ed77d9614f53ab119825a5f39a519241e0d98133bc28861ce26616",
+      "required_adjacent": [
+        [
+          "cut",
+          "flush",
+          "unprojected",
+          "cut",
+          "grant",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "flush",
+          "unprojected",
+          "cut",
+          "preview_admission_refusal",
+          "projected"
+        ],
+        [
+          "cut",
+          "grant",
+          "unprojected",
+          "cut",
+          "start",
+          "projected"
+        ],
+        [
+          "cut",
+          "push:A",
+          "unprojected",
+          "cut",
+          "flush",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "push:A",
+          "unprojected",
+          "cut",
+          "reply_ok",
+          "projected"
+        ],
+        [
+          "cut",
+          "push:A",
+          "unprojected",
+          "cut",
+          "reply_retry_local",
+          "projected"
+        ],
+        [
+          "cut",
+          "push:A",
+          "unprojected",
+          "cut",
+          "reply_retry_scheduler",
+          "projected"
+        ],
+        [
+          "cut",
+          "push:A",
+          "unprojected",
+          "cut",
+          "reply_timeout",
+          "projected"
+        ],
+        [
+          "cut",
+          "push:B",
+          "unprojected",
+          "cut",
+          "flush",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "push:B",
+          "unprojected",
+          "cut",
+          "reply_ambiguous",
+          "projected"
+        ],
+        [
+          "cut",
+          "push:B",
+          "unprojected",
+          "cut",
+          "reply_ok",
+          "projected"
+        ],
+        [
+          "cut",
+          "refresh_tick",
+          "unprojected",
+          "cut",
+          "grant",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "refresh_tick",
+          "unprojected",
+          "cut",
+          "preview_admission_refusal",
+          "projected"
+        ],
+        [
+          "cut",
+          "reply_ok",
+          "projected",
+          "cut",
+          "flush_confirmed_barrier",
+          "projected"
+        ],
+        [
+          "cut",
+          "reply_ok",
+          "projected",
+          "cut",
+          "push:B",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "reply_ok",
+          "projected",
+          "cut",
+          "tick",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "reply_retry_local",
+          "projected",
+          "cut",
+          "tick",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "reply_retry_scheduler",
+          "projected",
+          "cut",
+          "tick",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "start",
+          "projected",
+          "cut",
+          "push:A",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "start",
+          "projected",
+          "cut",
+          "push:B",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "start",
+          "projected",
+          "cut",
+          "reply_ambiguous",
+          "projected"
+        ],
+        [
+          "cut",
+          "start",
+          "projected",
+          "cut",
+          "reply_ok",
+          "projected"
+        ],
+        [
+          "cut",
+          "start",
+          "projected",
+          "cut",
+          "reply_reject",
+          "projected"
+        ],
+        [
+          "cut",
+          "start",
+          "projected",
+          "cut",
+          "reply_retry_local",
+          "projected"
+        ],
+        [
+          "cut",
+          "start",
+          "projected",
+          "cut",
+          "reply_retry_scheduler",
+          "projected"
+        ],
+        [
+          "cut",
+          "start",
+          "projected",
+          "cut",
+          "reply_timeout",
+          "projected"
+        ],
+        [
+          "cut",
+          "tick",
+          "unprojected",
+          "cut",
+          "refresh_tick",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "tick",
+          "unprojected",
+          "cut",
+          "wake",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "wake",
+          "unprojected",
+          "cut",
+          "grant",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "wake",
+          "unprojected",
+          "cut",
+          "preview_admission_refusal",
+          "projected"
+        ]
+      ],
+      "required_edges": [
+        [
+          "cut",
+          "flush",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "flush_confirmed_barrier",
+          "projected"
+        ],
+        [
+          "cut",
+          "grant",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "preview_admission_refusal",
+          "projected"
+        ],
+        [
+          "cut",
+          "push:A",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "push:B",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "refresh_tick",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "reply_ambiguous",
+          "projected"
+        ],
+        [
+          "cut",
+          "reply_ok",
+          "projected"
+        ],
+        [
+          "cut",
+          "reply_reject",
+          "projected"
+        ],
+        [
+          "cut",
+          "reply_retry_local",
+          "projected"
+        ],
+        [
+          "cut",
+          "reply_retry_scheduler",
+          "projected"
+        ],
+        [
+          "cut",
+          "reply_timeout",
+          "projected"
+        ],
+        [
+          "cut",
+          "start",
+          "projected"
+        ],
+        [
+          "cut",
+          "tick",
+          "unprojected"
+        ],
+        [
+          "cut",
+          "wake",
+          "unprojected"
+        ]
+      ],
+      "scope": "bounded controlled preview/refresh public projection: 5 result-only barriers, 3 actual local refusals; 4 recovery suffixes pending",
+      "transition_mode": "categorical_sequence",
+      "witness_sha256": "83c8b8f0086496c61b3998aceaa5944111973959552f5d6610a180f08303bf93"
+    },
+    "outbox": {
+      "assumption": "owner review required: finite completed workload with timely clock/actor sampling, valid synthetic receipt and actual cooperative future; no guarantee external autonomous work can be revoked.",
+      "axes": {
+        "clock_or_rejected": [
+          "elapsed",
+          "wall",
+          "wall_equal",
+          "rejected"
+        ],
+        "receipt": [
+          "valid",
+          "missing",
+          "wrong_owner",
+          "wrong_token",
+          "store_error"
+        ]
+      },
+      "axis_order": [
+        "clock_or_rejected",
+        "receipt"
+      ],
+      "cells": [
+        "O03",
+        "O05",
+        "O06"
+      ],
+      "critical_mutations": {
+        "actual_decision_observation": "reviewed functional mutant in scoped decision; named actual runtime observation must reject",
+        "critical_transition_cut": "reviewed functional mutant in class-adjacent boundary; actual test must reject"
+      },
+      "enumeration": "cartesian",
+      "excluded": [
+        {
+          "clock_or_rejected": "elapsed",
+          "receipt": "wrong_owner"
+        },
+        {
+          "clock_or_rejected": "elapsed",
+          "receipt": "wrong_token"
+        },
+        {
+          "clock_or_rejected": "elapsed",
+          "receipt": "store_error"
+        },
+        {
+          "clock_or_rejected": "wall",
+          "receipt": "wrong_owner"
+        },
+        {
+          "clock_or_rejected": "wall",
+          "receipt": "wrong_token"
+        },
+        {
+          "clock_or_rejected": "wall",
+          "receipt": "store_error"
+        },
+        {
+          "clock_or_rejected": "wall_equal",
+          "receipt": "wrong_owner"
+        },
+        {
+          "clock_or_rejected": "wall_equal",
+          "receipt": "wrong_token"
+        },
+        {
+          "clock_or_rejected": "wall_equal",
+          "receipt": "store_error"
+        },
+        {
+          "clock_or_rejected": "rejected",
+          "receipt": "valid"
+        },
+        {
+          "clock_or_rejected": "rejected",
+          "receipt": "missing"
+        }
+      ],
+      "observer": {
+        "package": "telorite-core",
+        "state": "implemented",
+        "target": "teloxide_core",
+        "test": "outbound::outbox::tests::lease_progress::independent_outbox_class_traces"
+      },
+      "oracle_kind": "independent_public_contract",
+      "oracle_sha256": "7317b4bd525fb652fac94664fedf6ebacba469da08b681af44cd1d7e997c51f5",
+      "required_adjacent": [
+        [
+          "confirmed-closed",
+          "receipt-missing",
+          "confirmed-closed",
+          "confirmed-closed",
+          "terminal",
+          "dropped"
+        ],
+        [
+          "confirmed-closed",
+          "receipt-valid",
+          "confirmed-open",
+          "confirmed-open",
+          "terminal",
+          "dropped"
+        ],
+        [
+          "confirmed-closed",
+          "wake-without-receipt",
+          "confirmed-closed",
+          "confirmed-closed",
+          "receipt-missing",
+          "confirmed-closed"
+        ],
+        [
+          "confirmed-closed",
+          "wake-without-receipt",
+          "confirmed-closed",
+          "confirmed-closed",
+          "receipt-valid",
+          "confirmed-open"
+        ],
+        [
+          "confirmed-open",
+          "clock-expiry-gate",
+          "confirmed-closed",
+          "confirmed-closed",
+          "wake-without-receipt",
+          "confirmed-closed"
+        ],
+        [
+          "confirmed-open",
+          "receipt-store_error",
+          "terminal",
+          "terminal",
+          "drop",
+          "dropped"
+        ],
+        [
+          "confirmed-open",
+          "receipt-wrong_owner",
+          "terminal",
+          "terminal",
+          "drop",
+          "dropped"
+        ],
+        [
+          "confirmed-open",
+          "receipt-wrong_token",
+          "terminal",
+          "terminal",
+          "drop",
+          "dropped"
+        ],
+        [
+          "confirmed-open",
+          "remote-renew-commit",
+          "confirmed-open",
+          "confirmed-open",
+          "clock-expiry-gate",
+          "confirmed-closed"
+        ]
+      ],
+      "required_edges": [
+        [
+          "confirmed-closed",
+          "receipt-missing",
+          "confirmed-closed"
+        ],
+        [
+          "confirmed-closed",
+          "receipt-valid",
+          "confirmed-open"
+        ],
+        [
+          "confirmed-closed",
+          "terminal",
+          "dropped"
+        ],
+        [
+          "confirmed-closed",
+          "wake-without-receipt",
+          "confirmed-closed"
+        ],
+        [
+          "confirmed-open",
+          "clock-expiry-gate",
+          "confirmed-closed"
+        ],
+        [
+          "confirmed-open",
+          "receipt-store_error",
+          "terminal"
+        ],
+        [
+          "confirmed-open",
+          "receipt-wrong_owner",
+          "terminal"
+        ],
+        [
+          "confirmed-open",
+          "receipt-wrong_token",
+          "terminal"
+        ],
+        [
+          "confirmed-open",
+          "remote-renew-commit",
+          "confirmed-open"
+        ],
+        [
+          "confirmed-open",
+          "terminal",
+          "dropped"
+        ],
+        [
+          "terminal",
+          "drop",
+          "dropped"
+        ]
+      ],
+      "scope": "bounded independent local model; not full cells; no external delivery or unconditional fairness claim",
+      "transition_mode": "state_path",
+      "witness_sha256": "0b99256162f9ed962f3386d349da1140a693a4081b7d2fc4455c712824e6af32"
+    },
+    "outbox_lifecycle": {
+      "assumption": "bounded independent projection only; model/runtime refinement, external premises and mutation admission remain separate",
+      "axes": {},
+      "axis_order": null,
+      "cells": [
+        "O02",
+        "O04",
+        "O05",
+        "O06",
+        "O07"
+      ],
+      "critical_mutations": {
+        "actual_decision_observation": "separately authenticated functional sensitivity still required; no qualification inferred"
+      },
+      "enumeration": "frozen_reachable",
+      "excluded": [],
+      "observer": {
+        "package": "telorite-core",
+        "state": "implemented",
+        "target": "teloxide_core",
+        "test": "outbound::outbox::tests::lifecycle_classes::independent_outbox_lifecycle_class_traces"
+      },
+      "oracle_kind": "independent_public_contract",
+      "oracle_sha256": "29e974247d7dfdee2f9c264cef3c22b9273258fac022b3a5ee8f7199b3b1537b",
+      "required_adjacent": [
+        [
+          "cut",
+          "after-claim-empty",
+          "observation",
+          "cut",
+          "after-run-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "after-claim-request",
+          "observation",
+          "cut",
+          "after-claim-empty",
+          "observation"
+        ],
+        [
+          "cut",
+          "after-run-result",
+          "observation",
+          "cut",
+          "final-snapshot",
+          "observation"
+        ],
+        [
+          "cut",
+          "after-time-cut",
+          "observation",
+          "cut",
+          "after-claim-request",
+          "observation"
+        ],
+        [
+          "cut",
+          "before-claim-empty",
+          "observation",
+          "cut",
+          "before-run-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "before-claim-request",
+          "observation",
+          "cut",
+          "before-claim-empty",
+          "observation"
+        ],
+        [
+          "cut",
+          "before-run-result",
+          "observation",
+          "cut",
+          "recover-time-cut",
+          "observation"
+        ],
+        [
+          "cut",
+          "before-time-cut",
+          "observation",
+          "cut",
+          "before-claim-request",
+          "observation"
+        ],
+        [
+          "cut",
+          "final-stale-fence-rejected",
+          "observation",
+          "cut",
+          "after-time-cut",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-begin-drop",
+          "observation",
+          "cut",
+          "first-run-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-begin-reply",
+          "observation",
+          "cut",
+          "first-executor-created",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-begin-request",
+          "observation",
+          "cut",
+          "first-begin-drop",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-begin-request",
+          "observation",
+          "cut",
+          "first-begin-write",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-begin-write",
+          "observation",
+          "cut",
+          "first-begin-drop",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-begin-write",
+          "observation",
+          "cut",
+          "first-begin-reply",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-claim-drop",
+          "observation",
+          "cut",
+          "first-run-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-claim-reply",
+          "observation",
+          "cut",
+          "first-permit-at-begin",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-claim-request",
+          "observation",
+          "cut",
+          "first-claim-write",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-claim-write",
+          "observation",
+          "cut",
+          "first-claim-drop",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-claim-write",
+          "observation",
+          "cut",
+          "first-claim-reply",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-executor-created",
+          "observation",
+          "cut",
+          "first-executor-poll",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-executor-drop",
+          "observation",
+          "cut",
+          "first-run-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-executor-poll",
+          "observation",
+          "cut",
+          "first-executor-drop",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-executor-poll",
+          "observation",
+          "cut",
+          "first-executor-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-executor-result",
+          "observation",
+          "cut",
+          "first-terminal-request",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-permit-at-begin",
+          "observation",
+          "cut",
+          "first-begin-request",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-queue-after",
+          "observation",
+          "cut",
+          "first-refund-probe",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-refund-probe",
+          "observation",
+          "cut",
+          "before-time-cut",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-run-result",
+          "observation",
+          "cut",
+          "first-snapshot",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-snapshot",
+          "observation",
+          "cut",
+          "first-queue-after",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-terminal-drop",
+          "observation",
+          "cut",
+          "first-run-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-terminal-reply",
+          "observation",
+          "cut",
+          "first-run-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-terminal-request",
+          "observation",
+          "cut",
+          "first-terminal-drop",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-terminal-request",
+          "observation",
+          "cut",
+          "first-terminal-write",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-terminal-write",
+          "observation",
+          "cut",
+          "first-terminal-drop",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-terminal-write",
+          "observation",
+          "cut",
+          "first-terminal-reply",
+          "observation"
+        ],
+        [
+          "cut",
+          "initial-snapshot",
+          "observation",
+          "cut",
+          "first-claim-request",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-begin-reply",
+          "observation",
+          "cut",
+          "recover-executor-created",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-begin-request",
+          "observation",
+          "cut",
+          "recover-begin-write",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-begin-write",
+          "observation",
+          "cut",
+          "recover-begin-reply",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-claim-empty",
+          "observation",
+          "cut",
+          "recover-run-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-claim-reply",
+          "observation",
+          "cut",
+          "recover-permit-at-begin",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-claim-request",
+          "observation",
+          "cut",
+          "recover-claim-empty",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-claim-request",
+          "observation",
+          "cut",
+          "recover-claim-write",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-claim-write",
+          "observation",
+          "cut",
+          "recover-claim-reply",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-executor-created",
+          "observation",
+          "cut",
+          "recover-executor-poll",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-executor-poll",
+          "observation",
+          "cut",
+          "recover-executor-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-executor-result",
+          "observation",
+          "cut",
+          "recover-terminal-request",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-permit-at-begin",
+          "observation",
+          "cut",
+          "recover-begin-request",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-queue-after",
+          "observation",
+          "cut",
+          "recover-refund-probe",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-refund-probe",
+          "observation",
+          "cut",
+          "final-stale-fence-rejected",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-run-result",
+          "observation",
+          "cut",
+          "recover-snapshot",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-snapshot",
+          "observation",
+          "cut",
+          "recover-queue-after",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-terminal-reply",
+          "observation",
+          "cut",
+          "recover-run-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-terminal-request",
+          "observation",
+          "cut",
+          "recover-terminal-write",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-terminal-write",
+          "observation",
+          "cut",
+          "recover-terminal-reply",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-time-cut",
+          "observation",
+          "cut",
+          "recover-claim-request",
+          "observation"
+        ]
+      ],
+      "required_edges": [
+        [
+          "cut",
+          "after-claim-empty",
+          "observation"
+        ],
+        [
+          "cut",
+          "after-claim-request",
+          "observation"
+        ],
+        [
+          "cut",
+          "after-run-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "after-time-cut",
+          "observation"
+        ],
+        [
+          "cut",
+          "before-claim-empty",
+          "observation"
+        ],
+        [
+          "cut",
+          "before-claim-request",
+          "observation"
+        ],
+        [
+          "cut",
+          "before-run-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "before-time-cut",
+          "observation"
+        ],
+        [
+          "cut",
+          "final-snapshot",
+          "observation"
+        ],
+        [
+          "cut",
+          "final-stale-fence-rejected",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-begin-drop",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-begin-reply",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-begin-request",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-begin-write",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-claim-drop",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-claim-reply",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-claim-request",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-claim-write",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-executor-created",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-executor-drop",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-executor-poll",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-executor-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-permit-at-begin",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-queue-after",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-refund-probe",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-run-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-snapshot",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-terminal-drop",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-terminal-reply",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-terminal-request",
+          "observation"
+        ],
+        [
+          "cut",
+          "first-terminal-write",
+          "observation"
+        ],
+        [
+          "cut",
+          "initial-snapshot",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-begin-reply",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-begin-request",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-begin-write",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-claim-empty",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-claim-reply",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-claim-request",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-claim-write",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-executor-created",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-executor-poll",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-executor-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-permit-at-begin",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-queue-after",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-refund-probe",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-run-result",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-snapshot",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-terminal-reply",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-terminal-request",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-terminal-write",
+          "observation"
+        ],
+        [
+          "cut",
+          "recover-time-cut",
+          "observation"
+        ]
+      ],
+      "scope": "bounded lease claim/begin/terminal/exhaustion synthetic lifecycle; not real distributed delivery",
+      "transition_mode": "categorical_sequence",
+      "witness_sha256": "dbabdadf8a2d4636dc815a575df466dc8993f9ebc6b7becac9d3ca0ae0eb9319"
+    },
+    "scheduler": {
+      "assumption": "owner review required: finite completed workload with timely clock/actor sampling, valid synthetic receipt and actual cooperative future; no guarantee external autonomous work can be revoked.",
+      "axes": {
+        "cancel_owner": [
+          0,
+          1
+        ],
+        "challenger_priority": [
+          0,
+          1
+        ],
+        "delayed_challenger": [
+          0,
+          1
+        ],
+        "penalty": [
+          "none",
+          "global",
+          "chat1"
+        ],
+        "shared_lane": [
+          0,
+          1
+        ],
+        "weight": [
+          1,
+          2
+        ]
+      },
+      "axis_order": [
+        "weight",
+        "challenger_priority",
+        "shared_lane",
+        "cancel_owner",
+        "delayed_challenger",
+        "penalty"
+      ],
+      "cells": [
+        "S05",
+        "S06",
+        "S07"
+      ],
+      "critical_mutations": {
+        "actual_decision_observation": "reviewed functional mutant in scoped decision; named actual runtime observation must reject",
+        "critical_transition_cut": "reviewed functional mutant in class-adjacent boundary; actual test must reject"
+      },
+      "enumeration": "cartesian",
+      "excluded": [],
+      "observer": {
+        "package": "telorite-core",
+        "state": "implemented",
+        "target": "teloxide_core",
+        "test": "outbound::scheduler::tests::outbound_class_traces::independent_scheduler_class_traces"
+      },
+      "oracle_kind": "independent_public_contract",
+      "oracle_sha256": "7317b4bd525fb652fac94664fedf6ebacba469da08b681af44cd1d7e997c51f5",
+      "required_adjacent": [
+        [
+          "[0,[],[[0,2]],\"none\"]",
+          "weighted-owner-enqueue-blocked",
+          "[1,[1],[[0,2]],\"none\"]",
+          "[1,[1],[[0,2]],\"none\"]",
+          "challenger-enqueue-blocked",
+          "[1,[1,2],[[0,2]],\"none\"]"
+        ],
+        [
+          "[0,[],[],\"none\"]",
+          "filler-grant",
+          "[0,[],[[0,2]],\"none\"]",
+          "[0,[],[[0,2]],\"none\"]",
+          "weighted-owner-enqueue-blocked",
+          "[1,[1],[[0,2]],\"none\"]"
+        ],
+        [
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "apply-chat1-penalty",
+          "[2,[1,2],[[0,2]],\"chat1\"]",
+          "[2,[1,2],[[0,2]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[9,[1,2],[[0,2]],\"chat1\"]"
+        ],
+        [
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "apply-global-penalty",
+          "[2,[1,2],[[0,2]],\"global\"]",
+          "[2,[1,2],[[0,2]],\"global\"]",
+          "sample-blocked-or-empty",
+          "[9,[1,2],[[0,2]],\"global\"]"
+        ],
+        [
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "cancel-owner",
+          "[2,[2],[[0,2]],\"none\"]",
+          "[2,[2],[[0,2]],\"none\"]",
+          "apply-chat1-penalty",
+          "[2,[2],[[0,2]],\"chat1\"]"
+        ],
+        [
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "cancel-owner",
+          "[2,[2],[[0,2]],\"none\"]",
+          "[2,[2],[[0,2]],\"none\"]",
+          "apply-global-penalty",
+          "[2,[2],[[0,2]],\"global\"]"
+        ],
+        [
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "cancel-owner",
+          "[2,[2],[[0,2]],\"none\"]",
+          "[2,[2],[[0,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[9,[2],[[0,2]],\"none\"]"
+        ],
+        [
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "sample-grant",
+          "[10,[1],[[10,1]],\"none\"]"
+        ],
+        [
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "sample-grant",
+          "[10,[2],[[10,1]],\"none\"]"
+        ],
+        [
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "sample-grant",
+          "[10,[2],[[10,2]],\"none\"]"
+        ],
+        [
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "sample-grant",
+          "[10,[],[[10,1],[10,1]],\"none\"]"
+        ],
+        [
+          "[1,[1],[[0,2]],\"none\"]",
+          "challenger-enqueue-blocked",
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "apply-chat1-penalty",
+          "[2,[1,2],[[0,2]],\"chat1\"]"
+        ],
+        [
+          "[1,[1],[[0,2]],\"none\"]",
+          "challenger-enqueue-blocked",
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "apply-global-penalty",
+          "[2,[1,2],[[0,2]],\"global\"]"
+        ],
+        [
+          "[1,[1],[[0,2]],\"none\"]",
+          "challenger-enqueue-blocked",
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "cancel-owner",
+          "[2,[2],[[0,2]],\"none\"]"
+        ],
+        [
+          "[1,[1],[[0,2]],\"none\"]",
+          "challenger-enqueue-blocked",
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[9,[1,2],[[0,2]],\"none\"]"
+        ],
+        [
+          "[10,[1,2],[],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[11,[1,2],[],\"chat1\"]",
+          "[11,[1,2],[],\"chat1\"]",
+          "sample-grant",
+          "[12,[2],[[12,2]],\"none\"]"
+        ],
+        [
+          "[10,[1,2],[],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[11,[1,2],[],\"chat1\"]",
+          "[11,[1,2],[],\"chat1\"]",
+          "sample-grant",
+          "[12,[],[[12,1],[12,1]],\"none\"]"
+        ],
+        [
+          "[10,[1,2],[],\"chat1\"]",
+          "sample-grant",
+          "[11,[1],[[11,1]],\"chat1\"]",
+          "[11,[1],[[11,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[12,[1],[[11,1]],\"none\"]"
+        ],
+        [
+          "[10,[1,2],[],\"chat1\"]",
+          "sample-grant",
+          "[11,[1],[[11,1]],\"chat1\"]",
+          "[11,[1],[[11,1]],\"chat1\"]",
+          "sample-grant",
+          "[12,[],[[11,1],[12,1]],\"none\"]"
+        ],
+        [
+          "[10,[1,2],[],\"global\"]",
+          "sample-blocked-or-empty",
+          "[11,[1,2],[],\"global\"]",
+          "[11,[1,2],[],\"global\"]",
+          "sample-grant",
+          "[12,[1],[[12,1]],\"none\"]"
+        ],
+        [
+          "[10,[1,2],[],\"global\"]",
+          "sample-blocked-or-empty",
+          "[11,[1,2],[],\"global\"]",
+          "[11,[1,2],[],\"global\"]",
+          "sample-grant",
+          "[12,[2],[[12,2]],\"none\"]"
+        ],
+        [
+          "[10,[1,2],[],\"global\"]",
+          "sample-blocked-or-empty",
+          "[11,[1,2],[],\"global\"]",
+          "[11,[1,2],[],\"global\"]",
+          "sample-grant",
+          "[12,[],[[12,1],[12,1]],\"none\"]"
+        ],
+        [
+          "[10,[1],[[10,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[11,[1],[[10,1]],\"chat1\"]",
+          "[11,[1],[[10,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[12,[1],[[10,1]],\"none\"]"
+        ],
+        [
+          "[10,[1],[[10,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[11,[1],[[10,1]],\"chat1\"]",
+          "[11,[1],[[10,1]],\"chat1\"]",
+          "sample-grant",
+          "[12,[],[[10,1],[12,1]],\"none\"]"
+        ],
+        [
+          "[10,[1],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[11,[1],[[10,1]],\"none\"]",
+          "[11,[1],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[1],[[10,1]],\"none\"]"
+        ],
+        [
+          "[10,[2],[[10,1]],\"none\"]",
+          "sample-grant",
+          "[11,[],[[10,1],[11,1]],\"none\"]",
+          "[11,[],[[10,1],[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[10,1],[11,1]],\"none\"]"
+        ],
+        [
+          "[10,[2],[[10,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[11,[2],[[10,2]],\"none\"]",
+          "[11,[2],[[10,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[2],[[10,2]],\"none\"]"
+        ],
+        [
+          "[10,[2],[],\"chat1\"]",
+          "sample-grant",
+          "[11,[],[[11,1]],\"chat1\"]",
+          "[11,[],[[11,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[11,1]],\"none\"]"
+        ],
+        [
+          "[10,[2],[],\"global\"]",
+          "sample-blocked-or-empty",
+          "[11,[2],[],\"global\"]",
+          "[11,[2],[],\"global\"]",
+          "sample-grant",
+          "[12,[],[[12,1]],\"none\"]"
+        ],
+        [
+          "[10,[2],[],\"none\"]",
+          "sample-grant",
+          "[11,[],[[11,1]],\"none\"]",
+          "[11,[],[[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[11,1]],\"none\"]"
+        ],
+        [
+          "[10,[],[[10,1],[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[11,[],[[10,1],[10,1]],\"none\"]",
+          "[11,[],[[10,1],[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[10,1],[10,1]],\"none\"]"
+        ],
+        [
+          "[10,[],[[10,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[11,[],[[10,1]],\"chat1\"]",
+          "[11,[],[[10,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[10,1]],\"none\"]"
+        ],
+        [
+          "[10,[],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[11,[],[[10,1]],\"none\"]",
+          "[11,[],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[10,1]],\"none\"]"
+        ],
+        [
+          "[11,[1,2],[],\"chat1\"]",
+          "sample-grant",
+          "[12,[2],[[12,2]],\"none\"]",
+          "[12,[2],[[12,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[2],[[12,2]],\"none\"]"
+        ],
+        [
+          "[11,[1,2],[],\"chat1\"]",
+          "sample-grant",
+          "[12,[],[[12,1],[12,1]],\"none\"]",
+          "[12,[],[[12,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[12,1],[12,1]],\"none\"]"
+        ],
+        [
+          "[11,[1,2],[],\"global\"]",
+          "sample-grant",
+          "[12,[1],[[12,1]],\"none\"]",
+          "[12,[1],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[1],[[12,1]],\"none\"]"
+        ],
+        [
+          "[11,[1,2],[],\"global\"]",
+          "sample-grant",
+          "[12,[2],[[12,2]],\"none\"]",
+          "[12,[2],[[12,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[2],[[12,2]],\"none\"]"
+        ],
+        [
+          "[11,[1,2],[],\"global\"]",
+          "sample-grant",
+          "[12,[],[[12,1],[12,1]],\"none\"]",
+          "[12,[],[[12,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[12,1],[12,1]],\"none\"]"
+        ],
+        [
+          "[11,[1],[[10,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[12,[1],[[10,1]],\"none\"]",
+          "[12,[1],[[10,1]],\"none\"]",
+          "sample-grant",
+          "[20,[],[[20,2]],\"none\"]"
+        ],
+        [
+          "[11,[1],[[10,1]],\"chat1\"]",
+          "sample-grant",
+          "[12,[],[[10,1],[12,1]],\"none\"]",
+          "[12,[],[[10,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[12,1]],\"none\"]"
+        ],
+        [
+          "[11,[1],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[1],[[10,1]],\"none\"]",
+          "[12,[1],[[10,1]],\"none\"]",
+          "sample-grant",
+          "[20,[],[[20,2]],\"none\"]"
+        ],
+        [
+          "[11,[1],[[11,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[12,[1],[[11,1]],\"none\"]",
+          "[12,[1],[[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[1],[[11,1]],\"none\"]"
+        ],
+        [
+          "[11,[1],[[11,1]],\"chat1\"]",
+          "sample-grant",
+          "[12,[],[[11,1],[12,1]],\"none\"]",
+          "[12,[],[[11,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[11,1],[12,1]],\"none\"]"
+        ],
+        [
+          "[11,[2],[[10,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[2],[[10,2]],\"none\"]",
+          "[12,[2],[[10,2]],\"none\"]",
+          "sample-grant",
+          "[20,[],[[20,1]],\"none\"]"
+        ],
+        [
+          "[11,[2],[],\"global\"]",
+          "sample-grant",
+          "[12,[],[[12,1]],\"none\"]",
+          "[12,[],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[12,1]],\"none\"]"
+        ],
+        [
+          "[11,[],[[10,1],[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[10,1],[10,1]],\"none\"]",
+          "[12,[],[[10,1],[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[],\"none\"]"
+        ],
+        [
+          "[11,[],[[10,1],[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[10,1],[11,1]],\"none\"]",
+          "[12,[],[[10,1],[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[11,1]],\"none\"]"
+        ],
+        [
+          "[11,[],[[10,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[10,1]],\"none\"]",
+          "[12,[],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[],\"none\"]"
+        ],
+        [
+          "[11,[],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[10,1]],\"none\"]",
+          "[12,[],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[],\"none\"]"
+        ],
+        [
+          "[11,[],[[11,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[11,1]],\"none\"]",
+          "[12,[],[[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[11,1]],\"none\"]"
+        ],
+        [
+          "[11,[],[[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[11,1]],\"none\"]",
+          "[12,[],[[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[11,1]],\"none\"]"
+        ],
+        [
+          "[12,[1],[[10,1]],\"none\"]",
+          "sample-grant",
+          "[20,[],[[20,2]],\"none\"]",
+          "[20,[],[[20,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[20,2]],\"none\"]"
+        ],
+        [
+          "[12,[1],[[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[1],[[11,1]],\"none\"]",
+          "[20,[1],[[11,1]],\"none\"]",
+          "sample-grant",
+          "[21,[],[[21,2]],\"none\"]"
+        ],
+        [
+          "[12,[1],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[1],[[12,1]],\"none\"]",
+          "[20,[1],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[1],[[12,1]],\"none\"]"
+        ],
+        [
+          "[12,[2],[[10,2]],\"none\"]",
+          "sample-grant",
+          "[20,[],[[20,1]],\"none\"]",
+          "[20,[],[[20,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[20,1]],\"none\"]"
+        ],
+        [
+          "[12,[2],[[12,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[2],[[12,2]],\"none\"]",
+          "[20,[2],[[12,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[2],[[12,2]],\"none\"]"
+        ],
+        [
+          "[12,[],[[10,1],[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[],\"none\"]",
+          "[20,[],[],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[],\"none\"]"
+        ],
+        [
+          "[12,[],[[10,1],[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[11,1]],\"none\"]",
+          "[20,[],[[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[],\"none\"]"
+        ],
+        [
+          "[12,[],[[10,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[12,1]],\"none\"]",
+          "[20,[],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[12,1]],\"none\"]"
+        ],
+        [
+          "[12,[],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[],\"none\"]",
+          "[20,[],[],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[],\"none\"]"
+        ],
+        [
+          "[12,[],[[11,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[11,1],[12,1]],\"none\"]",
+          "[20,[],[[11,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[12,1]],\"none\"]"
+        ],
+        [
+          "[12,[],[[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[11,1]],\"none\"]",
+          "[20,[],[[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[],\"none\"]"
+        ],
+        [
+          "[12,[],[[12,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[12,1],[12,1]],\"none\"]",
+          "[20,[],[[12,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[12,1],[12,1]],\"none\"]"
+        ],
+        [
+          "[12,[],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[12,1]],\"none\"]",
+          "[20,[],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[12,1]],\"none\"]"
+        ],
+        [
+          "[2,[1,2],[[0,2]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[9,[1,2],[[0,2]],\"chat1\"]",
+          "[9,[1,2],[[0,2]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[10,[1,2],[],\"chat1\"]"
+        ],
+        [
+          "[2,[1,2],[[0,2]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[9,[1,2],[[0,2]],\"chat1\"]",
+          "[9,[1,2],[[0,2]],\"chat1\"]",
+          "sample-grant",
+          "[10,[1],[[10,1]],\"chat1\"]"
+        ],
+        [
+          "[2,[1,2],[[0,2]],\"global\"]",
+          "sample-blocked-or-empty",
+          "[9,[1,2],[[0,2]],\"global\"]",
+          "[9,[1,2],[[0,2]],\"global\"]",
+          "sample-blocked-or-empty",
+          "[10,[1,2],[],\"global\"]"
+        ],
+        [
+          "[2,[2],[[0,2]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[9,[2],[[0,2]],\"chat1\"]",
+          "[9,[2],[[0,2]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[10,[2],[],\"chat1\"]"
+        ],
+        [
+          "[2,[2],[[0,2]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[9,[2],[[0,2]],\"chat1\"]",
+          "[9,[2],[[0,2]],\"chat1\"]",
+          "sample-grant",
+          "[10,[],[[10,1]],\"chat1\"]"
+        ],
+        [
+          "[2,[2],[[0,2]],\"global\"]",
+          "sample-blocked-or-empty",
+          "[9,[2],[[0,2]],\"global\"]",
+          "[9,[2],[[0,2]],\"global\"]",
+          "sample-blocked-or-empty",
+          "[10,[2],[],\"global\"]"
+        ],
+        [
+          "[2,[2],[[0,2]],\"none\"]",
+          "apply-chat1-penalty",
+          "[2,[2],[[0,2]],\"chat1\"]",
+          "[2,[2],[[0,2]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[9,[2],[[0,2]],\"chat1\"]"
+        ],
+        [
+          "[2,[2],[[0,2]],\"none\"]",
+          "apply-global-penalty",
+          "[2,[2],[[0,2]],\"global\"]",
+          "[2,[2],[[0,2]],\"global\"]",
+          "sample-blocked-or-empty",
+          "[9,[2],[[0,2]],\"global\"]"
+        ],
+        [
+          "[2,[2],[[0,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[9,[2],[[0,2]],\"none\"]",
+          "[9,[2],[[0,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[10,[2],[],\"none\"]"
+        ],
+        [
+          "[2,[2],[[0,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[9,[2],[[0,2]],\"none\"]",
+          "[9,[2],[[0,2]],\"none\"]",
+          "sample-grant",
+          "[10,[],[[10,1]],\"none\"]"
+        ],
+        [
+          "[20,[1],[[11,1]],\"none\"]",
+          "sample-grant",
+          "[21,[],[[21,2]],\"none\"]",
+          "[21,[],[[21,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[22,[],[[21,2]],\"none\"]"
+        ],
+        [
+          "[20,[1],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[1],[[12,1]],\"none\"]",
+          "[21,[1],[[12,1]],\"none\"]",
+          "sample-grant",
+          "[22,[],[[22,2]],\"none\"]"
+        ],
+        [
+          "[20,[2],[[12,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[2],[[12,2]],\"none\"]",
+          "[21,[2],[[12,2]],\"none\"]",
+          "sample-grant",
+          "[22,[],[[22,1]],\"none\"]"
+        ],
+        [
+          "[20,[],[[11,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[12,1]],\"none\"]",
+          "[21,[],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[22,[],[],\"none\"]"
+        ],
+        [
+          "[20,[],[[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[],\"none\"]",
+          "[21,[],[],\"none\"]",
+          "sample-blocked-or-empty",
+          "[22,[],[],\"none\"]"
+        ],
+        [
+          "[20,[],[[12,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[12,1],[12,1]],\"none\"]",
+          "[21,[],[[12,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[22,[],[],\"none\"]"
+        ],
+        [
+          "[20,[],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[12,1]],\"none\"]",
+          "[21,[],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[22,[],[],\"none\"]"
+        ],
+        [
+          "[20,[],[[20,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[20,1]],\"none\"]",
+          "[21,[],[[20,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[22,[],[[20,1]],\"none\"]"
+        ],
+        [
+          "[20,[],[[20,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[20,2]],\"none\"]",
+          "[21,[],[[20,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[22,[],[[20,2]],\"none\"]"
+        ],
+        [
+          "[20,[],[],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[],\"none\"]",
+          "[21,[],[],\"none\"]",
+          "sample-blocked-or-empty",
+          "[22,[],[],\"none\"]"
+        ],
+        [
+          "[9,[1,2],[[0,2]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[10,[1,2],[],\"chat1\"]",
+          "[10,[1,2],[],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[11,[1,2],[],\"chat1\"]"
+        ],
+        [
+          "[9,[1,2],[[0,2]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[10,[1,2],[],\"chat1\"]",
+          "[10,[1,2],[],\"chat1\"]",
+          "sample-grant",
+          "[11,[1],[[11,1]],\"chat1\"]"
+        ],
+        [
+          "[9,[1,2],[[0,2]],\"chat1\"]",
+          "sample-grant",
+          "[10,[1],[[10,1]],\"chat1\"]",
+          "[10,[1],[[10,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[11,[1],[[10,1]],\"chat1\"]"
+        ],
+        [
+          "[9,[1,2],[[0,2]],\"global\"]",
+          "sample-blocked-or-empty",
+          "[10,[1,2],[],\"global\"]",
+          "[10,[1,2],[],\"global\"]",
+          "sample-blocked-or-empty",
+          "[11,[1,2],[],\"global\"]"
+        ],
+        [
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "sample-grant",
+          "[10,[1],[[10,1]],\"none\"]",
+          "[10,[1],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[11,[1],[[10,1]],\"none\"]"
+        ],
+        [
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "sample-grant",
+          "[10,[2],[[10,1]],\"none\"]",
+          "[10,[2],[[10,1]],\"none\"]",
+          "sample-grant",
+          "[11,[],[[10,1],[11,1]],\"none\"]"
+        ],
+        [
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "sample-grant",
+          "[10,[2],[[10,2]],\"none\"]",
+          "[10,[2],[[10,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[11,[2],[[10,2]],\"none\"]"
+        ],
+        [
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "sample-grant",
+          "[10,[],[[10,1],[10,1]],\"none\"]",
+          "[10,[],[[10,1],[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[11,[],[[10,1],[10,1]],\"none\"]"
+        ],
+        [
+          "[9,[2],[[0,2]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[10,[2],[],\"chat1\"]",
+          "[10,[2],[],\"chat1\"]",
+          "sample-grant",
+          "[11,[],[[11,1]],\"chat1\"]"
+        ],
+        [
+          "[9,[2],[[0,2]],\"chat1\"]",
+          "sample-grant",
+          "[10,[],[[10,1]],\"chat1\"]",
+          "[10,[],[[10,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[11,[],[[10,1]],\"chat1\"]"
+        ],
+        [
+          "[9,[2],[[0,2]],\"global\"]",
+          "sample-blocked-or-empty",
+          "[10,[2],[],\"global\"]",
+          "[10,[2],[],\"global\"]",
+          "sample-blocked-or-empty",
+          "[11,[2],[],\"global\"]"
+        ],
+        [
+          "[9,[2],[[0,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[10,[2],[],\"none\"]",
+          "[10,[2],[],\"none\"]",
+          "sample-grant",
+          "[11,[],[[11,1]],\"none\"]"
+        ],
+        [
+          "[9,[2],[[0,2]],\"none\"]",
+          "sample-grant",
+          "[10,[],[[10,1]],\"none\"]",
+          "[10,[],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[11,[],[[10,1]],\"none\"]"
+        ]
+      ],
+      "required_edges": [
+        [
+          "[0,[],[[0,2]],\"none\"]",
+          "weighted-owner-enqueue-blocked",
+          "[1,[1],[[0,2]],\"none\"]"
+        ],
+        [
+          "[0,[],[],\"none\"]",
+          "filler-grant",
+          "[0,[],[[0,2]],\"none\"]"
+        ],
+        [
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "apply-chat1-penalty",
+          "[2,[1,2],[[0,2]],\"chat1\"]"
+        ],
+        [
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "apply-global-penalty",
+          "[2,[1,2],[[0,2]],\"global\"]"
+        ],
+        [
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "cancel-owner",
+          "[2,[2],[[0,2]],\"none\"]"
+        ],
+        [
+          "[1,[1,2],[[0,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[9,[1,2],[[0,2]],\"none\"]"
+        ],
+        [
+          "[1,[1],[[0,2]],\"none\"]",
+          "challenger-enqueue-blocked",
+          "[1,[1,2],[[0,2]],\"none\"]"
+        ],
+        [
+          "[10,[1,2],[],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[11,[1,2],[],\"chat1\"]"
+        ],
+        [
+          "[10,[1,2],[],\"chat1\"]",
+          "sample-grant",
+          "[11,[1],[[11,1]],\"chat1\"]"
+        ],
+        [
+          "[10,[1,2],[],\"global\"]",
+          "sample-blocked-or-empty",
+          "[11,[1,2],[],\"global\"]"
+        ],
+        [
+          "[10,[1],[[10,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[11,[1],[[10,1]],\"chat1\"]"
+        ],
+        [
+          "[10,[1],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[11,[1],[[10,1]],\"none\"]"
+        ],
+        [
+          "[10,[2],[[10,1]],\"none\"]",
+          "sample-grant",
+          "[11,[],[[10,1],[11,1]],\"none\"]"
+        ],
+        [
+          "[10,[2],[[10,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[11,[2],[[10,2]],\"none\"]"
+        ],
+        [
+          "[10,[2],[],\"chat1\"]",
+          "sample-grant",
+          "[11,[],[[11,1]],\"chat1\"]"
+        ],
+        [
+          "[10,[2],[],\"global\"]",
+          "sample-blocked-or-empty",
+          "[11,[2],[],\"global\"]"
+        ],
+        [
+          "[10,[2],[],\"none\"]",
+          "sample-grant",
+          "[11,[],[[11,1]],\"none\"]"
+        ],
+        [
+          "[10,[],[[10,1],[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[11,[],[[10,1],[10,1]],\"none\"]"
+        ],
+        [
+          "[10,[],[[10,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[11,[],[[10,1]],\"chat1\"]"
+        ],
+        [
+          "[10,[],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[11,[],[[10,1]],\"none\"]"
+        ],
+        [
+          "[11,[1,2],[],\"chat1\"]",
+          "sample-grant",
+          "[12,[2],[[12,2]],\"none\"]"
+        ],
+        [
+          "[11,[1,2],[],\"chat1\"]",
+          "sample-grant",
+          "[12,[],[[12,1],[12,1]],\"none\"]"
+        ],
+        [
+          "[11,[1,2],[],\"global\"]",
+          "sample-grant",
+          "[12,[1],[[12,1]],\"none\"]"
+        ],
+        [
+          "[11,[1,2],[],\"global\"]",
+          "sample-grant",
+          "[12,[2],[[12,2]],\"none\"]"
+        ],
+        [
+          "[11,[1,2],[],\"global\"]",
+          "sample-grant",
+          "[12,[],[[12,1],[12,1]],\"none\"]"
+        ],
+        [
+          "[11,[1],[[10,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[12,[1],[[10,1]],\"none\"]"
+        ],
+        [
+          "[11,[1],[[10,1]],\"chat1\"]",
+          "sample-grant",
+          "[12,[],[[10,1],[12,1]],\"none\"]"
+        ],
+        [
+          "[11,[1],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[1],[[10,1]],\"none\"]"
+        ],
+        [
+          "[11,[1],[[11,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[12,[1],[[11,1]],\"none\"]"
+        ],
+        [
+          "[11,[1],[[11,1]],\"chat1\"]",
+          "sample-grant",
+          "[12,[],[[11,1],[12,1]],\"none\"]"
+        ],
+        [
+          "[11,[2],[[10,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[2],[[10,2]],\"none\"]"
+        ],
+        [
+          "[11,[2],[],\"global\"]",
+          "sample-grant",
+          "[12,[],[[12,1]],\"none\"]"
+        ],
+        [
+          "[11,[],[[10,1],[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[10,1],[10,1]],\"none\"]"
+        ],
+        [
+          "[11,[],[[10,1],[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[10,1],[11,1]],\"none\"]"
+        ],
+        [
+          "[11,[],[[10,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[10,1]],\"none\"]"
+        ],
+        [
+          "[11,[],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[10,1]],\"none\"]"
+        ],
+        [
+          "[11,[],[[11,1]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[11,1]],\"none\"]"
+        ],
+        [
+          "[11,[],[[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[12,[],[[11,1]],\"none\"]"
+        ],
+        [
+          "[12,[1],[[10,1]],\"none\"]",
+          "sample-grant",
+          "[20,[],[[20,2]],\"none\"]"
+        ],
+        [
+          "[12,[1],[[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[1],[[11,1]],\"none\"]"
+        ],
+        [
+          "[12,[1],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[1],[[12,1]],\"none\"]"
+        ],
+        [
+          "[12,[2],[[10,2]],\"none\"]",
+          "sample-grant",
+          "[20,[],[[20,1]],\"none\"]"
+        ],
+        [
+          "[12,[2],[[12,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[2],[[12,2]],\"none\"]"
+        ],
+        [
+          "[12,[],[[10,1],[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[],\"none\"]"
+        ],
+        [
+          "[12,[],[[10,1],[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[11,1]],\"none\"]"
+        ],
+        [
+          "[12,[],[[10,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[12,1]],\"none\"]"
+        ],
+        [
+          "[12,[],[[10,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[],\"none\"]"
+        ],
+        [
+          "[12,[],[[11,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[11,1],[12,1]],\"none\"]"
+        ],
+        [
+          "[12,[],[[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[11,1]],\"none\"]"
+        ],
+        [
+          "[12,[],[[12,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[12,1],[12,1]],\"none\"]"
+        ],
+        [
+          "[12,[],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[20,[],[[12,1]],\"none\"]"
+        ],
+        [
+          "[2,[1,2],[[0,2]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[9,[1,2],[[0,2]],\"chat1\"]"
+        ],
+        [
+          "[2,[1,2],[[0,2]],\"global\"]",
+          "sample-blocked-or-empty",
+          "[9,[1,2],[[0,2]],\"global\"]"
+        ],
+        [
+          "[2,[2],[[0,2]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[9,[2],[[0,2]],\"chat1\"]"
+        ],
+        [
+          "[2,[2],[[0,2]],\"global\"]",
+          "sample-blocked-or-empty",
+          "[9,[2],[[0,2]],\"global\"]"
+        ],
+        [
+          "[2,[2],[[0,2]],\"none\"]",
+          "apply-chat1-penalty",
+          "[2,[2],[[0,2]],\"chat1\"]"
+        ],
+        [
+          "[2,[2],[[0,2]],\"none\"]",
+          "apply-global-penalty",
+          "[2,[2],[[0,2]],\"global\"]"
+        ],
+        [
+          "[2,[2],[[0,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[9,[2],[[0,2]],\"none\"]"
+        ],
+        [
+          "[20,[1],[[11,1]],\"none\"]",
+          "sample-grant",
+          "[21,[],[[21,2]],\"none\"]"
+        ],
+        [
+          "[20,[1],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[1],[[12,1]],\"none\"]"
+        ],
+        [
+          "[20,[2],[[12,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[2],[[12,2]],\"none\"]"
+        ],
+        [
+          "[20,[],[[11,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[12,1]],\"none\"]"
+        ],
+        [
+          "[20,[],[[11,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[],\"none\"]"
+        ],
+        [
+          "[20,[],[[12,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[12,1],[12,1]],\"none\"]"
+        ],
+        [
+          "[20,[],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[12,1]],\"none\"]"
+        ],
+        [
+          "[20,[],[[20,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[20,1]],\"none\"]"
+        ],
+        [
+          "[20,[],[[20,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[[20,2]],\"none\"]"
+        ],
+        [
+          "[20,[],[],\"none\"]",
+          "sample-blocked-or-empty",
+          "[21,[],[],\"none\"]"
+        ],
+        [
+          "[21,[1],[[12,1]],\"none\"]",
+          "sample-grant",
+          "[22,[],[[22,2]],\"none\"]"
+        ],
+        [
+          "[21,[2],[[12,2]],\"none\"]",
+          "sample-grant",
+          "[22,[],[[22,1]],\"none\"]"
+        ],
+        [
+          "[21,[],[[12,1],[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[22,[],[],\"none\"]"
+        ],
+        [
+          "[21,[],[[12,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[22,[],[],\"none\"]"
+        ],
+        [
+          "[21,[],[[20,1]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[22,[],[[20,1]],\"none\"]"
+        ],
+        [
+          "[21,[],[[20,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[22,[],[[20,2]],\"none\"]"
+        ],
+        [
+          "[21,[],[[21,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[22,[],[[21,2]],\"none\"]"
+        ],
+        [
+          "[21,[],[],\"none\"]",
+          "sample-blocked-or-empty",
+          "[22,[],[],\"none\"]"
+        ],
+        [
+          "[9,[1,2],[[0,2]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[10,[1,2],[],\"chat1\"]"
+        ],
+        [
+          "[9,[1,2],[[0,2]],\"chat1\"]",
+          "sample-grant",
+          "[10,[1],[[10,1]],\"chat1\"]"
+        ],
+        [
+          "[9,[1,2],[[0,2]],\"global\"]",
+          "sample-blocked-or-empty",
+          "[10,[1,2],[],\"global\"]"
+        ],
+        [
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "sample-grant",
+          "[10,[1],[[10,1]],\"none\"]"
+        ],
+        [
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "sample-grant",
+          "[10,[2],[[10,1]],\"none\"]"
+        ],
+        [
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "sample-grant",
+          "[10,[2],[[10,2]],\"none\"]"
+        ],
+        [
+          "[9,[1,2],[[0,2]],\"none\"]",
+          "sample-grant",
+          "[10,[],[[10,1],[10,1]],\"none\"]"
+        ],
+        [
+          "[9,[2],[[0,2]],\"chat1\"]",
+          "sample-blocked-or-empty",
+          "[10,[2],[],\"chat1\"]"
+        ],
+        [
+          "[9,[2],[[0,2]],\"chat1\"]",
+          "sample-grant",
+          "[10,[],[[10,1]],\"chat1\"]"
+        ],
+        [
+          "[9,[2],[[0,2]],\"global\"]",
+          "sample-blocked-or-empty",
+          "[10,[2],[],\"global\"]"
+        ],
+        [
+          "[9,[2],[[0,2]],\"none\"]",
+          "sample-blocked-or-empty",
+          "[10,[2],[],\"none\"]"
+        ],
+        [
+          "[9,[2],[[0,2]],\"none\"]",
+          "sample-grant",
+          "[10,[],[[10,1]],\"none\"]"
+        ]
+      ],
+      "scope": "bounded independent local model; not full cells; no external delivery or unconditional fairness claim",
+      "transition_mode": "state_path",
+      "witness_sha256": "90ad2554ecd93b973533c082d4ff10853835c19cf788616d6af2423ad0f51918"
+    },
+    "scheduler_accounting": {
+      "assumption": "bounded independent projection only; model/runtime refinement, external premises and mutation admission remain separate",
+      "axes": {},
+      "axis_order": null,
+      "cells": [
+        "S01",
+        "S02",
+        "S03",
+        "S04",
+        "S07",
+        "S09"
+      ],
+      "critical_mutations": {
+        "actual_decision_observation": "separately authenticated functional sensitivity still required; no qualification inferred"
+      },
+      "enumeration": "frozen_reachable",
+      "excluded": [],
+      "observer": {
+        "package": "telorite-core",
+        "state": "implemented",
+        "target": "teloxide_core",
+        "test": "outbound::scheduler::tests::outbound_class_traces::independent_scheduler_accounting_class_traces"
+      },
+      "oracle_kind": "independent_public_contract",
+      "oracle_sha256": "20e7b39e8db9d30c29deacd3bae9538c7d5b07c88dc1e3ebb85055f6166209a3",
+      "required_adjacent": [
+        [
+          "cut",
+          "cancel-pending",
+          "observation",
+          "cut",
+          "enqueue-fresh-ticket",
+          "observation"
+        ],
+        [
+          "cut",
+          "complete-cancelled_prestart",
+          "observation",
+          "cut",
+          "duplicate-terminal-noop",
+          "observation"
+        ],
+        [
+          "cut",
+          "complete-cancelled_started",
+          "observation",
+          "cut",
+          "duplicate-terminal-noop",
+          "observation"
+        ],
+        [
+          "cut",
+          "complete-failed",
+          "observation",
+          "cut",
+          "duplicate-terminal-noop",
+          "observation"
+        ],
+        [
+          "cut",
+          "complete-no_request",
+          "observation",
+          "cut",
+          "duplicate-terminal-noop",
+          "observation"
+        ],
+        [
+          "cut",
+          "complete-retry_chat",
+          "observation",
+          "cut",
+          "duplicate-terminal-noop",
+          "observation"
+        ],
+        [
+          "cut",
+          "complete-retry_global",
+          "observation",
+          "cut",
+          "duplicate-terminal-noop",
+          "observation"
+        ],
+        [
+          "cut",
+          "complete-success",
+          "observation",
+          "cut",
+          "duplicate-terminal-noop",
+          "observation"
+        ],
+        [
+          "cut",
+          "duplicate-terminal-noop",
+          "observation",
+          "cut",
+          "enqueue-two-probes",
+          "observation"
+        ],
+        [
+          "cut",
+          "enqueue-fresh-ticket",
+          "observation",
+          "cut",
+          "sample-after-start-cut",
+          "observation"
+        ],
+        [
+          "cut",
+          "enqueue-fresh-ticket",
+          "observation",
+          "cut",
+          "start-filler",
+          "observation"
+        ],
+        [
+          "cut",
+          "enqueue-original",
+          "observation",
+          "cut",
+          "sample-before-start",
+          "observation"
+        ],
+        [
+          "cut",
+          "enqueue-two-probes",
+          "observation",
+          "cut",
+          "sample-terminal",
+          "observation"
+        ],
+        [
+          "cut",
+          "penalty-expires",
+          "observation",
+          "cut",
+          "sample-tick",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-after-start-cut",
+          "observation",
+          "cut",
+          "complete-cancelled_prestart",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-after-start-cut",
+          "observation",
+          "cut",
+          "complete-cancelled_started",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-after-start-cut",
+          "observation",
+          "cut",
+          "complete-failed",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-after-start-cut",
+          "observation",
+          "cut",
+          "complete-no_request",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-after-start-cut",
+          "observation",
+          "cut",
+          "complete-retry_chat",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-after-start-cut",
+          "observation",
+          "cut",
+          "complete-retry_global",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-after-start-cut",
+          "observation",
+          "cut",
+          "complete-success",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-after-start-cut",
+          "observation",
+          "cut",
+          "sample-tick",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-before-start",
+          "observation",
+          "cut",
+          "cancel-pending",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-before-start",
+          "observation",
+          "cut",
+          "sample-after-start-cut",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-before-start",
+          "observation",
+          "cut",
+          "start-filler",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-filler",
+          "observation",
+          "cut",
+          "enqueue-original",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-terminal",
+          "observation",
+          "cut",
+          "sample-tick",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-tick",
+          "observation",
+          "cut",
+          "complete-cancelled_prestart",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-tick",
+          "observation",
+          "cut",
+          "complete-cancelled_started",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-tick",
+          "observation",
+          "cut",
+          "complete-failed",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-tick",
+          "observation",
+          "cut",
+          "complete-no_request",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-tick",
+          "observation",
+          "cut",
+          "complete-retry_chat",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-tick",
+          "observation",
+          "cut",
+          "complete-retry_global",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-tick",
+          "observation",
+          "cut",
+          "complete-success",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-tick",
+          "observation",
+          "cut",
+          "penalty-expires",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-tick",
+          "observation",
+          "cut",
+          "sample-tick",
+          "observation"
+        ],
+        [
+          "cut",
+          "start-filler",
+          "observation",
+          "cut",
+          "sample-after-start-cut",
+          "observation"
+        ]
+      ],
+      "required_edges": [
+        [
+          "cut",
+          "cancel-pending",
+          "observation"
+        ],
+        [
+          "cut",
+          "complete-cancelled_prestart",
+          "observation"
+        ],
+        [
+          "cut",
+          "complete-cancelled_started",
+          "observation"
+        ],
+        [
+          "cut",
+          "complete-failed",
+          "observation"
+        ],
+        [
+          "cut",
+          "complete-no_request",
+          "observation"
+        ],
+        [
+          "cut",
+          "complete-retry_chat",
+          "observation"
+        ],
+        [
+          "cut",
+          "complete-retry_global",
+          "observation"
+        ],
+        [
+          "cut",
+          "complete-success",
+          "observation"
+        ],
+        [
+          "cut",
+          "duplicate-terminal-noop",
+          "observation"
+        ],
+        [
+          "cut",
+          "enqueue-fresh-ticket",
+          "observation"
+        ],
+        [
+          "cut",
+          "enqueue-original",
+          "observation"
+        ],
+        [
+          "cut",
+          "enqueue-two-probes",
+          "observation"
+        ],
+        [
+          "cut",
+          "penalty-expires",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-after-start-cut",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-before-start",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-filler",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-terminal",
+          "observation"
+        ],
+        [
+          "cut",
+          "sample-tick",
+          "observation"
+        ],
+        [
+          "cut",
+          "start-filler",
+          "observation"
+        ]
+      ],
+      "scope": "bounded debit/refund/penalty accounting traces; not complete scheduler lifecycle",
+      "transition_mode": "categorical_sequence",
+      "witness_sha256": "9e34050bf6df5f4955cea2e850bba38afb74d06190cccd22b078c947fcd8a467"
+    },
+    "terminal_cleanup_stage": {
+      "assumption": "owner review required: cooperative owned backend future; representable local timer; backend receipt classification is supplied by fixture/adapter. External deletion not inferred from backend entry; not proof of remote effects.",
+      "axes": {
+        "backend_scheduler": [
+          false,
+          true
+        ],
+        "cleanup_outcome": [
+          "backend_timeout",
+          "backend_rejected",
+          "success",
+          "refused_closed",
+          "refused_full",
+          "refused_invalid",
+          "refused_superseded",
+          "admission_timeout"
+        ],
+        "limiter_scheduler": [
+          false,
+          true
+        ],
+        "primary_receipt": [
+          "accepted",
+          "rejected",
+          "none"
+        ],
+        "route": [
+          "commit",
+          "finish",
+          "abort"
+        ]
+      },
+      "axis_order": null,
+      "cells": [
+        "D04",
+        "D07",
+        "D08"
+      ],
+      "critical_mutations": {
+        "backend_timeout_reporting": "reviewed functional mutant omitting actual backend timeout cleanup observation; actual named observer rejection required",
+        "local_deadline_reporting": "reviewed functional mutant collapsing local operation deadline into generic result; actual named observer rejection required",
+        "local_refusal_reporting": "reviewed functional mutant losing ordinary cleanup notification; actual named observer rejection required",
+        "primary_outcome_separation": "reviewed functional mutant suppressing valid primary result; actual named observer rejection required"
+      },
+      "enumeration": "cartesian",
+      "excluded": [
+        {
+          "primary_receipt": "accepted",
+          "route": "abort"
+        },
+        {
+          "primary_receipt": "rejected",
+          "route": "abort"
+        },
+        {
+          "primary_receipt": "none",
+          "route": "commit"
+        },
+        {
+          "primary_receipt": "none",
+          "route": "finish"
+        },
+        {
+          "cleanup_outcome": "refused_closed",
+          "limiter_scheduler": false
+        },
+        {
+          "cleanup_outcome": "refused_full",
+          "limiter_scheduler": false
+        },
+        {
+          "cleanup_outcome": "refused_invalid",
+          "limiter_scheduler": false
+        },
+        {
+          "cleanup_outcome": "refused_superseded",
+          "limiter_scheduler": false
+        },
+        {
+          "cleanup_outcome": "admission_timeout",
+          "limiter_scheduler": false
+        },
+        {
+          "backend_scheduler": false,
+          "cleanup_outcome": "refused_closed"
+        },
+        {
+          "backend_scheduler": false,
+          "cleanup_outcome": "refused_full"
+        },
+        {
+          "backend_scheduler": false,
+          "cleanup_outcome": "refused_invalid"
+        },
+        {
+          "backend_scheduler": false,
+          "cleanup_outcome": "refused_superseded"
+        },
+        {
+          "backend_scheduler": false,
+          "cleanup_outcome": "admission_timeout"
+        }
+      ],
+      "observer": {
+        "package": "telorite",
+        "state": "implemented",
+        "target": "review_drafter_cleanup_admission",
+        "test": "independent_terminal_cleanup_stage_classes"
+      },
+      "oracle_kind": "independent_public_contract",
+      "oracle_sha256": "af3a50d85db28d772401f6b6dd9528de2783eb7e28b13d06ef2047f4abdf8c8b",
+      "required_adjacent": [
+        [
+          "admission",
+          "permit_granted",
+          "backend",
+          "backend",
+          "backend_rejected",
+          "terminal"
+        ],
+        [
+          "admission",
+          "permit_granted",
+          "backend",
+          "backend",
+          "backend_timeout",
+          "terminal"
+        ],
+        [
+          "admission",
+          "permit_granted",
+          "backend",
+          "backend",
+          "success",
+          "terminal"
+        ],
+        [
+          "cleanup_required",
+          "local_backend",
+          "backend",
+          "backend",
+          "backend_rejected",
+          "terminal"
+        ],
+        [
+          "cleanup_required",
+          "local_backend",
+          "backend",
+          "backend",
+          "backend_timeout",
+          "terminal"
+        ],
+        [
+          "cleanup_required",
+          "local_backend",
+          "backend",
+          "backend",
+          "success",
+          "terminal"
+        ],
+        [
+          "cleanup_required",
+          "wait_for_permit",
+          "admission",
+          "admission",
+          "admission_timeout",
+          "terminal"
+        ],
+        [
+          "cleanup_required",
+          "wait_for_permit",
+          "admission",
+          "admission",
+          "permit_granted",
+          "backend"
+        ],
+        [
+          "cleanup_required",
+          "wait_for_permit",
+          "admission",
+          "admission",
+          "refused_closed",
+          "terminal"
+        ],
+        [
+          "cleanup_required",
+          "wait_for_permit",
+          "admission",
+          "admission",
+          "refused_full",
+          "terminal"
+        ],
+        [
+          "cleanup_required",
+          "wait_for_permit",
+          "admission",
+          "admission",
+          "refused_invalid",
+          "terminal"
+        ],
+        [
+          "cleanup_required",
+          "wait_for_permit",
+          "admission",
+          "admission",
+          "refused_superseded",
+          "terminal"
+        ],
+        [
+          "ready",
+          "cleanup_required",
+          "cleanup_required",
+          "cleanup_required",
+          "local_backend",
+          "backend"
+        ],
+        [
+          "ready",
+          "cleanup_required",
+          "cleanup_required",
+          "cleanup_required",
+          "wait_for_permit",
+          "admission"
+        ]
+      ],
+      "required_edges": [
+        [
+          "admission",
+          "admission_timeout",
+          "terminal"
+        ],
+        [
+          "admission",
+          "permit_granted",
+          "backend"
+        ],
+        [
+          "admission",
+          "refused_closed",
+          "terminal"
+        ],
+        [
+          "admission",
+          "refused_full",
+          "terminal"
+        ],
+        [
+          "admission",
+          "refused_invalid",
+          "terminal"
+        ],
+        [
+          "admission",
+          "refused_superseded",
+          "terminal"
+        ],
+        [
+          "backend",
+          "backend_rejected",
+          "terminal"
+        ],
+        [
+          "backend",
+          "backend_timeout",
+          "terminal"
+        ],
+        [
+          "backend",
+          "success",
+          "terminal"
+        ],
+        [
+          "cleanup_required",
+          "local_backend",
+          "backend"
+        ],
+        [
+          "cleanup_required",
+          "wait_for_permit",
+          "admission"
+        ],
+        [
+          "ready",
+          "cleanup_required",
+          "cleanup_required"
+        ]
+      ],
+      "scope": "subdomain only: addressable terminal cleanup, representable request deadline, primary accepted/rejected or explicit abort; not full cells",
+      "transition_mode": "state_path",
+      "witness_sha256": "ad4d5460a4783374d3655a4b1229de13a0db68856b8c7f0beb72cda9a6e3ccac"
+    }
+  },
+  "registry_sha256": "167184aa1428e7cf78ee7bdcf795c05c927bd1de399f7f78e26703ac7d9dc29c",
+  "schema": 1
+}

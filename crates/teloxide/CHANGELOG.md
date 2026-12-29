@@ -48,6 +48,13 @@ public-contract breaks use minor releases.
 - Reset the consecutive preview failure streak on both confirmed no-request paths, without changing request admission, cadence or the failure limit.
 - Mandatory Drafter refreshes bypass both local identical-payload shortcuts, including for scheduler-aware custom backends. Ordinary no-op confirmation and unused-permit refunds remain unchanged.
 - Drafter terminal cleanup distinguishes local scheduler refusal and expiration while waiting for admission from timeout after a backend request starts. The original terminal result and existing public error types are preserved.
+- Preserve the operation-level request deadline when a scheduler-aware
+  backend receives a returned permit instead of a request context; refund
+  an unused cleanup-context permit, and classify the first request anew
+  on every terminal retry.
+- Native text and rich draft segments do not reuse their initial explicit
+  draft identity during normal automatic rotation. `DrafterHandle::clone`
+  no longer requires the source or backend to implement `Clone`.
 - Preserve the prior confirmed Drafter receipt when a preview edit is definitely rejected; never reuse it after ambiguous delivery, cancellation or loss of the target.
 - Refund an internal Outbox grant dropped before the worker receives or uses it; retain ordinary public permit cancellation behavior. Reject lease renewal acknowledgements when the returned lease is already expired or the elapsed-time budget, measured from the renewal request, is exhausted.
 - Pause cooperative Outbox executor polling past the last confirmed lease interval until a valid renewal is confirmed; storage operations remain independently driven. This does not revoke already-started external effects.

@@ -35,8 +35,23 @@ enum PollContractEvent {
     RenewalReply(OutboxLease),
     RenewalRejected,
     WakeDemand,
-    GateDecision { allowed: bool },
-    PollEntry { ready: bool },
+    GateDecision {
+        allowed: bool,
+    },
+    Checkpoint {
+        label: &'static str,
+        gate_attempted: bool,
+        polled: bool,
+        dropped: bool,
+        allowed: bool,
+        ready_polled: bool,
+        committed: bool,
+        replied: bool,
+        rejected: bool,
+    },
+    PollEntry {
+        ready: bool,
+    },
     Dropped,
 }
 
@@ -1608,7 +1623,7 @@ async fn demand_executor_poll(
     journal: &PollContractJournal,
     waker: &Mutex<Option<std::task::Waker>>,
     should_poll: bool,
-    label: &str,
+    label: &'static str,
 ) {
     let before = actual_poll_count(journal);
     let gates_before = gate_attempt_count(journal);
@@ -1631,12 +1646,13 @@ async fn demand_executor_poll(
         gate_attempt_count(journal) > gates_before,
         "{label}: no executor gate decision observed on demanded wake"
     );
+    record_checkpoint(journal, label, gates_before, before);
 }
 
 async fn assert_terminal_executor(
     journal: &PollContractJournal,
     waker: &Mutex<Option<std::task::Waker>>,
-    label: &str,
+    label: &'static str,
 ) {
     assert!(
         journal
@@ -1655,6 +1671,56 @@ async fn assert_terminal_executor(
     tokio::time::sleep(Duration::from_millis(1)).await;
     assert_eq!(actual_poll_count(journal), polls_before, "{label}: terminal executor polled again");
     assert_eq!(gate_attempt_count(journal), gates_before, "{label}: terminal gate evaluated again");
+    record_checkpoint(journal, label, gates_before, polls_before);
+}
+
+fn record_checkpoint(
+    journal: &PollContractJournal,
+    label: &'static str,
+    gates_before: usize,
+    polls_before: usize,
+) {
+    let gate_attempted = gate_attempt_count(journal) > gates_before;
+    let polled = actual_poll_count(journal) > polls_before;
+    let entries = journal.lock().unwrap();
+    let allowed = entries
+        .iter()
+        .filter_map(|entry| match entry.event {
+            PollContractEvent::GateDecision { allowed } => Some(allowed),
+            _ => None,
+        })
+        .skip(gates_before)
+        .any(|allowed| allowed);
+    let ready_polled = entries
+        .iter()
+        .filter_map(|entry| match entry.event {
+            PollContractEvent::PollEntry { ready } => Some(ready),
+            _ => None,
+        })
+        .skip(polls_before)
+        .any(|ready| ready);
+    let dropped = entries.iter().any(|entry| matches!(entry.event, PollContractEvent::Dropped));
+    let committed =
+        entries.iter().any(|entry| matches!(entry.event, PollContractEvent::RenewalCommitted(_)));
+    let replied =
+        entries.iter().any(|entry| matches!(entry.event, PollContractEvent::RenewalReply(_)));
+    let rejected =
+        entries.iter().any(|entry| matches!(entry.event, PollContractEvent::RenewalRejected));
+    drop(entries);
+    record_poll_contract(
+        journal,
+        PollContractEvent::Checkpoint {
+            label,
+            gate_attempted,
+            polled,
+            dropped,
+            allowed,
+            ready_polled,
+            committed,
+            replied,
+            rejected,
+        },
+    );
 }
 
 // Replay the independent transition rules against the externally observed
@@ -1741,7 +1807,7 @@ fn assert_poll_contract_trace(
                 open = false;
                 store_rejections += 1;
             }
-            PollContractEvent::WakeDemand => {
+            PollContractEvent::WakeDemand | PollContractEvent::Checkpoint { .. } => {
                 // A wake is neither an admission attempt nor a receipt.
             }
             PollContractEvent::GateDecision { allowed } => {
@@ -1798,10 +1864,14 @@ fn assert_poll_contract_trace(
 enum PollContractCase {
     Elapsed,
     Wall,
+    WallEqual,
     Rejected,
 }
 
-async fn check_actual_executor_poll_entries(fault: Scenario, case: PollContractCase) {
+async fn check_actual_executor_poll_entries(
+    fault: Scenario,
+    case: PollContractCase,
+) -> Vec<serde_json::Value> {
     let _clock = PausedOutboxWallClock::start();
     let inner = InMemoryOutboxStore::new();
     let OutboxEnqueueResult::Inserted(id) =
@@ -1866,13 +1936,20 @@ async fn check_actual_executor_poll_entries(fault: Scenario, case: PollContractC
                     demand_executor_poll(&journal, &waker, false, "elapsed-only after expiry")
                         .await;
                 }
-                PollContractCase::Wall => {
+                PollContractCase::Wall | PollContractCase::WallEqual => {
                     at(12).await;
                     // Wall expiry is observed while the monotonic interval is
                     // still live, and the Pending future is genuinely woken.
                     PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
                         clock.set(Some((
-                            SystemTime::UNIX_EPOCH + Duration::from_secs(131),
+                            SystemTime::UNIX_EPOCH
+                                + Duration::from_secs(
+                                    if matches!(case, PollContractCase::WallEqual) {
+                                        130
+                                    } else {
+                                        131
+                                    },
+                                ),
                             tokio::time::Instant::now(),
                         )));
                     });
@@ -1923,18 +2000,90 @@ async fn check_actual_executor_poll_entries(fault: Scenario, case: PollContractC
         fault == Scenario::RenewAck,
         fault == Scenario::WriteError,
     );
+    let checkpoints = journal
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| match entry.event {
+            PollContractEvent::Checkpoint {
+                label,
+                gate_attempted,
+                polled,
+                dropped,
+                allowed,
+                ready_polled,
+                committed,
+                replied,
+                rejected,
+            } => Some(serde_json::json!([
+                label,
+                gate_attempted,
+                polled,
+                dropped,
+                allowed,
+                ready_polled,
+                committed,
+                replied,
+                rejected
+            ])),
+            _ => None,
+        })
+        .collect();
+    checkpoints
 }
 
 #[tokio::test(start_paused = true)]
 async fn executor_every_poll_requires_live_confirmation_including_pending() {
-    check_actual_executor_poll_entries(Scenario::AckLag(22), PollContractCase::Elapsed).await;
+    let _ =
+        check_actual_executor_poll_entries(Scenario::AckLag(22), PollContractCase::Elapsed).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn executor_every_poll_stays_closed_until_fresh_ack_and_terminal_is_absorbing() {
-    check_actual_executor_poll_entries(Scenario::AckLag(22), PollContractCase::Wall).await;
-    check_actual_executor_poll_entries(Scenario::RenewAck, PollContractCase::Wall).await;
+    let _ = check_actual_executor_poll_entries(Scenario::AckLag(22), PollContractCase::Wall).await;
+    let _ = check_actual_executor_poll_entries(Scenario::RenewAck, PollContractCase::Wall).await;
     for fault in [Scenario::WrongRenewalOwner, Scenario::WrongRenewalToken, Scenario::WriteError] {
-        check_actual_executor_poll_entries(fault, PollContractCase::Rejected).await;
+        let _ = check_actual_executor_poll_entries(fault, PollContractCase::Rejected).await;
     }
+}
+
+// The independent generator selects feasible cross-products of receipt and
+// clock classes; the actual observer, not the fixture, writes the result.
+#[expect(clippy::print_stdout, reason = "CI captures actual outbound class observations")]
+#[tokio::test(start_paused = true)]
+async fn independent_outbox_class_traces() {
+    let mut count = 0;
+    for line in include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/outbound-class-traces.jsonl"
+    ))
+    .lines()
+    {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        if row["domain"] != "outbox" {
+            continue;
+        }
+        let id = row["id"].as_str().unwrap();
+        let case = match row["inputs"][0].as_str().unwrap() {
+            "elapsed" => PollContractCase::Elapsed,
+            "wall" => PollContractCase::Wall,
+            "wall_equal" => PollContractCase::WallEqual,
+            "rejected" => PollContractCase::Rejected,
+            other => panic!("unknown clock class {other}"),
+        };
+        let fault = match row["inputs"][1].as_str().unwrap() {
+            "valid" => Scenario::AckLag(22),
+            "missing" => Scenario::RenewAck,
+            "wrong_owner" => Scenario::WrongRenewalOwner,
+            "wrong_token" => Scenario::WrongRenewalToken,
+            "store_error" => Scenario::WriteError,
+            other => panic!("unknown receipt class {other}"),
+        };
+        let observed = check_actual_executor_poll_entries(fault, case).await;
+        let observed = serde_json::to_value(observed).unwrap();
+        assert_eq!(observed, row["expected"], "{id}: independent checkpoint trace");
+        println!("CLASS_TRACE_RAW\toutbox\t{id}\t{}", serde_json::to_string(&observed).unwrap());
+        count += 1;
+    }
+    assert_eq!(count, 9);
 }

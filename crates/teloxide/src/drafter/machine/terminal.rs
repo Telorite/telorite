@@ -121,12 +121,14 @@ where
         let mut retry_not_before = None;
         let mut retry_count = 0;
         let mut cleanup_feedback = None;
-        let request_class = self
-            .backend
-            .as_ref()
-            .expect("backend exists for commit")
-            .first_request_class(DrafterOperation::SegmentCommit);
         let result = loop {
+            // A prior attempt can change the backend's first operation.
+            // Admission must describe this attempt, not the initial one.
+            let request_class = self
+                .backend
+                .as_ref()
+                .expect("backend exists for commit")
+                .first_request_class(DrafterOperation::SegmentCommit);
             let (permit, operation_deadline) = match wait_for_terminal_permit(
                 &self.limiter,
                 key,
@@ -180,6 +182,8 @@ where
             } else {
                 (Some(permit), None)
             };
+            let operation_request_timeout =
+                request_context.is_none().then_some(self.config.request_timeout);
             let primary_feedback =
                 request_context.as_mut().map(DrafterRequestContext::track_retry_feedback);
             if request_scheduling {
@@ -196,7 +200,7 @@ where
                 let backend = self.backend.as_mut().expect("backend exists for commit");
                 await_terminal_call(
                     Box::pin(backend.commit_segment_outcome(&final_payload)),
-                    (!request_scheduling).then_some(self.config.request_timeout),
+                    operation_request_timeout,
                     operation_deadline,
                     &mut reply,
                 )
@@ -494,12 +498,14 @@ where
         let mut retry_not_before = None;
         let mut retry_count = 0;
         let mut cleanup_feedback = None;
-        let request_class = self
-            .backend
-            .as_ref()
-            .expect("backend exists for finish")
-            .first_request_class(DrafterOperation::Final);
         let result = loop {
+            // A prior attempt can change the backend's first operation.
+            // Admission must describe this attempt, not the initial one.
+            let request_class = self
+                .backend
+                .as_ref()
+                .expect("backend exists for finish")
+                .first_request_class(DrafterOperation::Final);
             let (permit, operation_deadline) = match wait_for_terminal_permit(
                 &self.limiter,
                 key,
@@ -553,6 +559,8 @@ where
             } else {
                 (Some(permit), None)
             };
+            let operation_request_timeout =
+                request_context.is_none().then_some(self.config.request_timeout);
             let primary_feedback =
                 request_context.as_mut().map(DrafterRequestContext::track_retry_feedback);
             if request_scheduling {
@@ -569,7 +577,7 @@ where
                 let backend = self.backend.as_mut().expect("backend exists for finish");
                 await_terminal_call(
                     Box::pin(backend.finish_outcome(&final_payload)),
-                    (!request_scheduling).then_some(self.config.request_timeout),
+                    operation_request_timeout,
                     operation_deadline,
                     &mut reply,
                 )

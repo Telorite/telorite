@@ -1,0 +1,35 @@
+diff --git a/crates/teloxide/src/drafter/machine.rs b/crates/teloxide/src/drafter/machine.rs
+index f0e4ff4350c1225438471cce74c6a46004504d9f..8a1aea70b2a4cd99b631437559da1db327bab01b 100644
+--- a/crates/teloxide/src/drafter/machine.rs
++++ b/crates/teloxide/src/drafter/machine.rs
+@@ -931,7 +931,7 @@ where
+         };
+         // Capabilities are only a hint: a returned permit retains
+         // operation-level ownership, including its request timeout.
+-        let request_deadline = if request_context.is_some() {
++        let request_deadline = if request_scheduling {
+             None
+         } else {
+             let Some(deadline) =
+diff --git a/crates/teloxide/src/drafter/machine/terminal.rs b/crates/teloxide/src/drafter/machine/terminal.rs
+index e3a0b6669dff7588b0bf4930b28e3fe239782d60..6a80f36276e2f96e85f3602ab97152af3bcf5df1 100644
+--- a/crates/teloxide/src/drafter/machine/terminal.rs
++++ b/crates/teloxide/src/drafter/machine/terminal.rs
+@@ -183,7 +183,7 @@ where
+                 (Some(permit), None)
+             };
+             let operation_request_timeout =
+-                request_context.is_none().then_some(self.config.request_timeout);
++                (!request_scheduling).then_some(self.config.request_timeout);
+             let primary_feedback =
+                 request_context.as_mut().map(DrafterRequestContext::track_retry_feedback);
+             if request_scheduling {
+@@ -560,7 +560,7 @@ where
+                 (Some(permit), None)
+             };
+             let operation_request_timeout =
+-                request_context.is_none().then_some(self.config.request_timeout);
++                (!request_scheduling).then_some(self.config.request_timeout);
+             let primary_feedback =
+                 request_context.as_mut().map(DrafterRequestContext::track_retry_feedback);
+             if request_scheduling {

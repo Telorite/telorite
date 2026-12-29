@@ -667,6 +667,8 @@ async fn rich_outbound_retry_after_then_timeout() {
 // Native draft preview acknowledges a *temporary* object with true. It must
 // not be confused with the permanent Message returned by sendRichMessage.
 async fn native_rich_commit_boundary<L: telorite::drafter::DrafterRateLimiter>(limiter: L) {
+    fn require_clone<T: Clone>(_: &T) {}
+
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let journal = Arc::new(Mutex::new(Vec::<(String, String, String, String, String)>::new()));
@@ -709,6 +711,11 @@ async fn native_rich_commit_boundary<L: telorite::drafter::DrafterRateLimiter>(l
         Drafter::snapshots(NativeRichBackend::new(bot, UserId(7)).unwrap(), limiter, config)
             .unwrap();
     let initial = owner.generation().unwrap();
+    let first = owner.handle();
+    require_clone(&first);
+    let second = first.clone();
+    assert_eq!(first.generation(), Some(initial));
+    assert_eq!(second.generation(), Some(initial));
     sink.push(InputRichMessage::html("A")).unwrap();
     timeout(Duration::from_secs(3), owner.flush()).await.unwrap().unwrap();
     assert_eq!(journal.lock().unwrap().len(), 1, "preview must not create permanent receipt");
@@ -719,6 +726,8 @@ async fn native_rich_commit_boundary<L: telorite::drafter::DrafterRateLimiter>(l
     check_output(output, true);
     let rotated = owner.generation().unwrap();
     assert_ne!(initial.draft_id, rotated.draft_id);
+    assert_eq!(first.generation(), Some(rotated));
+    assert_eq!(second.generation(), Some(rotated));
     sink.push(InputRichMessage::html("C")).unwrap();
     timeout(Duration::from_secs(3), owner.flush()).await.unwrap().unwrap();
     let output = timeout(Duration::from_secs(3), owner.finish(InputRichMessage::html("D")))
@@ -728,6 +737,8 @@ async fn native_rich_commit_boundary<L: telorite::drafter::DrafterRateLimiter>(l
     assert_eq!(output.chat.id, ChatId(7));
     assert_eq!(output.id, MessageId(8));
     assert_eq!(output.text(), None);
+    assert_eq!(first.generation(), None);
+    assert_eq!(second.generation(), None);
     assert_eq!(
         serde_json::to_value(output).unwrap()["rich_message"]["blocks"][0],
         json!({"type":"paragraph","text":"D"})

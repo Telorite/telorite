@@ -81,5 +81,7 @@ done
 LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true DrafterRefreshCleanupWitnesses.lean
 test "$(grep -c '^example :' DrafterRefreshCleanupWitnesses.lean)" = 54
 echo "PASS: independent drafter refresh and cleanup-stage 54 literal witnesses"
+# Independent composed Drafter model-only coverage; no runtime classes admitted.
+LEAN="${LEAN:-lean}" bash "$repo/scripts/check_drafter_composed_model.sh"
 cd "$source"
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_extract

@@ -358,6 +358,7 @@ jobs:
 
           suites = {
               "crates/teloxide/tests/review_drafter_followup.rs": "",
+              "crates/teloxide/tests/review_native_generation.rs": "",
               "crates/teloxide/tests/review_drafter_cleanup_admission.rs": "",
               "crates/teloxide/tests/review_drafter_primary_feedback.rs": "",
               "crates/teloxide/tests/drafter_state_oracle.rs": "",
@@ -465,6 +466,8 @@ jobs:
 
       - name: Model-generated asynchronous trace inventory
         shell: bash
+        env:
+          CLASS_TEST_LANE: ${{ matrix.rust }}
         run: |
           set -euo pipefail
           report=$(mktemp)
@@ -476,6 +479,31 @@ jobs:
           python3 scripts/check_async_protocol_contract.py --runtime "$report"
           python3 scripts/check_drafter_abort_contract.py --self-test
           python3 scripts/check_drafter_abort_contract.py --runtime "$report"
+          # Reuse the same actual independent_* log; no extra Cargo build or test run.
+          python3 -B verification/cleanroom/generate_scheduler_accounting_traces.py \
+            --out crates/teloxide-core/tests/fixtures/scheduler-accounting-traces.jsonl --check
+          python3 -B verification/cleanroom/verify_scheduler_accounting_trace.py --self-test
+          python3 -B verification/cleanroom/verify_scheduler_accounting_trace.py \
+            --fixture crates/teloxide-core/tests/fixtures/scheduler-accounting-traces.jsonl --report "$report"
+          python3 -B verification/cleanroom/generate_outbox_lifecycle_traces_v2.py \
+            --out crates/teloxide-core/tests/fixtures/outbox-lifecycle-traces-v2.jsonl --check
+          python3 -B verification/cleanroom/verify_outbox_lifecycle_trace.py --self-test
+          python3 -B verification/cleanroom/verify_outbox_lifecycle_trace.py \
+            --fixture crates/teloxide-core/tests/fixtures/outbox-lifecycle-traces-v2.jsonl --report "$report"
+          python3 -B verification/cleanroom/class-coverage/check_class_coverage.py --self-test
+          python3 -B verification/cleanroom/class-coverage/check_class_mutation_links.py --self-test
+          python3 -B verification/cleanroom/class-coverage/check_composed_class_ci.py --self-test
+          python3 -B verification/cleanroom/class-coverage/check_composed_class_ci.py \
+            --root "$GITHUB_WORKSPACE" --report "$report" --ci \
+            --evidence-dir "$RUNNER_TEMP/composed-class-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${CLASS_TEST_LANE}"
+
+      - name: Archive composed class runtime observations
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: composed-class-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.rust }}
+          path: ${{ runner.temp }}/composed-class-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.rust }}/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Native Storage V2 conformance
         if: ${{ matrix.rust == 'stable' }}

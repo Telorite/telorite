@@ -1,0 +1,13 @@
+diff --git a/crates/teloxide/src/drafter/machine.rs b/crates/teloxide/src/drafter/machine.rs
+index f0e4ff4350c1225438471cce74c6a46004504d9f..324acb693117c460fdee6e2a5a9e52081f220247 100644
+--- a/crates/teloxide/src/drafter/machine.rs
++++ b/crates/teloxide/src/drafter/machine.rs
+@@ -273,7 +273,7 @@ where
+         Err(permit) => {
+             // Context-only cleanup never reached the backend. The returned
+             // lease proves that no request was started; refund explicitly.
+-            complete_permit(limiter, permit, DrafterPermitCompletion::NoRequest).await;
++            drop(permit);
+             Err(DrafterAcquireError::InvalidConfiguration)
+         }
+     }

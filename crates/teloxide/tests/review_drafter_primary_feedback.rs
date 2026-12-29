@@ -13,19 +13,23 @@ use telorite::{
         DeliveryCertainty, DraftCommitError, DraftConfig, DraftFinishError, DraftFlushError,
         Drafter, DrafterAcquireError, DrafterBackend, DrafterCapabilities, DrafterErrorClass,
         DrafterErrorDisposition, DrafterMetricsCollector, DrafterMode, DrafterOperation,
-        DrafterOutboundLimiter, DrafterPermit, DrafterPriority, DrafterRateLimitKey,
-        DrafterRateLimitScope, DrafterRateLimiter, DrafterRequestClass, DrafterRequestContext,
-        DrafterRequestError, InProcessRateLimiter, PreviewAck,
+        DrafterOutboundLimiter, DrafterPermit, DrafterPermitCompletion, DrafterPriority,
+        DrafterRateLimitKey, DrafterRateLimitScope, DrafterRateLimiter, DrafterRequestClass,
+        DrafterRequestContext, DrafterRequestError, InProcessRateLimiter, PreviewAck,
     },
     outbound::{
-        class, AgingPolicy, OutboundChatKey, OutboundClass, OutboundCompletion, OutboundEvent,
-        OutboundEventKind, OutboundLimits, OutboundMetadata, OutboundObserver, OutboundPriority,
-        OutboundQueue, OutboundScope, OutboundSettings,
+        class, AgingPolicy, OutboundChatKey, OutboundClass, OutboundClassLimits,
+        OutboundClassWindowLimit, OutboundCompletion, OutboundLimits, OutboundMetadata,
+        OutboundPriority, OutboundQueue, OutboundScope, OutboundSettings,
     },
     types::Seconds,
     RequestError,
 };
 use tokio::time::{timeout, Instant};
+
+#[path = "support/outbound_completion_journal.rs"]
+mod outbound_completion_journal;
+use outbound_completion_journal::{completions, CompletionObserver};
 
 const DELAY: Duration = Duration::from_secs(1);
 
@@ -196,14 +200,6 @@ impl DrafterRateLimiter for SyntheticLimiter {
     }
 }
 
-struct CompletionObserver(tokio::sync::mpsc::UnboundedSender<OutboundEvent>);
-
-impl OutboundObserver for CompletionObserver {
-    fn observe(&self, event: OutboundEvent) {
-        let _ = self.0.send(event);
-    }
-}
-
 fn queue() -> OutboundQueue {
     OutboundQueue::new_spawn(OutboundSettings {
         limits: OutboundLimits { global: Vec::new(), chat: Vec::new() },
@@ -211,27 +207,6 @@ fn queue() -> OutboundQueue {
         aging: AgingPolicy { quantum: Duration::from_secs(1), max_boost: u8::MAX },
     })
     .unwrap()
-}
-
-// Actor acknowledgement is not observer callback delivery. Close the observer
-// channel through the actor, confirm liveness, drain through EOF.
-async fn completions(
-    queue: &OutboundQueue,
-    mut events: tokio::sync::mpsc::UnboundedReceiver<OutboundEvent>,
-) -> Vec<OutboundCompletion> {
-    timeout(Duration::from_secs(3), async {
-        queue.handle().clear_observer();
-        assert!(queue.handle().snapshot().await.is_some());
-        let mut outcomes = Vec::new();
-        while let Some(event) = events.recv().await {
-            if let OutboundEventKind::Completed { outcome } = event.kind {
-                outcomes.push(outcome);
-            }
-        }
-        outcomes
-    })
-    .await
-    .expect("observer drain")
 }
 
 async fn primary_case(
@@ -331,7 +306,7 @@ async fn primary_retry_feedback_ownership_matrix() {
                 LimiterProfile::QueueOwnedHintFalse,
                 LimiterProfile::QueueNonOwning,
             ] {
-                let (sender, events) = tokio::sync::mpsc::unbounded_channel();
+                let (sender, events) = std::sync::mpsc::channel();
                 let queue = queue().with_observer(Arc::new(CompletionObserver(sender)));
                 let _ = queue.handle().snapshot().await.unwrap();
                 let (direct, calls, requests) = timeout(
@@ -393,7 +368,7 @@ async fn primary_retry_feedback_ownership_matrix() {
 async fn primary_retry_budget_keeps_attempt_feedback_distinct() {
     for path in [Path::Preview, Path::Commit, Path::Finish] {
         for limiter in [LimiterProfile::QueueOwned, LimiterProfile::QueueNonOwning] {
-            let (sender, events) = tokio::sync::mpsc::unbounded_channel();
+            let (sender, events) = std::sync::mpsc::channel();
             let queue = queue().with_observer(Arc::new(CompletionObserver(sender)));
             let _ = queue.handle().snapshot().await.unwrap();
             let (direct, calls, requests) = timeout(
@@ -769,7 +744,7 @@ fn refresh_prefix(path: Path) -> (Vec<AttemptPlan>, Vec<bool>, Vec<OutboundCompl
 async fn primary_feedback_mixed_permit_context_owns_second_request() {
     for path in [Path::Preview, Path::Refresh, Path::Commit, Path::Finish] {
         for first_owned in [false, true] {
-            let (sender, events) = tokio::sync::mpsc::unbounded_channel();
+            let (sender, events) = std::sync::mpsc::channel();
             let queue = queue().with_observer(Arc::new(CompletionObserver(sender)));
             let _ = queue.handle().snapshot().await.unwrap();
             let (mut plans, mut owned, mut expected) = refresh_prefix(path);
@@ -795,7 +770,7 @@ async fn primary_feedback_mixed_permit_context_owns_second_request() {
 async fn primary_feedback_heterogeneous_attempts_isolate_receipts() {
     for path in [Path::Preview, Path::Refresh, Path::Commit, Path::Finish] {
         for first_owned in [false, true] {
-            let (sender, events) = tokio::sync::mpsc::unbounded_channel();
+            let (sender, events) = std::sync::mpsc::channel();
             let queue = queue().with_observer(Arc::new(CompletionObserver(sender)));
             let _ = queue.handle().snapshot().await.unwrap();
             let (mut plans, mut owned, mut expected) = refresh_prefix(path);
@@ -831,7 +806,7 @@ async fn primary_feedback_mismatched_classification_is_not_consumed() {
             (DrafterRateLimitScope::Chat(telorite::types::ChatId(7)), DELAY),
             (DrafterRateLimitScope::Global, Duration::from_secs(2)),
         ] {
-            let (sender, events) = tokio::sync::mpsc::unbounded_channel();
+            let (sender, events) = std::sync::mpsc::channel();
             let queue = queue().with_observer(Arc::new(CompletionObserver(sender)));
             let _ = queue.handle().snapshot().await.unwrap();
             let (mut plans, mut owned, mut expected) = refresh_prefix(path);
@@ -896,5 +871,492 @@ async fn refresh_feedback_preserves_observed_mock_deadline() {
         let permit = timeout(Duration::from_millis(5), grant).await.unwrap().unwrap();
         assert_eq!(Instant::now(), deadline);
         permit.complete_and_await(OutboundCompletion::NoRequest).await;
+    }
+}
+
+// Share the real outbound permit machinery and existing completion observer.
+// A scheduler-capable wrapper can decline this particular context transfer.
+#[derive(Clone)]
+struct TransferProbeLimiter {
+    base: DrafterOutboundLimiter,
+    refuse_transfer: bool,
+    transfers: Arc<Mutex<Vec<bool>>>,
+    acquisitions: Arc<Mutex<Vec<DrafterRequestClass>>>,
+    feedback: Arc<AtomicUsize>,
+}
+
+impl TransferProbeLimiter {
+    fn new(queue: OutboundQueue, refuse_transfer: bool) -> Self {
+        Self {
+            base: DrafterOutboundLimiter::new(queue),
+            refuse_transfer,
+            transfers: Arc::new(Mutex::new(Vec::new())),
+            acquisitions: Arc::new(Mutex::new(Vec::new())),
+            feedback: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+}
+
+impl DrafterRateLimiter for TransferProbeLimiter {
+    async fn acquire(
+        &self,
+        key: DrafterRateLimitKey,
+        priority: DrafterPriority,
+        class: DrafterRequestClass,
+    ) -> Result<DrafterPermit, DrafterAcquireError> {
+        self.acquisitions.lock().unwrap().push(class);
+        self.base.acquire(key, priority, class).await
+    }
+
+    fn penalize(&self, scope: DrafterRateLimitScope, delay: Duration) {
+        self.feedback.fetch_add(1, Ordering::SeqCst);
+        self.base.penalize(scope, delay);
+    }
+
+    fn uses_request_scheduler(&self) -> bool {
+        true
+    }
+
+    fn request_context(
+        &self,
+        permit: DrafterPermit,
+        key: DrafterRateLimitKey,
+        priority: DrafterPriority,
+    ) -> Result<DrafterRequestContext, DrafterPermit> {
+        self.transfers.lock().unwrap().push(!self.refuse_transfer);
+        if self.refuse_transfer {
+            Err(permit)
+        } else {
+            self.base.request_context(permit, key, priority)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TransferMode {
+    Legacy,
+    GrantedContext,
+    ReturnedPermit,
+}
+
+struct PendingRequestDrop {
+    at: Arc<Mutex<Vec<Instant>>>,
+}
+
+impl Drop for PendingRequestDrop {
+    fn drop(&mut self) {
+        self.at.lock().unwrap().push(Instant::now());
+    }
+}
+
+struct DeadlineBackend {
+    mode: TransferMode,
+    context: Option<DrafterRequestContext>,
+    entered: Arc<Mutex<Vec<(Instant, bool)>>>,
+    request_started: Arc<Mutex<Vec<Instant>>>,
+    dropped: Arc<Mutex<Vec<Instant>>>,
+}
+
+impl DeadlineBackend {
+    async fn operation(&mut self) -> Result<(), DrafterRequestError> {
+        self.entered.lock().unwrap().push((Instant::now(), self.context.is_some()));
+        let requests = self.request_started.clone();
+        let dropped = self.dropped.clone();
+        let pending_request = move || async move {
+            requests.lock().unwrap().push(Instant::now());
+            let _guard = PendingRequestDrop { at: dropped };
+            std::future::pending::<Result<(), RequestError>>().await
+        };
+        if let Some(mut context) = self.context.take() {
+            context.execute(DrafterRequestClass::Send, pending_request).await
+        } else {
+            pending_request().await.map_err(DrafterRequestError::Inner)
+        }
+    }
+}
+
+impl DrafterBackend for DeadlineBackend {
+    type Preview = String;
+    type Final = String;
+    type SegmentOutput = String;
+    type Output = String;
+    type Error = DrafterRequestError;
+
+    fn capabilities(&self) -> DrafterCapabilities {
+        DrafterCapabilities {
+            mode: DrafterMode::EditInPlace,
+            expires_without_refresh: false,
+            supports_draft_thinking: false,
+            supports_rich_preview: false,
+        }
+    }
+
+    fn supports_request_scheduler(&self) -> bool {
+        self.mode != TransferMode::Legacy
+    }
+
+    fn first_request_class(&self, _: DrafterOperation) -> DrafterRequestClass {
+        DrafterRequestClass::Send
+    }
+
+    fn set_request_context(&mut self, context: Option<DrafterRequestContext>) {
+        self.context = context;
+    }
+
+    async fn update(&mut self, _: String) -> Result<PreviewAck, Self::Error> {
+        self.operation().await.map(|_| PreviewAck)
+    }
+
+    async fn commit_segment(&mut self, payload: &String) -> Result<String, Self::Error> {
+        self.operation().await.map(|_| payload.clone())
+    }
+
+    async fn finish(&mut self, payload: &String) -> Result<String, Self::Error> {
+        self.operation().await.map(|_| payload.clone())
+    }
+
+    async fn abort(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn is_request_timeout(&self, error: &Self::Error) -> bool {
+        matches!(error, DrafterRequestError::Timeout)
+    }
+
+    fn classify_error(&self, _: DrafterOperation, _: &Self::Error) -> DrafterErrorDisposition {
+        panic!("request timeout must not be reclassified as a backend rejection")
+    }
+}
+
+async fn deadline_case(path: Path, mode: TransferMode) {
+    let (sender, events) = std::sync::mpsc::channel();
+    let queue = queue().with_observer(Arc::new(CompletionObserver(sender)));
+    assert!(queue.handle().snapshot().await.is_some());
+    let limiter = TransferProbeLimiter::new(queue.clone(), mode == TransferMode::ReturnedPermit);
+    let entered = Arc::new(Mutex::new(Vec::new()));
+    let request_started = Arc::new(Mutex::new(Vec::new()));
+    let dropped = Arc::new(Mutex::new(Vec::new()));
+    let metrics = Arc::new(DrafterMetricsCollector::default());
+    let (owner, sink) = Drafter::snapshots_with_observer(
+        DeadlineBackend {
+            mode,
+            context: None,
+            entered: entered.clone(),
+            request_started: request_started.clone(),
+            dropped: dropped.clone(),
+        },
+        limiter.clone(),
+        DraftConfig {
+            coalesce_window: Duration::from_millis(1),
+            min_update_interval: Duration::from_millis(1),
+            request_timeout: Duration::from_millis(40),
+            terminal_timeout: Duration::from_millis(500),
+            terminal_retry_budget: 0,
+            max_consecutive_preview_failures: Some(1),
+            ..DraftConfig::default()
+        },
+        metrics.clone(),
+    )
+    .unwrap();
+    let mut owner = Some(owner);
+    match path {
+        Path::Preview => {
+            sink.update("synthetic".to_owned()).unwrap();
+            let result = timeout(Duration::from_millis(100), owner.as_ref().unwrap().flush())
+                .await
+                .expect("fallback preview must finish within per-request deadline");
+            assert!(matches!(result, Err(DraftFlushError::PreviewDisabled)));
+        }
+        Path::Commit => {
+            let result = timeout(
+                Duration::from_millis(700),
+                owner.as_mut().unwrap().commit_segment("synthetic".to_owned()),
+            )
+            .await
+            .unwrap();
+            assert!(
+                matches!(
+                    result,
+                    Err(DraftCommitError::RequestTimeout { delivery: DeliveryCertainty::Unknown })
+                ),
+                "returned or transferred commit must preserve per-request timeout, not enclosing \
+                 deadline"
+            );
+        }
+        Path::Finish => {
+            let result = timeout(
+                Duration::from_millis(700),
+                owner.take().unwrap().finish("synthetic".to_owned()),
+            )
+            .await
+            .unwrap();
+            assert!(
+                matches!(
+                    result,
+                    Err(DraftFinishError::RequestTimeout { delivery: DeliveryCertainty::Unknown })
+                ),
+                "returned or transferred finish must preserve per-request timeout, not enclosing \
+                 deadline"
+            );
+        }
+        Path::Refresh => unreachable!("separate refresh contract"),
+    }
+    let entries = entered.lock().unwrap().clone();
+    let starts = request_started.lock().unwrap().clone();
+    let drops = dropped.lock().unwrap().clone();
+    assert_eq!(
+        (entries.len(), starts.len(), drops.len()),
+        (1, 1, 1),
+        "one actual request and one cancellation"
+    );
+    assert_eq!(entries[0].1, mode == TransferMode::GrantedContext);
+    assert!(entries[0].0 <= starts[0]);
+    assert!(
+        (Duration::from_millis(40)..=Duration::from_millis(41))
+            .contains(&drops[0].duration_since(starts[0])),
+        "actual request cancellation must match per-request timeout"
+    );
+    assert_eq!(
+        *limiter.transfers.lock().unwrap(),
+        match mode {
+            TransferMode::Legacy => vec![],
+            TransferMode::GrantedContext => vec![true],
+            TransferMode::ReturnedPermit => vec![false],
+        }
+    );
+    assert_eq!(limiter.acquisitions.lock().unwrap().as_slice(), &[DrafterRequestClass::Send]);
+    let observed = metrics.error_snapshot();
+    // Metrics count actual classified notifications: one PreviewTimeout,
+    // or BackendTimeout followed by the terminal error notification.
+    assert_eq!(observed.unknown_delivery_errors, if path == Path::Preview { 1 } else { 2 });
+    assert_eq!(observed.not_attempted_errors, 0);
+    if let Some(owner) = owner {
+        drop(owner);
+    }
+    assert_eq!(completions(&queue, events).await, vec![OutboundCompletion::Failed]);
+    let snapshot = queue.handle().snapshot().await.unwrap();
+    assert_eq!((snapshot.pending, snapshot.in_flight), (0, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn primary_context_transfer_outcome_preserves_preview_request_deadline() {
+    // ReturnedPermit first makes the real old-red path clear.
+    for mode in [TransferMode::ReturnedPermit, TransferMode::GrantedContext, TransferMode::Legacy] {
+        deadline_case(Path::Preview, mode).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn primary_context_transfer_outcome_preserves_commit_request_deadline() {
+    for mode in [TransferMode::ReturnedPermit, TransferMode::GrantedContext, TransferMode::Legacy] {
+        deadline_case(Path::Commit, mode).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn primary_context_transfer_outcome_preserves_finish_request_deadline() {
+    for mode in [TransferMode::ReturnedPermit, TransferMode::GrantedContext, TransferMode::Legacy] {
+        deadline_case(Path::Finish, mode).await;
+    }
+}
+
+// First request class is a stateful public backend property. A rejected
+// attempt may change the next attempt's first operation; no network calls.
+struct RetryClassBackend {
+    classes: [DrafterRequestClass; 2],
+    attempt: usize,
+    context: Option<DrafterRequestContext>,
+    requested: Arc<Mutex<Vec<(DrafterRequestClass, Instant)>>>,
+}
+
+impl RetryClassBackend {
+    async fn operation(&mut self) -> Result<(), DrafterRequestError> {
+        let attempt = self.attempt;
+        let class = self.classes[attempt];
+        self.attempt += 1;
+        let mut context = self.context.take().expect("typed terminal context");
+        let requested = self.requested.clone();
+        context
+            .execute(class, move || async move {
+                requested.lock().unwrap().push((class, Instant::now()));
+                if attempt == 0 {
+                    Err(RequestError::RetryAfter(Seconds::from_seconds(1)))
+                } else {
+                    Ok(())
+                }
+            })
+            .await
+    }
+}
+
+impl DrafterBackend for RetryClassBackend {
+    type Preview = String;
+    type Final = String;
+    type SegmentOutput = String;
+    type Output = String;
+    type Error = DrafterRequestError;
+
+    fn capabilities(&self) -> DrafterCapabilities {
+        DrafterCapabilities {
+            mode: DrafterMode::EditInPlace,
+            expires_without_refresh: false,
+            supports_draft_thinking: false,
+            supports_rich_preview: false,
+        }
+    }
+
+    fn supports_request_scheduler(&self) -> bool {
+        true
+    }
+
+    fn first_request_class(&self, _: DrafterOperation) -> DrafterRequestClass {
+        self.classes[self.attempt.min(1)]
+    }
+
+    fn set_request_context(&mut self, context: Option<DrafterRequestContext>) {
+        self.context = context;
+    }
+
+    async fn update(&mut self, _: String) -> Result<PreviewAck, Self::Error> {
+        panic!("terminal-only retry test must not start a preview")
+    }
+
+    async fn commit_segment(&mut self, payload: &String) -> Result<String, Self::Error> {
+        self.operation().await.map(|_| payload.clone())
+    }
+
+    async fn finish(&mut self, payload: &String) -> Result<String, Self::Error> {
+        self.operation().await.map(|_| payload.clone())
+    }
+
+    async fn abort(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn classify_error(&self, _: DrafterOperation, error: &Self::Error) -> DrafterErrorDisposition {
+        assert!(matches!(error, DrafterRequestError::Inner(RequestError::RetryAfter(_))));
+        DrafterErrorDisposition {
+            class: DrafterErrorClass::RetryAfter {
+                delay: DELAY,
+                scope: DrafterRateLimitScope::Global,
+            },
+            delivery: DeliveryCertainty::Rejected,
+        }
+    }
+}
+
+async fn retry_class_case(path: Path, classes: [DrafterRequestClass; 2]) {
+    let (sender, events) = std::sync::mpsc::channel();
+    let queue = queue().with_observer(Arc::new(CompletionObserver(sender)));
+    let class_capacity = |candidate| {
+        if classes[0] == classes[1] && classes[0] == candidate {
+            2
+        } else {
+            1
+        }
+    };
+    queue
+        .handle()
+        .set_class_limits(OutboundClassLimits {
+            global: vec![
+                OutboundClassWindowLimit::new(
+                    OutboundClass::new(class::MESSAGE_SEND),
+                    class_capacity(DrafterRequestClass::Send),
+                    Duration::from_secs(60),
+                ),
+                OutboundClassWindowLimit::new(
+                    OutboundClass::new(class::MESSAGE_MUTATION),
+                    class_capacity(DrafterRequestClass::Mutation),
+                    Duration::from_secs(60),
+                ),
+            ],
+            chat: Vec::new(),
+        })
+        .await
+        .unwrap();
+    let limiter = TransferProbeLimiter::new(queue.clone(), false);
+    let requested = Arc::new(Mutex::new(Vec::new()));
+    let (owner, _sink) = Drafter::snapshots(
+        RetryClassBackend { classes, attempt: 0, context: None, requested: requested.clone() },
+        limiter.clone(),
+        DraftConfig {
+            request_timeout: Duration::from_millis(40),
+            terminal_timeout: Duration::from_secs(5),
+            terminal_retry_budget: 1,
+            ..DraftConfig::default()
+        },
+    )
+    .unwrap();
+    let result = match path {
+        Path::Commit => {
+            let mut owner = owner;
+            let result =
+                timeout(Duration::from_secs(6), owner.commit_segment("synthetic".to_owned()))
+                    .await
+                    .unwrap();
+            let ok = matches!(result, Ok(ref payload) if payload == "synthetic");
+            drop(owner);
+            ok
+        }
+        Path::Finish => {
+            let result = timeout(Duration::from_secs(6), owner.finish("synthetic".to_owned()))
+                .await
+                .unwrap();
+            matches!(result, Ok(ref payload) if payload == "synthetic")
+        }
+        _ => unreachable!("terminal-only"),
+    };
+    // Observe actual classifications on each acquisition, not inferred
+    // from backend success. This remains diagnostic on old deadline failure.
+    assert_eq!(
+        limiter.acquisitions.lock().unwrap().as_slice(),
+        &classes,
+        "terminal retry admission class must match current backend first request"
+    );
+    assert!(result, "terminal retry must succeed within correct class windows");
+    let requests = requested.lock().unwrap().clone();
+    assert_eq!(requests.iter().map(|(class, _)| *class).collect::<Vec<_>>(), classes);
+    let gap = requests[1].1.duration_since(requests[0].1);
+    assert!((DELAY..=DELAY + Duration::from_millis(2)).contains(&gap));
+    assert_eq!(*limiter.transfers.lock().unwrap(), vec![true, true]);
+    assert_eq!(limiter.feedback.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        completions(&queue, events).await,
+        vec![retry_completion(), OutboundCompletion::Success]
+    );
+    // Budget is a separate observable: each used class is exhausted
+    // in the actual 60s window, untouched alternative remains available.
+    for class in [DrafterRequestClass::Send, DrafterRequestClass::Mutation] {
+        let result = timeout(
+            Duration::from_millis(10),
+            limiter.base.acquire(
+                DrafterRateLimitKey { chat_id: telorite::types::ChatId(0) },
+                DrafterPriority::ChangedPreview,
+                class,
+            ),
+        )
+        .await;
+        if classes.contains(&class) {
+            assert!(result.is_err(), "spent class unexpectedly remained available");
+        } else {
+            let permit = result.expect("unspent class must stay available").unwrap();
+            permit.complete(DrafterPermitCompletion::NoRequest).await;
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn commit_retry_reclassifies_first_request_and_uses_matching_class_windows() {
+    use DrafterRequestClass::{Mutation, Send};
+    for classes in [[Mutation, Send], [Send, Mutation], [Mutation, Mutation], [Send, Send]] {
+        retry_class_case(Path::Commit, classes).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn finish_retry_reclassifies_first_request_and_uses_matching_class_windows() {
+    use DrafterRequestClass::{Mutation, Send};
+    for classes in [[Mutation, Send], [Send, Mutation], [Mutation, Mutation], [Send, Send]] {
+        retry_class_case(Path::Finish, classes).await;
     }
 }

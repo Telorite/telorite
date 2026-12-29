@@ -1478,6 +1478,7 @@ impl OutboxStore for InMemoryOutboxStore {
 #[cfg(test)]
 mod tests {
     mod lease_progress;
+    mod lifecycle_classes;
 
     use super::*;
     use crate::outbound::{

@@ -821,6 +821,177 @@
           "failure_line": null
         }
       ]
+    },
+    {
+      "id": "O07-terminal-invalid-renewal-observation",
+      "cell": "O07",
+      "patch_sha256": "a8a6ed759bda5d9854132dab4f48647d13fb571d36ae1fee7c5a35f08744c415",
+      "paths": [
+        "crates/teloxide-core/src/outbound/outbox.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "terminal_observation_preserves_definite_reply_after_either_renewal_error",
+          "name": "outbound::outbox::tests::lease_progress::terminal_observation_preserves_definite_reply_after_either_renewal_error",
+          "mutant": "FAILED",
+          "failure_line": "15 incorrect terminal observations: [(true, Complete, BeforeCutoff, false, false), (true, Complete, AtCutoff, false, false), (true, Complete, AfterCutoff, true, false), (true, Complete, Rejected, false, false), (true, Complete, Missing, true, false), (true, Fail, BeforeCutoff, false, false), (true, Fail, AtCutoff, false, false), (true, Fail, AfterCutoff, true, false), (true, Fail, Rejected, false, false), (true, Fail, Missing, true, false), (true, Reschedule, BeforeCutoff, false, false), (true, Reschedule, AtCutoff, false, false), (true, Reschedule, AfterCutoff, true, false), (true, Reschedule, Rejected, false, false), (true, Reschedule, Missing, true, false)]"
+        }
+      ]
+    },
+    {
+      "id": "D01-delivery-revision-scope",
+      "cell": "D01",
+      "patch_sha256": "c6080f48dff9a248d62eb954e5095abfe2fe032d18010213692e93c2350ef67b",
+      "paths": [
+        "crates/teloxide/src/drafter/source.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "telorite",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "snapshot_future_or_retired_high_revision_cannot_clear_dirty",
+          "name": "drafter::source::tests::snapshot_future_or_retired_high_revision_cannot_clear_dirty",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: future revision must not clear current dirty preview"
+        },
+        {
+          "id": "accumulator_future_or_retired_high_revision_cannot_clear_dirty",
+          "name": "drafter::source::tests::accumulator_future_or_retired_high_revision_cannot_clear_dirty",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: future revision must not clear current dirty preview"
+        }
+      ]
+    },
+    {
+      "id": "D03-pending-refresh-priority",
+      "cell": "D03",
+      "patch_sha256": "b4f7f6c7c37c4c3e4b8211d230895e1b6e767b60486950a848be2f8dacae82d9",
+      "paths": [
+        "crates/teloxide/src/drafter/machine.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "telorite",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "plain_update_during_refresh_wait_reclassifies_when_coalesced_due",
+          "name": "drafter::machine::tests::plain_update_during_refresh_wait_reclassifies_when_coalesced_due",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: independently due plain update must not inherit refresh admission priority"
+        },
+        {
+          "id": "plain_update_during_refresh_wait_keeps_refresh_before_coalescing",
+          "name": "drafter::machine::tests::plain_update_during_refresh_wait_keeps_refresh_before_coalescing",
+          "mutant": "ok",
+          "failure_line": null
+        }
+      ]
+    },
+    {
+      "id": "D03-refresh-start-observation",
+      "cell": "D03",
+      "patch_sha256": "04e4663f5ef50a217deaaaa975f1b9b05e106f78d990dd3731bf6695294bdd46",
+      "paths": [
+        "crates/teloxide/src/drafter/machine.rs"
+      ],
+      "affected_packages": [
+        "telorite"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite",
+      "target": "telorite",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "abandoned_refresh_admission_does_not_count_request",
+          "name": "drafter::machine::tests::abandoned_refresh_admission_does_not_count_request",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: abandoned maintenance admission must not count refresh request"
+        },
+        {
+          "id": "refresh_event_uses_actual_snapshot_before_coalescing",
+          "name": "drafter::machine::tests::refresh_event_uses_actual_snapshot_before_coalescing",
+          "mutant": "FAILED",
+          "failure_line": "assertion `left == right` failed: Refresh event must identify actual maintenance snapshot rather than prior admission target"
+        }
+      ]
+    },
+    {
+      "id": "S09-observer-start-failure-install",
+      "cell": "S09",
+      "patch_sha256": "46ce57f1c3dda1564ef86f95dc73863d512ac82ae7dd1f1e5b7bfde59e152517",
+      "paths": [
+        "crates/teloxide-core/src/outbound/actor.rs"
+      ],
+      "affected_packages": [
+        "telorite-core"
+      ],
+      "toolchain": "1.100.1",
+      "package": "telorite-core",
+      "target": "teloxide_core",
+      "kind": "lib",
+      "default_features": true,
+      "features": [
+        "full"
+      ],
+      "observers": [
+        {
+          "id": "observer_start_failure_preserves_working_sink_and_allows_reinstall",
+          "name": "outbound::actor::tests::observer_start_failure_preserves_working_sink_and_allows_reinstall",
+          "mutant": "FAILED",
+          "failure_line": "failed first install must remain unset"
+        },
+        {
+          "id": "latest_wins_ingress_refusal_does_not_supersede_accepted_slot",
+          "name": "outbound::actor::tests::latest_wins_ingress_refusal_does_not_supersede_accepted_slot",
+          "mutant": "ok",
+          "failure_line": null
+        },
+        {
+          "id": "positive_poll_interval_empty_worker_stops_at_shutdown_boundary",
+          "name": "outbound::outbox::tests::lease_progress::positive_poll_interval_empty_worker_stops_at_shutdown_boundary",
+          "mutant": "ok",
+          "failure_line": null
+        },
+        {
+          "id": "scheduled_send_ref_snapshot_clone_is_distinct_from_deferred_inner_call",
+          "name": "outbound::adaptor::tests::scheduled_send_ref_snapshot_clone_is_distinct_from_deferred_inner_call",
+          "mutant": "ok",
+          "failure_line": null
+        }
+      ]
     }
   ]
 }

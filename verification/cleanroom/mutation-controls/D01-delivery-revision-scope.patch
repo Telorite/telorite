@@ -1,0 +1,22 @@
+diff --git a/crates/teloxide/src/drafter/source.rs b/crates/teloxide/src/drafter/source.rs
+index e1f597807319ff51da420dcb5d415447bd354da2..bc4c7c85216dfce504c98e9e4c1271eb5b60a7f5 100644
+--- a/crates/teloxide/src/drafter/source.rs
++++ b/crates/teloxide/src/drafter/source.rs
+@@ -205,7 +205,7 @@ impl<P: Clone + Send + 'static> PreviewSource for ReplacePreview<P> {
+ 
+     fn mark_delivered(&self, revision: DraftRevision) {
+         let mut state = self.lock();
+-        if state.gate != SourceGate::Failed && state.revision == revision {
++        if state.gate != SourceGate::Failed && state.revision <= revision {
+             state.dirty_since = None;
+         }
+     }
+@@ -347,7 +347,7 @@ impl<A: DraftAccumulator> PreviewSource for AccumulatorSource<A> {
+ 
+     fn mark_delivered(&self, revision: DraftRevision) {
+         let mut state = self.lock();
+-        if state.gate != SourceGate::Failed && state.revision == revision {
++        if state.gate != SourceGate::Failed && state.revision <= revision {
+             state.dirty_since = None;
+         }
+     }

@@ -171,7 +171,7 @@
     {
       "id": "S04-prefix",
       "cell": "S04",
-      "patch_sha256": "b312d31fbe44099d9814d616483b5af8044032d87e6afe3ab5702edf46f2b4a4",
+      "patch_sha256": "b3d295bdfe6e619ecdf8d2cb2d7c068233a4717762b444766702bc1e8d00f580",
       "paths": [
         "crates/teloxide-core/src/outbound/actor.rs"
       ],
@@ -549,7 +549,7 @@
     {
       "id": "D04-cleanup-unused-permit",
       "cell": "D04",
-      "patch_sha256": "a4c322ea3eb6c498648855f3821f66fccf954f55b0e5c5513f61ef399ebcea24",
+      "patch_sha256": "d80291e89bac8a21a9d18f967f4fd6f337e6f8f26bcc5f75cc32e003a1c3f35e",
       "paths": [
         "crates/teloxide/src/drafter/machine.rs"
       ],
@@ -669,7 +669,7 @@
     {
       "id": "D03-dirty-refresh-deadline",
       "cell": "D03",
-      "patch_sha256": "d3a1ed727651af18765514a62838400e4997ab3eb0e7d91b9855d9cce80b4ee5",
+      "patch_sha256": "f9a6e8731ff19890c6a129367a31c44a1c01ae86561652efed5dd8dde62764c9",
       "paths": [
         "crates/teloxide/src/drafter/machine.rs"
       ],
@@ -735,7 +735,7 @@
     {
       "id": "D04-cleanup-followup-certainty",
       "cell": "D04",
-      "patch_sha256": "98263e06ab7688cd48db80aa59c60a8a1440c660562e29a75beb412d58d3991e",
+      "patch_sha256": "4b7e5a7107bd9a04e56f5a3e86e8187808993ec8dfd5a9d1a06334439c50dcec",
       "paths": [
         "crates/teloxide/src/drafter/machine.rs"
       ],

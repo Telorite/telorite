@@ -1,8 +1,8 @@
 diff --git a/crates/teloxide-core/src/outbound/actor.rs b/crates/teloxide-core/src/outbound/actor.rs
-index 74777766ebf82a51d0087cdb7a464573a93ddd4e..9e5759451d9b8aaf98cd0b98e353c37b34f4d64b 100644
+index 51f429539f24cd048b8b63afd44c164e3227cfec..0dbda98fc0c2a9b3b597fb34ab122867dc299130 100644
 --- a/crates/teloxide-core/src/outbound/actor.rs
 +++ b/crates/teloxide-core/src/outbound/actor.rs
-@@ -1364,7 +1364,7 @@ impl OutboundActor {
+@@ -1379,7 +1379,7 @@ impl OutboundActor {
      /// Applies a finite FIFO prefix captured by the caller. Commands arriving
      /// after that capture cannot extend this pass. Returns false on shutdown.
      async fn drain_lifecycle_prefix(&mut self, count: usize) -> bool {

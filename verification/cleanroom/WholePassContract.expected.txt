@@ -1,0 +1,16 @@
+'WholePass.cut' depends on axioms: [propext]
+'WholePass.feasibleAll' depends on axioms: [propext, Quot.sound]
+'WholePass.feasiblePrefix' depends on axioms: [propext, Quot.sound]
+'WholePass.blockedPrefix' depends on axioms: [propext]
+'WholePass.arrivalKeepsPotential' does not depend on any axioms
+'WholePass.arrivalCommutes' depends on axioms: [propext]
+'WholePass.lateBlocked' depends on axioms: [propext]
+'WholePass.advanceDecreases' depends on axioms: [propext, Quot.sound]
+'WholePass.feasibleEnabled' depends on axioms: [propext, Quot.sound]
+'WholePass.outcomeArrival' does not depend on any axioms
+'WholePass.outcomeAdvance' depends on axioms: [propext]
+'WholePass.arbitraryTraceOutcome' depends on axioms: [propext]
+'WholePass.countedProgressBound' depends on axioms: [propext, Quot.sound]
+'WholePass.quiescentNoFit' depends on axioms: [propext, Quot.sound]
+'WholePass.reviewerControl' does not depend on any axioms
+PASS: 128334 finite mixed-weight prefix/phase/later cases

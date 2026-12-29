@@ -412,13 +412,19 @@ jobs:
               "outbound::scheduler::tests::retired_owner_and_live_parked_queue_refill_matrix",
               "outbound::scheduler::tests::surviving_lane_keeps_its_existing_owner_exemption",
               "outbound::scheduler::tests::exact_reservation_ticket_bounds_weighted_progress_during_live_lane_succession",
+              "outbound::scheduler::tests::fitting_older_prefix_is_independent_of_later_lane_successors",
+              "outbound::scheduler::tests::next_deadline_wakes_immediately_for_expired_reservation_with_parked_jobs",
+              "outbound::scheduler::tests::expired_reservation_rearm_grants_fitting_queue_before_returning",
+              "outbound::scheduler::tests::parked_candidates_join_active_chat_hold_and_preserve_cross_scope_progress",
               "outbound::actor::tests::ordering::live_serial_lane_successors_do_not_postpone_older_weighted_waiters",
+              "outbound::actor::tests::ordering::fitting_older_prefix_precedes_already_pending_bounded_lane_successors",
               "drafter::machine::tests::closed_flush_waiters_are_removed_without_losing_live_targets",
               "drafter::machine::tests::cancelled_flush_withdraws_only_urgent_admission_and_normal_preview_recovers",
               "drafter::machine::tests::cancelled_flush_peer_does_not_restart_live_admission",
               "drafter::machine::tests::cancelled_flush_peer_does_not_prevent_terminal_shutdown",
               "drafter::machine::tests::cancelled_flush_does_not_restart_ordinary_due_admission",
               "drafter::machine::tests::simultaneous_flush_cancellation_and_grant_never_force_obsolete_urgency",
+              "drafter::machine::tests::flush_join_preserves_refresh_only_for_already_delivered_target",
           )
           for name in required:
               if lines[f"test {name} ... ok"] != 1:

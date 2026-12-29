@@ -297,10 +297,12 @@ nothing.
 blocked and aging-event heaps plus the active window holds (stale heads are
 dropped first). `At(Instant)` is the earliest moment at which something may
 become grantable; `ExternalEvent` means nothing time-based will change.
-After a `grant_ready` pass, `Immediate` occurs when a reservation
-rearmed for an already-fitting queued job expires at `now`, or when an
-expired reservation still awaits its cleanup tick — the next promotion
-tick is due immediately (audit B3-D01).
+Before the next arbitration in a `grant_ready` pass, a touched
+reservation that became due at `now` offers its next parked head if no
+previous promotion is still represented. This gives an earlier fitting
+ticket its arbitration opportunity even if a bounded lane simultaneously
+offers a new successor. Future holds remain paced; `Immediate` remains
+a wake-up for expired reservations awaiting cleanup or promotion.
 
 ## Latest-wins (KeepLatest)
 

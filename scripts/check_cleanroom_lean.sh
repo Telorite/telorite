@@ -37,5 +37,6 @@ for name in ExecutorPollingContract LeaseContinuation CleanupFeedbackOwnership R
   cat "$name.log"
 done
 python3 "$repo/scripts/check_drafter_abort_contract.py" --formal --lean "${LEAN:-lean}"
+python3 "$repo/scripts/check_whole_pass_contract.py" --lean "${LEAN:-lean}"
 cd "$source"
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_extract

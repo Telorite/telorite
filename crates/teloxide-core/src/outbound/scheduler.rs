@@ -1615,16 +1615,42 @@ impl SchedulerState {
         }
     }
 
-    /// Releases expired window reservations: exactly the head of each
-    /// parked queue is re-inserted per tick (the hold is re-armed when it
-    /// is granted or blocked again), so a rate-limited drain stays linear
-    /// instead of re-pushing the whole queue on every tick.
-    /// Promotes the head of each expired reservation queue into the
-    /// candidate heap and returns each promoted window, reference and job
-    /// identity for this pass. The caller keeps the promoted head at the
-    /// front of its queue if it is re-parked by a Reserved verdict in
-    /// the same pass (#373 succession); pass-local state cannot leak
-    /// into later ticks or match unrelated candidates of the same lane.
+    /// Reinsert one live parked head if a due hold has no live
+    /// promoted representative. This also runs after dispositions:
+    /// consuming a debit can rearm a hold at the current instant.
+    fn promote_due_reservation(
+        &mut self,
+        window: &WindowRef,
+        now: Instant,
+        promoted: &mut HashMap<WindowRef, (CandidateRef, JobId)>,
+    ) {
+        if self.reservation_active(window.clone(), now)
+            || self.promoted_weight(window, promoted).is_some()
+        {
+            return;
+        }
+        promoted.remove(window);
+        while let Some(reservation) = self.reservations.get_mut(window) {
+            let Some(id) = reservation.queue.pop_front() else {
+                self.reservations.remove(window);
+                break;
+            };
+            if let Some(reference) = self.take_parked_job(window, id) {
+                self.push_reference(reference, now);
+                promoted.insert(window.clone(), (reference, id));
+                if self.promoted_weight(window, promoted).is_some() {
+                    break;
+                }
+                // A no-longer-eligible lane retains its ordinary wake-up,
+                // but cannot obstruct other live parked tickets.
+                promoted.remove(window);
+            } else {
+                let reservation = self.reservations.get_mut(window).expect("reservation exists");
+                reservation.stale = reservation.stale.saturating_sub(1);
+            }
+        }
+    }
+
     fn promote_reservations(&mut self, now: Instant) -> HashMap<WindowRef, (CandidateRef, JobId)> {
         let mut promoted = HashMap::new();
         let expired: Vec<WindowRef> = self
@@ -1634,19 +1660,7 @@ impl SchedulerState {
             .map(|(window, _)| window.clone())
             .collect();
         for window in expired {
-            while let Some(reservation) = self.reservations.get_mut(&window) {
-                let Some(id) = reservation.queue.pop_front() else {
-                    self.reservations.remove(&window);
-                    break;
-                };
-                if let Some(reference) = self.take_parked_job(&window, id) {
-                    self.push_reference(reference, now);
-                    promoted.insert(window, (reference, id));
-                    break;
-                }
-                let reservation = self.reservations.get_mut(&window).expect("reservation exists");
-                reservation.stale = reservation.stale.saturating_sub(1);
-            }
+            self.promote_due_reservation(&window, now, &mut promoted);
         }
         promoted
     }
@@ -1924,11 +1938,12 @@ impl SchedulerState {
         self.promote_aging(now);
         self.promote_delayed(now);
         self.promote_blocked(now);
-        let promoted = self.promote_reservations(now);
+        let mut promoted = self.promote_reservations(now);
         self.compact_lanes_if_needed();
 
         let mut grants = Vec::new();
         while let Some(candidate) = self.pop_candidate(now) {
+            let windows = self.applicable_windows(&candidate);
             match self.admission(&candidate, now) {
                 Admission::Pass => {
                     // Rearm AFTER the grant consumed the window: the
@@ -1941,7 +1956,6 @@ impl SchedulerState {
                     // afterwards can no longer tell which per-chat or
                     // class-specific windows applied (#343). The rearm
                     // deadlines themselves are computed after the debit.
-                    let windows = self.applicable_windows(&candidate);
                     let job = candidate.job;
                     let correlation_id = self.jobs.get(&job).and_then(|job| job.correlation_id);
                     self.grant(candidate, now);
@@ -2011,6 +2025,13 @@ impl SchedulerState {
                         self.push_candidate(candidate, now);
                     }
                 }
+            }
+            // Only touched windows can lose a promoted ticket or
+            // change debit here. Offer a newly due head before the
+            // next arbitration, including when a head blocks elsewhere.
+            // A live promotion or future hold remains intact.
+            for window in &windows {
+                self.promote_due_reservation(window, now, &mut promoted);
             }
         }
         self.prune_expired_penalties(now);
@@ -4206,12 +4227,13 @@ mod tests {
     }
 
     #[test]
-    fn expired_reservation_rearm_wakes_immediately_for_fitting_queued_job() {
-        // Natural-transition companion to the surgical contract test
-        // above (audit B3-D01, independent review): a heavy head is
-        // granted at reservation expiry and the reservation rearms for
-        // the next queued job with `until == now` while capacity is
-        // free — the actor must wake immediately, not sleep.
+    fn expired_reservation_rearm_grants_fitting_queue_before_returning() {
+        // Natural-transition companion to the surgical wake-up test
+        // above (audit B3-D01): a heavy head is granted at expiry and
+        // rearm makes its next parked peer due at the same instant.
+        // Same-pass promotion now gives each fitting ticket its ordinary
+        // arbitration opportunity before returning. Do not require a
+        // redundant timer wake once all pending work has been admitted.
         let mut s = scheduler(
             OutboundLimits {
                 global: vec![WindowLimit::new(10, Duration::from_secs(10))],
@@ -4232,21 +4254,11 @@ mod tests {
         assert!(s.grant_ready(t0).is_empty()); // heavy reserves, p1/p2 park behind it
 
         let t1 = t0 + Duration::from_secs(10);
-        let grants = jobs(&s.grant_ready(t1));
-        assert!(grants.contains(&heavy), "heavy head must grant at expiry, got {grants:?}");
-        match s.next_deadline(t1) {
-            SchedulerWakeup::Immediate => {}
-            other => panic!(
-                "expected Immediate after rearm with fitting queued jobs, got {other:?} \
-                 (grants={grants:?}, reservations={:?})",
-                s.reservations.values().map(|r| (r.until, r.queue.len())).collect::<Vec<_>>()
-            ),
-        }
-        let rest = jobs(&s.grant_ready(t1));
-        assert!(
-            rest.contains(&p1) || rest.contains(&p2),
-            "queued jobs must grant on the immediate tick, got {rest:?}"
-        );
+        assert_eq!(jobs(&s.grant_ready(t1)), vec![heavy, p1, p2]);
+        assert_eq!(s.snapshot().pending, 0);
+        assert!(s.reservations.is_empty());
+        assert_eq!(s.next_deadline(t1), SchedulerWakeup::ExternalEvent);
+        assert!(s.grant_ready(t1).is_empty());
     }
 
     #[test]
@@ -5460,7 +5472,7 @@ mod tests {
     }
 
     #[test]
-    fn parked_candidates_join_an_active_reservation_not_an_expired_one() {
+    fn parked_candidates_join_active_chat_hold_and_preserve_cross_scope_progress() {
         let mut s = scheduler(
             OutboundLimits {
                 global: vec![WindowLimit::new(1, Duration::from_secs(1))],
@@ -5487,23 +5499,42 @@ mod tests {
             meta(chat1.clone(), None, OutboundPriority::CRITICAL),
             t0 + Duration::from_secs(1),
         );
-        // during the pass the global hold is expired but retained (its head
-        // is promoted): the promoted candidate is re-blocked by the chat-1
-        // window, and the next chat-1 candidate must join the fresh active
-        // chat hold, not the expired global one
+        // A due global hold offers c1; c1 blocks on the chat window.
+        // Before further arbitration, the same-pass refresh offers c2:
+        // both c2 and fresh c3 must park in the active chat hold in
+        // FIFO order. Expired global holds cannot capture candidates.
         let t1 = t0 + Duration::from_secs(1);
         assert_eq!(jobs(&s.grant_ready(t1)), vec![g]);
-        assert_eq!(
-            s.reservations.get(&WindowRef::Chat(OutboundChatKey::id(1))).map(|r| r.queue.len()),
-            Some(1),
-            "the candidate must join the active chat hold"
+        let chat_window = WindowRef::Chat(OutboundChatKey::id(1));
+        let hold = &s.reservations[&chat_window];
+        assert_eq!(hold.owner_job, Some(c1));
+        assert_eq!(hold.until, t0 + Duration::from_secs(60));
+        assert_eq!(hold.queue.iter().copied().collect::<Vec<_>>(), vec![c2, c3]);
+        assert_eq!(s.jobs[&c2].parked_in.as_ref(), Some(&chat_window));
+        assert_eq!(s.jobs[&c3].parked_in.as_ref(), Some(&chat_window));
+        assert!(!s.reservations.contains_key(&WindowRef::Global));
+        assert_eq!(s.snapshot().pending, 3);
+
+        // Independent chat traffic is unaffected by this chat-only hold
+        // once the shared global debit expires. The blocked chat must
+        // still honor its own, longer window exactly.
+        s.complete(g, OutboundCompletion::Success, t1, t1);
+        let t2 = t1 + Duration::from_secs(1);
+        let other = fifo(
+            &mut s,
+            meta(OutboundScope::Chat(OutboundChatKey::id(2)), None, OutboundPriority::CRITICAL),
+            t2,
         );
-        assert_eq!(
-            s.reservations.get(&WindowRef::Global).map(|r| r.queue.len()),
-            Some(1),
-            "the expired global hold must keep only its own queue"
-        );
-        let _ = (c1, c2, c3);
+        assert_eq!(jobs(&s.grant_ready(t2)), vec![other]);
+        s.complete(other, OutboundCompletion::Success, t2, t2);
+        for (index, id) in [c1, c2, c3].into_iter().enumerate() {
+            let at = t0 + Duration::from_secs(60 * (index as u64 + 1));
+            assert!(s.grant_ready(at - Duration::from_millis(1)).is_empty());
+            assert_eq!(jobs(&s.grant_ready(at)), vec![id]);
+            s.complete(id, OutboundCompletion::Success, at, at);
+            assert!(s.grant_ready(at).is_empty());
+        }
+        assert_eq!(s.snapshot().pending, 0);
     }
 
     #[test]
@@ -7734,6 +7765,119 @@ mod tests {
                         }
                         assert_eq!(actual, vec![successor1, successor2]);
                         assert!(s.grant_ready(deadline).is_empty());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fitting_older_prefix_is_independent_of_later_lane_successors() {
+        // Independent expected trace: the older prefix sums to capacity,
+        // grants at T, then a full-window peer grants at T+W. Later
+        // arrivals cannot move either deadline. Include a control without
+        // successors and arrivals both before and after the first grant.
+        for capacity in 3..=5 {
+            for owner_weight in 1..=capacity - 2 {
+                for mixed in [false, true] {
+                    for mode in [
+                        OutboundLaneMode::Serial,
+                        OutboundLaneMode::OrderedStart,
+                        OutboundLaneMode::BoundedOrderedStart(
+                            std::num::NonZeroUsize::new(2).unwrap(),
+                        ),
+                    ] {
+                        for arrival in 0..=2 {
+                            let w = Duration::from_secs(10);
+                            let mut s = scheduler(
+                                OutboundLimits {
+                                    global: vec![WindowLimit::new(capacity, w)],
+                                    chat: vec![],
+                                },
+                                aging(),
+                            );
+                            let t0 = base();
+                            let at = t0 + Duration::from_secs(1);
+                            let t = t0 + w;
+                            let weighted = |weight, lane| OutboundMeta {
+                                weight: NonZeroU32::new(weight).unwrap(),
+                                ..meta(OutboundScope::Global, lane, OutboundPriority::HIGHEST)
+                            };
+                            let fill = fifo(&mut s, weighted(capacity, None), t0);
+                            assert_eq!(jobs(&s.grant_ready(t0)), vec![fill]);
+                            s.complete(fill, OutboundCompletion::Success, t0, t0);
+                            let lane = Some(OutboundLaneKey(1));
+                            let enqueue_lane = |s: &mut SchedulerState, weight, instant| {
+                                s.enqueue_with_lane_mode(
+                                    weighted(weight, lane),
+                                    mode,
+                                    OutboundEnqueueMode::Fifo,
+                                    usize::MAX,
+                                    None,
+                                    instant,
+                                )
+                                .unwrap()
+                                .job
+                            };
+                            let owner = enqueue_lane(&mut s, owner_weight, at);
+                            assert!(s.grant_ready(at).is_empty());
+                            let mut prefix = vec![owner];
+                            let remainder = capacity - owner_weight;
+                            let weights = if mixed {
+                                vec![1, remainder - 1]
+                            } else {
+                                vec![1; remainder as usize]
+                            };
+                            for weight in weights {
+                                prefix.push(fifo(&mut s, weighted(weight, None), at));
+                                assert!(s.grant_ready(at).is_empty());
+                            }
+                            let heavy = fifo(&mut s, weighted(capacity, None), at);
+                            assert!(s.grant_ready(at).is_empty());
+                            let mut later = Vec::new();
+                            if arrival == 1 {
+                                for _ in 0..3 {
+                                    later.push(enqueue_lane(&mut s, 1, at));
+                                }
+                                assert!(s.grant_ready(at).is_empty());
+                            }
+                            assert_eq!(
+                                jobs(&s.grant_ready(t)),
+                                prefix,
+                                "{capacity}/{owner_weight}/{mixed}/{mode:?}/{arrival}"
+                            );
+                            for id in prefix {
+                                if id == owner && mode == OutboundLaneMode::OrderedStart {
+                                    s.start(id, t);
+                                }
+                                s.complete(id, OutboundCompletion::Success, t, t);
+                            }
+                            if arrival == 2 {
+                                for _ in 0..3 {
+                                    later.push(enqueue_lane(&mut s, 1, t));
+                                }
+                            }
+                            assert!(s.grant_ready(t).is_empty());
+                            assert!(s.grant_ready(t + w - Duration::from_millis(1)).is_empty());
+                            assert_eq!(jobs(&s.grant_ready(t + w)), vec![heavy]);
+                            s.complete(heavy, OutboundCompletion::Success, t + w, t + w);
+                            let mut seen = Vec::new();
+                            for _ in 0..=later.len() {
+                                for id in jobs(&s.grant_ready(t + w * 2)) {
+                                    if mode == OutboundLaneMode::OrderedStart {
+                                        s.start(id, t + w * 2);
+                                    }
+                                    s.complete(
+                                        id,
+                                        OutboundCompletion::Success,
+                                        t + w * 2,
+                                        t + w * 2,
+                                    );
+                                    seen.push(id);
+                                }
+                            }
+                            assert_eq!(seen, later);
+                        }
                     }
                 }
             }

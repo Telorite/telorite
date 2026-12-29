@@ -827,9 +827,16 @@ where
                 tokio::select! {
                     permit = &mut acquire => break permit,
                     command = self.command_rx.recv() => match command {
-                        Some(Command::Flush { reply, .. }) if reply.is_closed() => {
-                            // A caller which left before worker admission must
-                            // not cancel an otherwise valid pending acquire.
+                        Some(Command::Flush { target, reply })
+                            if reply.is_closed() || changed_due || target <= self.last_delivered =>
+                        {
+                            // A compatible live demand joins this exact acquisition.
+                            // A newly changed revision during a pending refresh still
+                            // re-enters the loop with ChangedPreview priority/class.
+                            prune_closed_flush_waiters(&mut self.flush_waiters);
+                            if let Some(waiter) = self.accept_flush(target, reply) {
+                                self.flush_waiters.push(waiter);
+                            }
                         }
                         command => return PreviewRunResult::Command(command),
                     },
@@ -1188,28 +1195,37 @@ where
         self.flush_waiters = remaining;
     }
 
+    // Non-awaiting admission shared by ordinary command handling and joining
+    // a compatible pending preview. It does not own or replace the acquire.
+    fn accept_flush(
+        &self,
+        target: DraftRevision,
+        reply: oneshot::Sender<Result<DraftRevision, DraftFlushError>>,
+    ) -> Option<FlushWaiter> {
+        if reply.is_closed() {
+            return None;
+        }
+        self.record(DrafterEventKind::FlushStart, Some(target), None);
+        if target <= self.last_delivered {
+            if reply.send(Ok(self.last_delivered)).is_ok() {
+                self.record(DrafterEventKind::FlushComplete, Some(self.last_delivered), None);
+            }
+        } else if let Some(error) = self.preview_state.flush_error(target) {
+            let _ = reply.send(Err(error));
+        } else if !self.source.is_running() {
+            let _ = reply.send(Err(DraftFlushError::PreviewDisabled));
+        } else {
+            return Some(FlushWaiter { target, reply });
+        }
+        None
+    }
+
     async fn handle_command(&mut self, command: Command<B>) -> bool {
         match command {
             Command::Flush { target, reply } => {
                 prune_closed_flush_waiters(&mut self.flush_waiters);
-                if reply.is_closed() {
-                    return true;
-                }
-                self.record(DrafterEventKind::FlushStart, Some(target), None);
-                if target <= self.last_delivered {
-                    if reply.send(Ok(self.last_delivered)).is_ok() {
-                        self.record(
-                            DrafterEventKind::FlushComplete,
-                            Some(self.last_delivered),
-                            None,
-                        );
-                    }
-                } else if let Some(error) = self.preview_state.flush_error(target) {
-                    let _ = reply.send(Err(error));
-                } else if !self.source.is_running() {
-                    let _ = reply.send(Err(DraftFlushError::PreviewDisabled));
-                } else {
-                    self.flush_waiters.push(FlushWaiter { target, reply });
+                if let Some(waiter) = self.accept_flush(target, reply) {
+                    self.flush_waiters.push(waiter);
                 }
                 true
             }
@@ -2758,10 +2774,27 @@ mod tests {
     struct FlushGateLimiter {
         started: Arc<AtomicUsize>,
         cancelled: Arc<AtomicUsize>,
+        produced: Arc<AtomicUsize>,
+        priorities: Arc<Mutex<Vec<DrafterPriority>>>,
         entered: Arc<Notify>,
         released: Arc<Notify>,
         cancellation_observed: Arc<Notify>,
         completions: Arc<Mutex<Vec<DrafterPermitCompletion>>>,
+    }
+
+    impl FlushGateLimiter {
+        fn assert_accounting(
+            &self,
+            started: usize,
+            cancelled: usize,
+            produced: usize,
+            completions: &[DrafterPermitCompletion],
+        ) {
+            assert_eq!(self.started.load(Ordering::SeqCst), started);
+            assert_eq!(self.cancelled.load(Ordering::SeqCst), cancelled);
+            assert_eq!(self.produced.load(Ordering::SeqCst), produced);
+            assert_eq!(self.completions.lock().unwrap().as_slice(), completions);
+        }
     }
 
     struct FlushPermitProbe(Arc<Mutex<Vec<DrafterPermitCompletion>>>);
@@ -2801,9 +2834,11 @@ mod tests {
             {
                 let mut pending = PendingFlushAcquire { gate: self, completed: false };
                 self.started.fetch_add(1, Ordering::SeqCst);
+                self.priorities.lock().unwrap().push(priority);
                 self.entered.notify_one();
                 self.released.notified().await;
                 pending.completed = true;
+                self.produced.fetch_add(1, Ordering::SeqCst);
                 return Ok(DrafterPermit::from_lease(FlushPermitProbe(Arc::clone(
                     &self.completions,
                 ))));
@@ -2867,7 +2902,7 @@ mod tests {
 
         drop(flush);
         await_flush_probe(&gate.cancellation_observed).await;
-        assert_eq!(gate.started.load(Ordering::SeqCst), 1);
+        gate.assert_accounting(1, 1, 0, &[]);
         assert!(previews.lock().unwrap().is_empty());
 
         // The dirty revision is still eligible at its ordinary deadline,
@@ -2876,7 +2911,7 @@ mod tests {
         await_flush_probe(&gate.entered).await;
         gate.released.notify_one();
         await_flush_probe(&observer.preview).await;
-        assert_eq!(gate.started.load(Ordering::SeqCst), 2);
+        gate.assert_accounting(2, 1, 1, &[DrafterPermitCompletion::Success]);
         assert_eq!(&*previews.lock().unwrap(), &["dirty"]);
         assert_eq!(observer.completed.load(Ordering::SeqCst), 0);
         assert_eq!(drafter.flush().await.unwrap(), revision);
@@ -2906,24 +2941,95 @@ mod tests {
         drop(receiver);
         assert!(drafter.commands.send(Command::Flush { target: revision, reply }).await.is_ok());
         tokio::time::sleep(Duration::from_millis(1)).await;
-        assert_eq!(gate.started.load(Ordering::SeqCst), 1);
-        assert_eq!(gate.cancelled.load(Ordering::SeqCst), 0);
+        gate.assert_accounting(1, 0, 0, &[]);
 
         let mut flush = Box::pin(drafter.flush());
         assert!(futures::poll!(&mut flush).is_pending());
         await_flush_probe(&observer.accepted).await;
         tokio::time::sleep(Duration::from_millis(1)).await;
-        let starts = gate.started.load(Ordering::SeqCst);
-        let cancellations = gate.cancelled.load(Ordering::SeqCst);
+        gate.assert_accounting(1, 0, 0, &[]);
         drop(flush);
         tokio::time::sleep(Duration::from_millis(1)).await;
-        assert_eq!(gate.started.load(Ordering::SeqCst), starts);
-        assert_eq!(gate.cancelled.load(Ordering::SeqCst), cancellations);
+        gate.assert_accounting(1, 0, 0, &[]);
 
         gate.released.notify_one();
         await_flush_probe(&observer.preview).await;
         assert_eq!(&*previews.lock().unwrap(), &["ordinary"]);
+        gate.assert_accounting(1, 0, 1, &[DrafterPermitCompletion::Success]);
         assert_eq!(observer.completed.load(Ordering::SeqCst), 0);
+        drafter.abort().await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn flush_join_preserves_refresh_only_for_already_delivered_target() {
+        let gate = FlushGateLimiter::default();
+        let observer = Arc::new(FlushLifecycleProbe::default());
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let backend =
+            FakeBackend { previews: Arc::clone(&previews), expires_without_refresh: true };
+        let (drafter, sink) = Drafter::snapshots_with_observer(
+            backend,
+            gate.clone(),
+            DraftConfig {
+                refresh_interval: Duration::from_secs(5),
+                request_timeout: Duration::from_secs(1),
+                ..flush_cancellation_config()
+            },
+            observer.clone(),
+        )
+        .unwrap();
+        let old = sink.update("old".to_owned()).unwrap();
+        let mut initial = Box::pin(drafter.flush());
+        assert!(futures::poll!(&mut initial).is_pending());
+        await_flush_probe(&observer.accepted).await;
+        await_flush_probe(&gate.entered).await;
+        gate.released.notify_one();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), initial).await.unwrap().unwrap(),
+            old
+        );
+        await_flush_probe(&observer.preview).await;
+        tokio::time::advance(Duration::from_secs(5)).await;
+        await_flush_probe(&gate.entered).await;
+        gate.assert_accounting(2, 0, 1, &[DrafterPermitCompletion::Success]);
+
+        // A satisfied flush can complete while the refresh waits, without
+        // discarding its admission. A new revision needs ChangedPreview.
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), drafter.flush()).await.unwrap().unwrap(),
+            old
+        );
+        await_flush_probe(&observer.accepted).await;
+        gate.assert_accounting(2, 0, 1, &[DrafterPermitCompletion::Success]);
+        let latest = sink.update("latest".to_owned()).unwrap();
+        let mut live = Box::pin(drafter.flush());
+        assert!(futures::poll!(&mut live).is_pending());
+        await_flush_probe(&observer.accepted).await;
+        await_flush_probe(&gate.cancellation_observed).await;
+        await_flush_probe(&gate.entered).await;
+        gate.assert_accounting(3, 1, 1, &[DrafterPermitCompletion::Success]);
+        assert_eq!(
+            gate.priorities.lock().unwrap().as_slice(),
+            &[
+                DrafterPriority::ChangedPreview,
+                DrafterPriority::RefreshPreview,
+                DrafterPriority::ChangedPreview,
+            ]
+        );
+        assert_eq!(&*previews.lock().unwrap(), &["old"]);
+        gate.released.notify_one();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), live).await.unwrap().unwrap(),
+            latest
+        );
+        gate.assert_accounting(
+            3,
+            1,
+            2,
+            &[DrafterPermitCompletion::Success, DrafterPermitCompletion::Success],
+        );
+        assert_eq!(&*previews.lock().unwrap(), &["old", "latest"]);
+        assert_eq!(observer.completed.load(Ordering::SeqCst), 3);
         drafter.abort().await.unwrap();
     }
 
@@ -2954,17 +3060,15 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(1)).await;
         assert!(previews.lock().unwrap().is_empty());
         assert_eq!(observer.completed.load(Ordering::SeqCst), 0);
-        {
-            let completions = gate.completions.lock().unwrap();
-            assert!(
-                completions.is_empty()
-                    || completions.as_slice() == [DrafterPermitCompletion::NoRequest]
-            );
+        match gate.produced.load(Ordering::SeqCst) {
+            0 => gate.assert_accounting(1, 1, 0, &[]),
+            1 => gate.assert_accounting(1, 0, 1, &[DrafterPermitCompletion::NoRequest]),
+            other => panic!("one acquisition produced {other} permits"),
         }
         drafter.abort().await.unwrap();
     }
 
-    async fn check_live_flush_after_peer_cancellation(stop: bool) {
+    async fn check_live_flush_after_peer_cancellation(stop: bool, cancel_peer: bool) {
         let gate = FlushGateLimiter::default();
         let observer = Arc::new(FlushLifecycleProbe::default());
         let previews = Arc::new(Mutex::new(Vec::new()));
@@ -2982,6 +3086,7 @@ mod tests {
         await_flush_probe(&observer.accepted).await;
         await_flush_probe(&gate.entered).await;
 
+        gate.assert_accounting(1, 0, 0, &[]);
         let latest = sink.update("latest".to_owned()).unwrap();
         let mut live = Box::pin(drafter.flush());
         assert!(futures::poll!(&mut live).is_pending());
@@ -2989,18 +3094,22 @@ mod tests {
         // Allow the accepted live command to settle back into a pending
         // acquire, without advancing anywhere near the coalescing deadline.
         tokio::time::sleep(Duration::from_millis(1)).await;
-        let starts = gate.started.load(Ordering::SeqCst);
-        let cancellations = gate.cancelled.load(Ordering::SeqCst);
+        gate.assert_accounting(1, 0, 0, &[]);
 
-        drop(first);
-        tokio::time::sleep(Duration::from_millis(1)).await;
-        assert_eq!(gate.started.load(Ordering::SeqCst), starts);
-        assert_eq!(gate.cancelled.load(Ordering::SeqCst), cancellations);
+        let mut first = if cancel_peer {
+            drop(first);
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            gate.assert_accounting(1, 0, 0, &[]);
+            None
+        } else {
+            Some(first)
+        };
 
         if stop {
             let handle = drafter.handle();
             tokio::time::timeout(Duration::from_secs(1), handle.stop()).await.unwrap().unwrap();
             assert!(matches!(live.await, Err(DraftFlushError::WorkerStopped)));
+            gate.assert_accounting(1, 1, 0, &[]);
             assert_eq!(observer.completed.load(Ordering::SeqCst), 0);
             assert!(previews.lock().unwrap().is_empty());
             assert!(matches!(sink.update("closed".to_owned()), Err(DraftPushError::Closed)));
@@ -3010,20 +3119,29 @@ mod tests {
                 tokio::time::timeout(Duration::from_secs(1), live).await.unwrap().unwrap(),
                 latest
             );
+            if let Some(first) = first.take() {
+                assert_eq!(
+                    tokio::time::timeout(Duration::from_secs(1), first).await.unwrap().unwrap(),
+                    latest
+                );
+            }
             assert_eq!(&*previews.lock().unwrap(), &["latest"]);
-            assert_eq!(observer.completed.load(Ordering::SeqCst), 1);
+            gate.assert_accounting(1, 0, 1, &[DrafterPermitCompletion::Success]);
+            assert_eq!(observer.completed.load(Ordering::SeqCst), if cancel_peer { 1 } else { 2 });
+            drop(first);
             drafter.abort().await.unwrap();
         }
     }
 
     #[tokio::test(start_paused = true)]
     async fn cancelled_flush_peer_does_not_restart_live_admission() {
-        check_live_flush_after_peer_cancellation(false).await;
+        check_live_flush_after_peer_cancellation(false, true).await;
+        check_live_flush_after_peer_cancellation(false, false).await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn cancelled_flush_peer_does_not_prevent_terminal_shutdown() {
-        check_live_flush_after_peer_cancellation(true).await;
+        check_live_flush_after_peer_cancellation(true, true).await;
     }
 
     #[tokio::test(start_paused = true)]

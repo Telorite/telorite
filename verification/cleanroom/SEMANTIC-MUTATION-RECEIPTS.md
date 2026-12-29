@@ -17,7 +17,11 @@ exact test executable for baseline, reviewed mutant, and restored source. This
 prevents a previously observed false-green when two different worktrees used
 a shared Cargo cache and only the test artifact was rebuilt. Ordinary
 dependencies are reused; debug information and incremental compilation are
-disabled, and the producer removes only its owned scratch.
+disabled, and the producer removes only its owned scratch. The initially absent
+target is created/tagged by Cargo inside an owned private scratch directory.
+The producer checks Cargo’s cache signature before and after package cleanup;
+it never writes a tag to an existing directory. On Cargo 1.100.1 an already
+created empty target may build without a tag, correctly blocking cleanup.
 
 The structural verifier's synthetic controls are not product results. An
 authenticated finalizer must compare the exact manifest, workflow, completed

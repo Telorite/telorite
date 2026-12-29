@@ -56,3 +56,18 @@ remain explicit. These models separate independent specification from the
 adapter/wire and runtime; actual source-linked pure policy validation and
 runtime/mutation execution remain required. No semantic cell is closed by
 model theorem or corpus counts alone.
+
+
+## Independent scheduler permit lifecycle and diagnostics supplement
+
+The independent model follows the documented ingress/backlog distinction,
+grant-time atomic dual-scope debit, explicit proved NoRequest refund,
+conservative cancellation, and shutdown: pending waiters close, no new
+grants, already granted permits remain valid locally with best-effort actor
+completion after shutdown. The observer model has correlation-preserving,
+truthful lifecycle attempts with bounded drop-newest and isolated callback
+failure, not reliable or exactly-once telemetry. Twenty-five audited theorems
+and 47 source-blind literal cuts (34 state/permit, 13 diagnostics) supplement
+existing scheduler specifications. Projection into actual scheduler, permit
+and bounded observer paths requires distinct local runtime and mutation
+evidence; no S01/S02/S08/S09 admission closure is claimed by this model.

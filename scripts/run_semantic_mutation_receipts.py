@@ -199,17 +199,47 @@ def identify_artifact(raw,c,target,repo):
 def prior_key(c,target):
     return (str(target),c["package"],c["kind"],c["target"],c["toolchain"],c["default_features"],tuple(c["features"]))
 
+CARGO_CACHE_SIGNATURE = b"Signature: 8a477f597d28d172789f06886806bc55"
+
+def owned_cache_parent(target):
+    parent=target.parent
+    st=parent.lstat()
+    require(parent.resolve(strict=True)==parent and stat.S_ISDIR(st.st_mode)
+            and st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700,
+            "target parent must be an owned private scratch directory")
+
+def require_new_target(target):
+    owned_cache_parent(target)
+    require(not os.path.lexists(target),"new cache already exists")
+
+def require_cargo_cache(target):
+    owned_cache_parent(target)
+    require(os.path.lexists(target),"Cargo did not create its target cache")
+    st=target.lstat()
+    require(target.resolve(strict=True)==target and stat.S_ISDIR(st.st_mode)
+            and st.st_uid==os.getuid(),"Cargo target is not an owned ordinary directory")
+    tag=target/"CACHEDIR.TAG"
+    require(os.path.lexists(tag),"Cargo target missing CACHEDIR.TAG")
+    st=tag.lstat()
+    require(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and st.st_nlink==1
+            and st.st_size<=4096,"Cargo target tag is not an owned ordinary file")
+    with tag.open("rb") as f:
+        require(f.readline(4097).rstrip(b"\r\n")==CARGO_CACHE_SIGNATURE,
+                "Cargo target has invalid CACHEDIR.TAG signature")
+
 def prebuild(case,phase_dir,target,prior,seen,env,guard,source,paths,repo,eid,root,build_timeout):
     before,_=check_source(repo,env,source,paths)
     obs=[];argv=[];rc=0;reason="normal";rawdata=b""
     if not seen:
-        require(not os.path.lexists(target),"new cache already exists")
-        target.mkdir(mode=0o700);require(not list(target.iterdir()),"new cache not empty")
+        # Cargo creates and tags a nonexistent target directory itself.
+        # Never tag an existing directory or bypass Cargo cleanup safeguards.
+        require_new_target(target)
         method="new-cache";obs=["NEW_TARGET_CACHE "+str(target)]
     else:
         # Reuse ONE isolated cache, but deleting just the test executable
         # can falsely greenlight a stale library. Clean every affected package
         # plus the observer package; dependencies outside this set stay cached.
+        require_cargo_cache(target)
         method="package-scoped"
         if prior is not None:
             h,_=executable_digest(prior["executable"],target)
@@ -218,10 +248,12 @@ def prebuild(case,phase_dir,target,prior,seen,env,guard,source,paths,repo,eid,ro
         argv=V.cleanup_argvs(case,str(target))
         for pkg,command in zip(V.cleanup_packages(case),argv):
             check_source(repo,env,source,paths)
+            require_cargo_cache(target)
             raw=phase_dir/("prebuild-"+pkg+".raw")
             prc,preason=run_child(command,repo,env,raw,None,guard,build_timeout)
             check_source(repo,env,source,paths)
             require(prc==0 and preason=="normal","package-scoped cleanup failed/interrupted: "+pkg)
+            require_cargo_cache(target)
             data=raw.read_bytes();rawdata+=data+(b"\n" if data and not data.endswith(b"\n") else b"")
             obs.append("PACKAGE_SCOPED_CLEAN "+pkg+" "+str(target))
         if prior is not None:
@@ -253,6 +285,7 @@ def run_phase(case,phase,repo,target,phase_dir,root,env,guard,expected,paths,pri
     bid=eid+".build";log=phase_dir/"build.log"
     envelope_from_raw(log,"SEMANTIC_BUILD "+bid+" START",raw,"SEMANTIC_BUILD "+bid+" END "+str(rc)+" "+reason)
     require(rc==0 and reason=="normal","compile failed/interrupted; no viable mutation")
+    require_cargo_cache(target)
     exe,digest,package_dir=identify_artifact(raw,case,target,repo)
     build={"id":bid,"argv":cmd,"target_dir":str(target),"executable":exe,"binary_sha256":digest,
            "rc":rc,"guard":reason,"source_before":before,"source_after":after,"prebuild":pre,"log":artifact(root,log)}
@@ -415,6 +448,9 @@ if sys.argv[2]=='clean':
   if q.exists():q.unlink()
  print('synthetic package clean complete');raise SystemExit(0)
 assert sys.argv[2]=='test'
+# Simulation only: fake Cargo creates its own target/tag, not the producer.
+if not target.exists():
+ target.mkdir();(target/'CACHEDIR.TAG').write_bytes(b'Signature: 8a477f597d28d172789f06886806bc55\\n')
 assert (repo/'crates/toy/src/example.rs').read_text() in ('old\\n','new\\n')
 mutated=(repo/'crates/toy/src/example.rs').read_text()=='new\\n'
 exe=target/'sample';assert not exe.exists()
@@ -439,6 +475,38 @@ print(json.dumps({'reason':'build-finished','success':True}))
         assert [p["build"]["prebuild"]["method"] for p in phases]==["new-cache","package-scoped","package-scoped"]
         assert phases[0]["build"]["binary_sha256"]==phases[2]["build"]["binary_sha256"]!=phases[1]["build"]["binary_sha256"]
         assert not list(scratch.iterdir()) and source.read_text()=="old\n"
+        # Synthetic ownership and target/tag negatives; never touch a user cache.
+        from unittest.mock import patch as mock_patch
+        ct=base/"cache-controls";ct.mkdir(mode=0o700);t=ct/"target"
+        def rejects(fn,label):
+            try:fn(t)
+            except V.Invalid:print("REJECTED SYNTHETIC "+label)
+            else:raise AssertionError("accepted synthetic "+label)
+        require_new_target(t);t.mkdir()
+        rejects(require_new_target,"preexisting cache")
+        rejects(require_cargo_cache,"missing tag")
+        tag=t/"CACHEDIR.TAG";tag.write_bytes(b"not a cache tag\n")
+        rejects(require_cargo_cache,"invalid tag")
+        tag.unlink();tag.symlink_to(ct/"absent")
+        rejects(require_cargo_cache,"symlink tag");tag.unlink()
+        tag.write_bytes(CARGO_CACHE_SIGNATURE+b"\n");require_cargo_cache(t)
+        with mock_patch("os.getuid",return_value=os.getuid()+1):
+            rejects(require_cargo_cache,"unowned target parent")
+        with mock_patch.object(Path,"lstat",autospec=True) as fake_lstat:
+            # Simulate foreign ownership without chown or reading another cache.
+            real_lstat=os.lstat
+            def simulated(path):
+                current=real_lstat(path)
+                if path==t:
+                    values=list(current);values[4]=os.getuid()+1
+                    return os.stat_result(values)
+                return current
+            fake_lstat.side_effect=simulated
+            rejects(require_cargo_cache,"unowned target")
+        tag.unlink();t.rmdir();t.symlink_to(ct,target_is_directory=True)
+        rejects(require_new_target,"preexisting symlink target")
+        rejects(require_cargo_cache,"symlink target")
+        t.unlink()
         # A fake compile failure must leave only incomplete diagnostics.
         original=fake.read_text();fake.write_text("#!"+sys.executable+"\nraise SystemExit(101)\n");fake.chmod(0o700)
         badout=base/"badout"

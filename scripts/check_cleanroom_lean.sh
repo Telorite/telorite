@@ -55,5 +55,13 @@ for name in EventOpsFoldClassWitnesses EventOpsEditProjectionWitnesses; do
   LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true "$name.lean"
 done
 echo "PASS: independent EventOps 341 fold-class and 128 edit-role witnesses"
+# Independently specified scheduler admission, grant-time dual ledger,
+# shutdown and explicitly lossy diagnostic observation boundaries.
+cp -- "$source"/{SchedulerPermitTelemetryContract,SchedulerPermitTelemetryWitnesses}.lean "$work/"
+LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true -o SchedulerPermitTelemetryContract.olean SchedulerPermitTelemetryContract.lean > SchedulerPermitTelemetryContract.log
+diff -u "$source/SchedulerPermitTelemetryContract.axioms.txt" SchedulerPermitTelemetryContract.log
+cat SchedulerPermitTelemetryContract.log
+LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true SchedulerPermitTelemetryWitnesses.lean
+echo "PASS: independent scheduler permit and telemetry 47 literal witnesses"
 cd "$source"
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_extract

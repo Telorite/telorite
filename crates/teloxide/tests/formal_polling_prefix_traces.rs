@@ -32,13 +32,20 @@ struct Exchange {
     offset: u32,
     final_ack: bool,
     result: Vec<u32>,
+    confirmed_at_wire: Vec<u32>,
 }
 
-async fn serve(listener: TcpListener, exchanges: Vec<Exchange>, done: oneshot::Receiver<()>) {
+async fn serve(
+    listener: TcpListener,
+    exchanges: Vec<Exchange>,
+    done: oneshot::Receiver<()>,
+    confirmed: Arc<Mutex<Vec<u32>>>,
+) {
     for x in exchanges {
         let (socket, _) = listener.accept().await.unwrap();
         let mut socket = socket.into_std().unwrap();
         socket.set_nonblocking(false).unwrap();
+        let confirmed = confirmed.clone();
         tokio::task::spawn_blocking(move || {
             socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
             let raw = read_http_request(&mut socket);
@@ -48,6 +55,11 @@ async fn serve(listener: TcpListener, exchanges: Vec<Exchange>, done: oneshot::R
                 req["offset"],
                 json!(x.offset),
                 "wire ACK is bounded by the independent durable prefix"
+            );
+            assert_eq!(
+                &*confirmed.lock().unwrap(),
+                &x.confirmed_at_wire,
+                "wire request preceded completion of the independent admission prefix"
             );
             if x.final_ack {
                 assert_eq!(req["limit"], json!(1));
@@ -89,30 +101,38 @@ async fn trace(ids: &[u32], prefix: usize, end: End, expected_acks: &[u32]) {
     let entered = Arc::new(Notify::new());
     let last = ids[prefix - 1] + 1;
     let fault = ids.get(prefix).copied();
-    let mut exchanges = vec![Exchange { offset: 0, final_ack: false, result: ids.to_vec() }];
+    let mut exchanges = vec![Exchange {
+        offset: 0,
+        final_ack: false,
+        result: ids.to_vec(),
+        confirmed_at_wire: vec![],
+    }];
     match end {
         End::Stop => exchanges.push(Exchange {
             offset: last,
             final_ack: true,
             result: ids.get(prefix).copied().into_iter().collect(),
+            confirmed_at_wire: ids[..prefix].to_vec(),
         }),
         End::Resume => {
             exchanges.push(Exchange {
                 offset: last,
                 final_ack: false,
                 result: ids[prefix..].to_vec(),
+                confirmed_at_wire: ids[..prefix].to_vec(),
             });
             exchanges.push(Exchange {
                 offset: ids[ids.len() - 1] + 1,
                 final_ack: true,
                 result: vec![],
+                confirmed_at_wire: ids.to_vec(),
             });
         }
         _ => {}
     }
     assert_eq!(exchanges.iter().skip(1).map(|x| x.offset).collect::<Vec<_>>(), expected_acks);
     let (done_tx, done_rx) = oneshot::channel();
-    let server = tokio::spawn(serve(listener, exchanges, done_rx));
+    let server = tokio::spawn(serve(listener, exchanges, done_rx, admitted.clone()));
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -232,4 +252,130 @@ async fn independent_prefix_interleavings() {
     }
     assert_eq!(traces, 32);
     println!("independent polling durable prefix traces: {traces}");
+}
+
+// A failed receipt is indistinguishable to the owner whether the store
+// committed before losing its reply or did not commit at all. The new
+// owner receives explicit replay; the fixture ledger, not the listener,
+// provides idempotence. IDs deliberately have gaps.
+#[tokio::test]
+async fn independent_unknown_receipt_requires_fresh_owner_and_replay() {
+    use std::collections::BTreeSet;
+
+    for committed_without_receipt in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url: reqwest::Url =
+            format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
+        let ledger = Arc::new(Mutex::new(BTreeSet::new()));
+        let confirmed = Arc::new(Mutex::new(Vec::new()));
+        let attempts = Arc::new(Mutex::new(Vec::new()));
+        let (done_tx, done_rx) = oneshot::channel();
+        let server = tokio::spawn(serve(
+            listener,
+            vec![
+                Exchange {
+                    offset: 0,
+                    final_ack: false,
+                    result: vec![10, 30, 50],
+                    confirmed_at_wire: vec![],
+                },
+                Exchange {
+                    offset: 0,
+                    final_ack: false,
+                    result: vec![10, 30, 50],
+                    confirmed_at_wire: vec![10],
+                },
+                Exchange {
+                    offset: 51,
+                    final_ack: true,
+                    result: vec![70],
+                    confirmed_at_wire: vec![10, 10, 30, 50],
+                },
+            ],
+            done_rx,
+            confirmed.clone(),
+        ));
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(8), async {
+            for owner in [1, 2] {
+                let mut polling = Polling::builder(
+                    Bot::with_client("123:offline", client.clone()).set_api_url(url.clone()),
+                )
+                .backoff_strategy(|_| Duration::ZERO)
+                .try_build_durable({
+                    let ledger = ledger.clone();
+                    let confirmed = confirmed.clone();
+                    let attempts = attempts.clone();
+                    move |upd| {
+                        let id = upd.id.0;
+                        let unknown = owner == 1 && id == 30;
+                        let fresh = if !unknown || committed_without_receipt {
+                            ledger.lock().unwrap().insert(id)
+                        } else {
+                            false
+                        };
+                        attempts.lock().unwrap().push((owner, id, fresh));
+                        let result = if unknown {
+                            Err(AdmissionUnconfirmed)
+                        } else {
+                            confirmed.lock().unwrap().push(id);
+                            Ok(())
+                        };
+                        std::future::ready(result)
+                    }
+                })
+                .unwrap();
+                let stop = polling.stop_token();
+                let mut stream = Box::pin(polling.as_stream());
+                assert_eq!(stream.next().await.unwrap().unwrap().id.0, 10);
+                if owner == 1 {
+                    assert!(
+                        matches!(stream.next().await, Some(Err(DurablePollingError::Admission(_)))),
+                        "unknown receipt must poison its owner regardless of store contents"
+                    );
+                    stop.stop();
+                    assert!(stream.next().await.is_none());
+                    drop(stream);
+                    let mut recreated = Box::pin(polling.as_stream());
+                    assert!(
+                        matches!(
+                            recreated.next().await,
+                            Some(Err(DurablePollingError::Admission(_)))
+                        ),
+                        "stream recreation must not clear an unconfirmed admission"
+                    );
+                    assert!(recreated.next().await.is_none());
+                    assert_eq!(&*confirmed.lock().unwrap(), &[10]);
+                    assert_eq!(ledger.lock().unwrap().contains(&30), committed_without_receipt);
+                } else {
+                    for id in [30, 50] {
+                        assert_eq!(stream.next().await.unwrap().unwrap().id.0, id);
+                    }
+                    stop.stop();
+                    assert!(stream.next().await.is_none());
+                    assert!(stream.next().await.is_none());
+                }
+            }
+            assert_eq!(*ledger.lock().unwrap(), BTreeSet::from([10, 30, 50]));
+            assert_eq!(
+                &*attempts.lock().unwrap(),
+                &[
+                    (1, 10, true),
+                    (1, 30, committed_without_receipt),
+                    (2, 10, false),
+                    (2, 30, !committed_without_receipt),
+                    (2, 50, true),
+                ]
+            );
+            assert_eq!(&*confirmed.lock().unwrap(), &[10, 10, 30, 50]);
+            done_tx.send(()).unwrap();
+            server.await.unwrap();
+        })
+        .await
+        .expect("fresh-owner replay and wire trace complete");
+    }
 }

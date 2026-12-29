@@ -155,3 +155,6 @@ crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs	outbound::outbo
 crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs	outbound::outbox::tests::lease_progress::executor_poll_with_timely_renewal_preserves_progress
 crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs	outbound::outbox::tests::lease_progress::executor_poll_wall_expiry_and_rollback_need_fresh_ack
 crates/teloxide-core/src/outbound/outbox/tests/lease_progress.rs	outbound::outbox::tests::lease_progress::executor_poll_elapsed_expiry_with_live_wall_needs_fresh_ack
+crates/teloxide/tests/review_drafter_primary_feedback.rs	primary_retry_feedback_ownership_matrix
+crates/teloxide/tests/review_drafter_primary_feedback.rs	primary_retry_budget_keeps_attempt_feedback_distinct
+crates/teloxide/tests/review_drafter_primary_feedback.rs	primary_feedback_preserves_mock_shared_admission_deadline

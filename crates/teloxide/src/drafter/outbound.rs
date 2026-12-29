@@ -110,19 +110,19 @@ impl Error for DrafterRequestError {
     }
 }
 
-/// Actual, matching completion feedback for a single cleanup operation.
+/// Actual, matching completion feedback for a single backend operation.
 /// The worker consumes each receipt once; presence of a context or limiter
 /// capability alone is not a receipt.
 #[derive(Clone, Default)]
-pub(super) struct CleanupFeedbackReceipt(Arc<Mutex<Vec<(DrafterRateLimitScope, Duration)>>>);
+pub(super) struct RetryFeedbackReceipt(Arc<Mutex<Vec<(DrafterRateLimitScope, Duration)>>>);
 
-impl CleanupFeedbackReceipt {
+impl RetryFeedbackReceipt {
     fn record(&self, scope: DrafterRateLimitScope, duration: Duration) {
-        self.0.lock().expect("cleanup receipt lock").push((scope, duration));
+        self.0.lock().expect("retry feedback receipt lock").push((scope, duration));
     }
 
     pub(super) fn take_matching(&self, scope: DrafterRateLimitScope, duration: Duration) -> bool {
-        let mut receipts = self.0.lock().expect("cleanup receipt lock");
+        let mut receipts = self.0.lock().expect("retry feedback receipt lock");
         let Some(index) = receipts.iter().position(|receipt| *receipt == (scope, duration)) else {
             return false;
         };
@@ -141,7 +141,7 @@ pub struct DrafterRequestContext {
     priority: DrafterPriority,
     request_timeout: Option<Duration>,
     enclosing_deadline: Option<tokio::time::Instant>,
-    cleanup_feedback: Option<CleanupFeedbackReceipt>,
+    retry_feedback: Option<RetryFeedbackReceipt>,
 }
 
 impl DrafterRequestContext {
@@ -158,13 +158,13 @@ impl DrafterRequestContext {
             priority,
             request_timeout: None,
             enclosing_deadline: None,
-            cleanup_feedback: None,
+            retry_feedback: None,
         }
     }
 
-    pub(super) fn track_cleanup_feedback(&mut self) -> CleanupFeedbackReceipt {
-        let receipt = CleanupFeedbackReceipt::default();
-        self.cleanup_feedback = Some(receipt.clone());
+    pub(super) fn track_retry_feedback(&mut self) -> RetryFeedbackReceipt {
+        let receipt = RetryFeedbackReceipt::default();
+        self.retry_feedback = Some(receipt.clone());
         receipt
     }
 
@@ -258,7 +258,7 @@ impl DrafterRequestContext {
         permit.complete(completion).await;
         if owns_feedback {
             if let (Some(receipt), DrafterPermitCompletion::RetryAfter { scope, duration }) =
-                (&self.cleanup_feedback, completion)
+                (&self.retry_feedback, completion)
             {
                 receipt.record(scope, duration);
             }
@@ -366,7 +366,7 @@ mod tests {
     #[test]
     fn cleanup_feedback_receipts_are_scoped_and_one_shot() {
         use super::*;
-        let feedback = CleanupFeedbackReceipt::default();
+        let feedback = RetryFeedbackReceipt::default();
         let delay = Duration::from_secs(1);
         assert!(!DrafterPermit::new().owns_retry_after_completion());
         assert!(!feedback.take_matching(DrafterRateLimitScope::Global, delay));
@@ -396,7 +396,7 @@ mod tests {
         // All length-three record/consume histories over the alphabet, two
         // unrelated operation owners, and a final exact-count drain.
         for trace_id in 0..actions.pow(3) {
-            let operations = [CleanupFeedbackReceipt::default(), CleanupFeedbackReceipt::default()];
+            let operations = [RetryFeedbackReceipt::default(), RetryFeedbackReceipt::default()];
             let shared = [operations[0].clone(), operations[1].clone()];
             let mut expected = [[0usize; 6]; 2];
             let mut trace = trace_id;
@@ -431,7 +431,7 @@ mod tests {
                 }
             }
         }
-        let receipt = CleanupFeedbackReceipt::default();
+        let receipt = RetryFeedbackReceipt::default();
         receipt.record(DrafterRateLimitScope::Global, Duration::MAX);
         assert!(receipt.take_matching(DrafterRateLimitScope::Global, Duration::MAX));
         assert!(!receipt.take_matching(DrafterRateLimitScope::Global, Duration::MAX));
@@ -447,7 +447,7 @@ mod tests {
         let owned = limiter.acquire(key, priority, DrafterRequestClass::Mutation).await.unwrap();
         assert!(owned.owns_retry_after_completion());
         let mut context = DrafterRequestContext::new(limiter.clone(), owned, key, priority);
-        let first = context.track_cleanup_feedback();
+        let first = context.track_retry_feedback();
         assert!(!first.take_matching(scope, delay));
         let result = context
             .execute(DrafterRequestClass::Mutation, || async {
@@ -457,7 +457,7 @@ mod tests {
             })
             .await;
         assert!(matches!(result, Err(DrafterRequestError::Inner(RequestError::RetryAfter(_)))));
-        let second = context.track_cleanup_feedback();
+        let second = context.track_retry_feedback();
         assert!(!second.take_matching(scope, delay));
         assert!(first.take_matching(scope, delay));
         assert!(!first.take_matching(scope, delay));
@@ -466,7 +466,7 @@ mod tests {
         // No subsequent real acquisition is needed for either control.
         let mut context =
             DrafterRequestContext::new(limiter.clone(), DrafterPermit::new(), key, priority);
-        let unowned = context.track_cleanup_feedback();
+        let unowned = context.track_retry_feedback();
         let mut calls = 0usize;
         let result = context
             .execute(DrafterRequestClass::Mutation, || {
@@ -480,7 +480,7 @@ mod tests {
         assert!(matches!(result, Err(DrafterRequestError::Inner(RequestError::RetryAfter(_)))));
         assert!(!unowned.take_matching(scope, delay));
         let mut context = DrafterRequestContext::new(limiter, DrafterPermit::new(), key, priority);
-        let unused = context.track_cleanup_feedback();
+        let unused = context.track_retry_feedback();
         context.cancel_unused().await;
         assert!(!unused.take_matching(scope, delay));
     }

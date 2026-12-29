@@ -375,6 +375,7 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_outbound_live_promoted_weight.proof.refines
 #print axioms teloxide_utf16_verification.model_outbound_retire_reservation.proof.refines
 #print axioms teloxide_utf16_verification.model_outbound_reservation_weight.proof.refines
+#print axioms teloxide_utf16_verification.model_outbound_owns_reservation.proof.refines
 
 #print axioms Teloxide.DrafterFailureStreak.confirmation_independent_of_origin
 #print axioms Teloxide.DrafterFailureStreak.reset_after_arbitrary_prefix

@@ -30,7 +30,7 @@ LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true
 LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true --run TraceManifest.lean > async-manifest.log
 python3 "$repo/scripts/check_async_protocol_contract.py" --formal async-proofs.log async-manifest.log
 # Additional independently specified executor continuation and abort lifecycle proofs.
-for name in ExecutorPollingContract LeaseContinuation CleanupFeedbackOwnership; do
+for name in ExecutorPollingContract LeaseContinuation CleanupFeedbackOwnership ReservationProgress FlushDemandContract; do
   cp -- "$source/$name.lean" "$work/"
   "${LEAN:-lean}" -DwarningAsError=true "$name.lean" > "$name.log"
   diff -u "$source/$name.axioms.txt" "$name.log"

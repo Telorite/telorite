@@ -3,13 +3,13 @@ use std::sync::atomic::Ordering;
 use tokio::{sync::oneshot, time::Instant};
 
 use super::{
-    acquire_request_context, await_terminal_call, checked_timer_deadline, complete_optional_permit,
-    request_scheduler_enabled, split_request_context, terminal_delivery_certainty,
-    wait_for_terminal_permit, DeliveryCertainty, DraftAbortError, DraftCommitError,
-    DraftFinishError, DraftFlushError, DrafterBackend, DrafterErrorClass, DrafterErrorDisposition,
-    DrafterEventKind, DrafterOperation, DrafterPermitCompletion, DrafterPriority,
-    DrafterRateLimiter, DrafterTerminalOutcome, PreviewSource, TerminalCall, TerminalFailure,
-    TerminalOutcome, TerminalWait, Worker,
+    acquire_request_context, apply_retry_feedback, await_terminal_call, checked_timer_deadline,
+    complete_optional_permit, request_scheduler_enabled, split_request_context,
+    terminal_delivery_certainty, wait_for_terminal_permit, DeliveryCertainty, DraftAbortError,
+    DraftCommitError, DraftFinishError, DraftFlushError, DrafterBackend, DrafterErrorClass,
+    DrafterErrorDisposition, DrafterEventKind, DrafterOperation, DrafterPermitCompletion,
+    DrafterPriority, DrafterRateLimiter, DrafterRequestContext, DrafterTerminalOutcome,
+    PreviewSource, TerminalCall, TerminalFailure, TerminalOutcome, TerminalWait, Worker,
 };
 
 impl<S, B, L> Worker<S, B, L>
@@ -99,7 +99,7 @@ where
             };
             let request_scheduling =
                 request_scheduler_enabled(&self.limiter, self.backend.as_ref());
-            let (mut permit, request_context) = if request_scheduling {
+            let (mut permit, mut request_context) = if request_scheduling {
                 split_request_context(
                     &self.limiter,
                     permit,
@@ -110,6 +110,8 @@ where
             } else {
                 (Some(permit), None)
             };
+            let primary_feedback =
+                request_context.as_mut().map(DrafterRequestContext::track_retry_feedback);
             if request_scheduling {
                 self.backend
                     .as_mut()
@@ -142,6 +144,7 @@ where
                                 &self.limiter,
                                 &mut permit,
                                 DrafterPermitCompletion::NoRequest,
+                                primary_feedback.as_ref(),
                             )
                             .await;
                             break TerminalOutcome::AcceptedWithoutId;
@@ -151,6 +154,7 @@ where
                         &self.limiter,
                         &mut permit,
                         DrafterPermitCompletion::Success,
+                        primary_feedback.as_ref(),
                     )
                     .await;
                     cleanup_feedback = self.run_success_cleanup(key).await;
@@ -167,6 +171,7 @@ where
                             &self.limiter,
                             &mut permit,
                             DrafterPermitCompletion::Failed,
+                            primary_feedback.as_ref(),
                         )
                         .await;
                         let disposition = DrafterErrorDisposition {
@@ -195,7 +200,13 @@ where
                         }
                         _ => DrafterPermitCompletion::Failed,
                     };
-                    complete_optional_permit(&self.limiter, &mut permit, completion).await;
+                    complete_optional_permit(
+                        &self.limiter,
+                        &mut permit,
+                        completion,
+                        primary_feedback.as_ref(),
+                    )
+                    .await;
                     last_failure_disposition = Some(disposition);
                     if let DrafterErrorClass::RetryAfter { delay, scope: _scope } =
                         disposition.class
@@ -231,6 +242,7 @@ where
                         &self.limiter,
                         &mut permit,
                         DrafterPermitCompletion::Failed,
+                        primary_feedback.as_ref(),
                     )
                     .await;
                     let disposition = DrafterErrorDisposition {
@@ -253,6 +265,7 @@ where
                         &self.limiter,
                         &mut permit,
                         DrafterPermitCompletion::Failed,
+                        primary_feedback.as_ref(),
                     )
                     .await;
                     let disposition = DrafterErrorDisposition {
@@ -312,7 +325,7 @@ where
                     .await
                     {
                         Ok(Ok(mut context)) => {
-                            cleanup_feedback = Some(context.track_cleanup_feedback());
+                            cleanup_feedback = Some(context.track_retry_feedback());
                             let backend =
                                 self.backend.as_mut().expect("backend exists for cleanup");
                             backend.set_request_context(Some(
@@ -541,7 +554,7 @@ where
             };
             let request_scheduling =
                 request_scheduler_enabled(&self.limiter, self.backend.as_ref());
-            let (mut permit, request_context) = if request_scheduling {
+            let (mut permit, mut request_context) = if request_scheduling {
                 split_request_context(
                     &self.limiter,
                     permit,
@@ -552,6 +565,8 @@ where
             } else {
                 (Some(permit), None)
             };
+            let primary_feedback =
+                request_context.as_mut().map(DrafterRequestContext::track_retry_feedback);
             if request_scheduling {
                 self.backend
                     .as_mut()
@@ -584,6 +599,7 @@ where
                                 &self.limiter,
                                 &mut permit,
                                 DrafterPermitCompletion::NoRequest,
+                                primary_feedback.as_ref(),
                             )
                             .await;
                             break TerminalOutcome::AcceptedWithoutId;
@@ -593,6 +609,7 @@ where
                         &self.limiter,
                         &mut permit,
                         DrafterPermitCompletion::Success,
+                        primary_feedback.as_ref(),
                     )
                     .await;
                     cleanup_feedback = self.run_success_cleanup(key).await;
@@ -609,6 +626,7 @@ where
                             &self.limiter,
                             &mut permit,
                             DrafterPermitCompletion::Failed,
+                            primary_feedback.as_ref(),
                         )
                         .await;
                         let disposition = DrafterErrorDisposition {
@@ -637,7 +655,13 @@ where
                         }
                         _ => DrafterPermitCompletion::Failed,
                     };
-                    complete_optional_permit(&self.limiter, &mut permit, completion).await;
+                    complete_optional_permit(
+                        &self.limiter,
+                        &mut permit,
+                        completion,
+                        primary_feedback.as_ref(),
+                    )
+                    .await;
                     last_failure_disposition = Some(disposition);
                     if let DrafterErrorClass::RetryAfter { delay, scope: _scope } =
                         disposition.class
@@ -671,6 +695,7 @@ where
                         &self.limiter,
                         &mut permit,
                         DrafterPermitCompletion::Failed,
+                        primary_feedback.as_ref(),
                     )
                     .await;
                     let disposition = DrafterErrorDisposition {
@@ -693,6 +718,7 @@ where
                         &self.limiter,
                         &mut permit,
                         DrafterPermitCompletion::Failed,
+                        primary_feedback.as_ref(),
                     )
                     .await;
                     let disposition = DrafterErrorDisposition {
@@ -751,7 +777,7 @@ where
                     .await
                     {
                         Ok(Ok(mut context)) => {
-                            cleanup_feedback = Some(context.track_cleanup_feedback());
+                            cleanup_feedback = Some(context.track_retry_feedback());
                             let backend =
                                 self.backend.as_mut().expect("backend exists for cleanup");
                             backend.set_request_context(Some(
@@ -891,7 +917,7 @@ where
                 .await
                 {
                     Ok(Ok(mut context)) => {
-                        cleanup_feedback = Some(context.track_cleanup_feedback());
+                        cleanup_feedback = Some(context.track_retry_feedback());
                         let backend = self.backend.as_mut().expect("backend exists for abort");
                         backend.set_request_context(Some(
                             context.with_enclosing_deadline(cleanup_deadline),
@@ -961,7 +987,7 @@ where
                 Some(DrafterOperation::Cleanup),
                 disposition,
             );
-            self.apply_cleanup_feedback(scope, delay, cleanup_feedback.as_ref());
+            apply_retry_feedback(&self.limiter, scope, delay, cleanup_feedback.as_ref());
         }
         if result.is_err() {
             if let Some(disposition) = error_disposition {

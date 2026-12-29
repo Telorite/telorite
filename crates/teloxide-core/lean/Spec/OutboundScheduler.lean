@@ -182,4 +182,10 @@ theorem reservationWeight_live_front {α : Type} (weight : α) (tail : Option α
 theorem reservationWeight_absent_front {α : Type} (tail : Option α) :
     reservationWeight none tail = tail := by rfl
 
+/-- Exact owner ticket and live scheduling identity are both required.
+The state owner supplies these observations; no map or lane lookup is
+claimed by this pure relation. -/
+def reservationOwns (sameIdentity exactTicket : Bool) : Bool :=
+  if exactTicket then sameIdentity else false
+
 end Teloxide.OutboundScheduler

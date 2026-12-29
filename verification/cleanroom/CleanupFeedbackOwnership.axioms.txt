@@ -5,3 +5,6 @@
 'CleanupFeedbackOwnership.differentObservationPreservesReceipt' depends on axioms: [propext]
 'CleanupFeedbackOwnership.eachObservationDecrementsOnlyItsOwnReceipt' depends on axioms: [propext]
 'CleanupFeedbackOwnership.exactlyOneObservationalOwner' does not depend on any axioms
+'CleanupFeedbackOwnership.differentAttemptIgnoresReceipt' depends on axioms: [propext]
+'CleanupFeedbackOwnership.differentAttemptPreservesReceipt' depends on axioms: [propext]
+'CleanupFeedbackOwnership.freshAttemptRequiresDirectFeedback' depends on axioms: [propext, Quot.sound]

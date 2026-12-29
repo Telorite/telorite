@@ -33,4 +33,7 @@ def retireReservation (stale queued : Usize) (ownerMissing : Bool) : Bool :=
 def reservationWeight (promoted parkedHead : Option U32) : Option U32 :=
   Teloxide.OutboundScheduler.reservationWeight promoted parkedHead
 
+def ownsReservation (sameIdentity exactTicket : Bool) : Bool :=
+  Teloxide.OutboundScheduler.reservationOwns sameIdentity exactTicket
+
 end outbound_scheduler_spec

@@ -897,6 +897,9 @@ lean_rust::lean! {
 
     def reservationWeight (promoted parkedHead : Option U32) : Option U32 :=
       Teloxide.OutboundScheduler.reservationWeight promoted parkedHead
+
+    def ownsReservation (sameIdentity exactTicket : Bool) : Bool :=
+      Teloxide.OutboundScheduler.reservationOwns sameIdentity exactTicket
     "#
 }
 
@@ -953,6 +956,11 @@ pub fn model_outbound_reservation_weight(
     parked_head: Option<u32>,
 ) -> Option<u32> {
     outbound_scheduler_policy::reservation_weight(promoted, parked_head)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::owns_reservation)]
+pub fn model_outbound_owns_reservation(same_identity: bool, exact_ticket: bool) -> bool {
+    outbound_scheduler_policy::owns_reservation(same_identity, exact_ticket)
 }
 
 #[path = "drafter_preview_address_policy.rs"]

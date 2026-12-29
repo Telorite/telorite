@@ -20,7 +20,7 @@ use tracing::Instrument;
 
 use super::{
     observer::{next_instance_id, DrafterErrorEvent},
-    outbound::CleanupFeedbackReceipt,
+    outbound::RetryFeedbackReceipt,
     preview_failure_policy::{count_after_observation, limit_reached},
     AccumulatorSource, CleanupFailure, DeliveryCertainty, DraftAbortError, DraftCommitError,
     DraftConfig, DraftFinishError, DraftFlushError, DraftPushError, DraftRevision, DraftStartError,
@@ -84,6 +84,31 @@ enum Command<B: DrafterBackend> {
 struct FlushWaiter {
     target: DraftRevision,
     reply: oneshot::Sender<Result<DraftRevision, DraftFlushError>>,
+}
+
+fn prune_closed_flush_waiters(waiters: &mut Vec<FlushWaiter>) {
+    waiters.retain(|waiter| !waiter.reply.is_closed());
+}
+
+fn has_live_flush_demand(waiters: &[FlushWaiter], last_delivered: DraftRevision) -> bool {
+    waiters.iter().any(|waiter| !waiter.reply.is_closed() && waiter.target > last_delivered)
+}
+
+/// Drop closes the receiving end before waking the worker. A cancellation
+/// must not leave the worker observing a still-live flush demand.
+struct FlushReplyWait<'a> {
+    receiver: oneshot::Receiver<Result<DraftRevision, DraftFlushError>>,
+    cancelled: &'a Notify,
+    completed: bool,
+}
+
+impl Drop for FlushReplyWait<'_> {
+    fn drop(&mut self) {
+        self.receiver.close();
+        if !self.completed {
+            self.cancelled.notify_one();
+        }
+    }
 }
 
 enum PreviewRunResult<B: DrafterBackend> {
@@ -166,10 +191,12 @@ where
         DrafterPermitCompletion::RetryAfter { scope, duration } => Some((scope, duration)),
         _ => None,
     };
+    // The particular lease, not the limiter capability, owns completion.
+    let completion_owned = permit.owns_retry_after_completion();
     permit.complete(completion).await;
     if let Some((scope, duration)) = retry_after {
-        if !limiter.completion_handles_retry_after() {
-            limiter.penalize(scope, duration);
+        if !completion_owned {
+            apply_retry_feedback(limiter, scope, duration, None);
         }
     }
 }
@@ -199,15 +226,33 @@ where
         && backend.is_some_and(DrafterBackend::supports_request_scheduler)
 }
 
+fn apply_retry_feedback<L>(
+    limiter: &L,
+    scope: super::DrafterRateLimitScope,
+    delay: Duration,
+    feedback: Option<&RetryFeedbackReceipt>,
+) where
+    L: DrafterRateLimiter,
+{
+    if !feedback.is_some_and(|receipt| receipt.take_matching(scope, delay)) {
+        limiter.penalize(scope, delay);
+    }
+}
+
 async fn complete_optional_permit<L>(
     limiter: &L,
     permit: &mut Option<DrafterPermit>,
     completion: DrafterPermitCompletion,
+    feedback: Option<&RetryFeedbackReceipt>,
 ) where
     L: DrafterRateLimiter,
 {
     if let Some(permit) = permit.take() {
         complete_permit(limiter, permit, completion).await;
+    } else if let DrafterPermitCompletion::RetryAfter { scope, duration } = completion {
+        // A transferred permit is not evidence that the observed request
+        // actually completed through an owning lease.
+        apply_retry_feedback(limiter, scope, duration, feedback);
     }
 }
 
@@ -410,6 +455,7 @@ where
     source_failed: fn(&S) -> bool,
     failure_notify: Arc<Notify>,
     notify: Arc<Notify>,
+    flush_cancelled: Arc<Notify>,
     command_rx: mpsc::Receiver<Command<B>>,
     backend: Option<B>,
     limiter: L,
@@ -517,6 +563,7 @@ where
 
     async fn run_loop(&mut self) {
         loop {
+            prune_closed_flush_waiters(&mut self.flush_waiters);
             if self.source_failed() {
                 self.record_source_failure_stop();
                 return;
@@ -555,6 +602,7 @@ where
                     }
                 },
                 _ = self.notify.notified() => {},
+                _ = self.flush_cancelled.notified() => {},
                 _ = async {
                     if let Some(deadline) = deadline {
                         tokio::time::sleep_until(deadline).await;
@@ -684,8 +732,7 @@ where
         let now = Instant::now();
         let current_revision = self.source.current_revision();
         let base_wait = if current_revision > self.last_delivered {
-            let flush_requested =
-                self.flush_waiters.iter().any(|waiter| waiter.target > self.last_delivered);
+            let flush_requested = has_live_flush_demand(&self.flush_waiters, self.last_delivered);
             if flush_requested {
                 Duration::ZERO
             } else {
@@ -720,19 +767,17 @@ where
         let now = Instant::now();
         let current_revision = self.source.current_revision();
         let changed = current_revision > self.last_delivered;
-        let flush_requested =
-            self.flush_waiters.iter().any(|waiter| waiter.target > self.last_delivered);
+        let flush_requested = has_live_flush_demand(&self.flush_waiters, self.last_delivered);
+        let coalesced_due = changed
+            && self.source.dirty_since().is_some_and(|since| {
+                preview_wait_remaining(now, since, self.config.coalesce_window).is_zero()
+            });
         let cadence_due = self.last_attempt.is_none_or(|last_attempt| {
             preview_wait_remaining(now, last_attempt, self.config.min_update_interval).is_zero()
         });
         let retry_due = self.retry_not_before.is_none_or(|retry| retry.remaining(now).is_zero());
-        let changed_due = changed
-            && (flush_requested
-                || self.source.dirty_since().is_some_and(|since| {
-                    preview_wait_remaining(now, since, self.config.coalesce_window).is_zero()
-                }))
-            && cadence_due
-            && retry_due;
+        let changed_due = changed && (flush_requested || coalesced_due) && cadence_due && retry_due;
+        let flush_only = changed_due && !coalesced_due;
         let refresh_due = !changed
             && self.capabilities.expires_without_refresh
             && self.next_watchdog.is_some_and(|deadline| now >= deadline)
@@ -775,21 +820,61 @@ where
             self.complete_flushes();
             return PreviewRunResult::Continue;
         }
-        let permit = tokio::select! {
-            permit = self.limiter.acquire(key, priority, request_class) => match permit {
-                Ok(permit) => permit,
-                Err(error) => {
-                    self.retry_not_before = Some(PreviewRetryDelay::new(self.retry_delay));
-                    self.fail_flushes(error);
-                    return PreviewRunResult::Continue;
+        let acquisition = {
+            let acquire = self.limiter.acquire(key, priority, request_class);
+            tokio::pin!(acquire);
+            loop {
+                tokio::select! {
+                    permit = &mut acquire => break permit,
+                    command = self.command_rx.recv() => match command {
+                        Some(Command::Flush { reply, .. }) if reply.is_closed() => {
+                            // A caller which left before worker admission must
+                            // not cancel an otherwise valid pending acquire.
+                        }
+                        command => return PreviewRunResult::Command(command),
+                    },
+                    _ = self.flush_cancelled.notified() => {
+                        prune_closed_flush_waiters(&mut self.flush_waiters);
+                        // Preserve the very same acquisition while a live
+                        // flush or ordinary coalesced preview still needs it.
+                        if flush_only
+                            && !has_live_flush_demand(&self.flush_waiters, self.last_delivered)
+                            && !self.source.dirty_since().is_some_and(|since| {
+                                preview_wait_remaining(
+                                    Instant::now(),
+                                    since,
+                                    self.config.coalesce_window,
+                                ).is_zero()
+                            })
+                        {
+                            return PreviewRunResult::Continue;
+                        }
+                    }
                 }
-            },
-            command = self.command_rx.recv() => {
-                return PreviewRunResult::Command(command);
+            }
+        };
+        let permit = match acquisition {
+            Ok(permit) => permit,
+            Err(error) => {
+                self.retry_not_before = Some(PreviewRetryDelay::new(self.retry_delay));
+                self.fail_flushes(error);
+                return PreviewRunResult::Continue;
             }
         };
 
-        if !self.source.is_running() {
+        // Grant and cancellation can both become ready in one select poll.
+        // Re-evaluate the urgency before any backend call; a vanished flush
+        // does not cancel the underlying dirty revision or an ordinary due
+        // preview. A granted but unused reservation is explicitly refunded.
+        prune_closed_flush_waiters(&mut self.flush_waiters);
+        if !self.source.is_running()
+            || (flush_only
+                && !has_live_flush_demand(&self.flush_waiters, self.last_delivered)
+                && !self.source.dirty_since().is_some_and(|since| {
+                    preview_wait_remaining(Instant::now(), since, self.config.coalesce_window)
+                        .is_zero()
+                }))
+        {
             complete_permit(&self.limiter, permit, DrafterPermitCompletion::NoRequest).await;
             return PreviewRunResult::Continue;
         }
@@ -845,11 +930,13 @@ where
             };
             Some(deadline)
         };
-        let (mut permit, request_context) = if request_scheduling {
+        let (mut permit, mut request_context) = if request_scheduling {
             split_request_context(&self.limiter, permit, key, priority, self.config.request_timeout)
         } else {
             (Some(permit), None)
         };
+        let primary_feedback =
+            request_context.as_mut().map(DrafterRequestContext::track_retry_feedback);
         if request_scheduling {
             self.backend
                 .as_mut()
@@ -884,6 +971,7 @@ where
                     &self.limiter,
                     &mut permit,
                     DrafterPermitCompletion::Success,
+                    primary_feedback.as_ref(),
                 )
                 .await;
                 self.preview_state = WorkerPreviewState::AcceptedWithoutId(snapshot.revision);
@@ -896,6 +984,7 @@ where
                     &self.limiter,
                     &mut permit,
                     DrafterPermitCompletion::Success,
+                    primary_feedback.as_ref(),
                 )
                 .await;
                 let skipped_from = DraftRevision(self.last_delivered.get().saturating_add(1));
@@ -932,6 +1021,7 @@ where
                         &self.limiter,
                         &mut permit,
                         DrafterPermitCompletion::Failed,
+                        primary_feedback.as_ref(),
                     )
                     .await;
                     let retry_safe = retry_safe_after_timeout;
@@ -958,7 +1048,13 @@ where
                         }
                         _ => DrafterPermitCompletion::Failed,
                     };
-                    complete_optional_permit(&self.limiter, &mut permit, completion).await;
+                    complete_optional_permit(
+                        &self.limiter,
+                        &mut permit,
+                        completion,
+                        primary_feedback.as_ref(),
+                    )
+                    .await;
                     self.record_error(
                         DrafterEventKind::PreviewError,
                         Some(snapshot.revision),
@@ -973,6 +1069,7 @@ where
                     &self.limiter,
                     &mut permit,
                     DrafterPermitCompletion::Failed,
+                    primary_feedback.as_ref(),
                 )
                 .await;
                 let retry_safe = retry_safe_after_timeout;
@@ -1054,8 +1151,13 @@ where
         let segment = self.segment;
         let mut remaining = Vec::with_capacity(self.flush_waiters.len());
         for waiter in self.flush_waiters.drain(..) {
+            if waiter.reply.is_closed() {
+                continue;
+            }
             if waiter.target <= last_delivered {
-                let _ = waiter.reply.send(Ok(last_delivered));
+                if waiter.reply.send(Ok(last_delivered)).is_err() {
+                    continue;
+                }
                 emit_event(
                     &observer,
                     DrafterEvent {
@@ -1089,10 +1191,19 @@ where
     async fn handle_command(&mut self, command: Command<B>) -> bool {
         match command {
             Command::Flush { target, reply } => {
+                prune_closed_flush_waiters(&mut self.flush_waiters);
+                if reply.is_closed() {
+                    return true;
+                }
                 self.record(DrafterEventKind::FlushStart, Some(target), None);
                 if target <= self.last_delivered {
-                    let _ = reply.send(Ok(self.last_delivered));
-                    self.record(DrafterEventKind::FlushComplete, Some(self.last_delivered), None);
+                    if reply.send(Ok(self.last_delivered)).is_ok() {
+                        self.record(
+                            DrafterEventKind::FlushComplete,
+                            Some(self.last_delivered),
+                            None,
+                        );
+                    }
                 } else if let Some(error) = self.preview_state.flush_error(target) {
                     let _ = reply.send(Err(error));
                 } else if !self.source.is_running() {
@@ -1122,7 +1233,7 @@ where
     async fn run_success_cleanup(
         &mut self,
         key: DrafterRateLimitKey,
-    ) -> Option<CleanupFeedbackReceipt> {
+    ) -> Option<RetryFeedbackReceipt> {
         let mut feedback = None;
         let request_scheduling = request_scheduler_enabled(&self.limiter, self.backend.as_ref());
         let cleanup_possible =
@@ -1158,7 +1269,7 @@ where
             .await
             {
                 Ok(Ok(mut context)) => {
-                    feedback = Some(context.track_cleanup_feedback());
+                    feedback = Some(context.track_retry_feedback());
                     self.backend
                         .as_mut()
                         .expect("backend exists for successful cleanup")
@@ -1201,7 +1312,7 @@ where
     fn observe_success_cleanup_result(
         &mut self,
         result: Result<Result<(), B::Error>, tokio::time::error::Elapsed>,
-        feedback: Option<&CleanupFeedbackReceipt>,
+        feedback: Option<&RetryFeedbackReceipt>,
     ) {
         match result {
             Ok(Ok(())) => {}
@@ -1251,7 +1362,7 @@ where
     fn observe_cleanup_failure(
         &mut self,
         failure: CleanupFailure<B::Error>,
-        feedback: Option<&CleanupFeedbackReceipt>,
+        feedback: Option<&RetryFeedbackReceipt>,
     ) {
         let disposition = self
             .backend
@@ -1261,22 +1372,11 @@ where
         self.observe_cleanup_disposition(disposition, Some(failure.message_id), feedback);
     }
 
-    fn apply_cleanup_feedback(
-        &self,
-        scope: super::DrafterRateLimitScope,
-        delay: Duration,
-        feedback: Option<&CleanupFeedbackReceipt>,
-    ) {
-        if !feedback.is_some_and(|receipt| receipt.take_matching(scope, delay)) {
-            self.limiter.penalize(scope, delay);
-        }
-    }
-
     fn observe_cleanup_disposition(
         &self,
         disposition: DrafterErrorDisposition,
         preview_message_id: Option<teloxide_core::types::MessageId>,
-        feedback: Option<&CleanupFeedbackReceipt>,
+        feedback: Option<&RetryFeedbackReceipt>,
     ) {
         if let DrafterErrorClass::RetryAfter { delay, scope } = disposition.class {
             self.record_error_with_preview_message_id(
@@ -1286,7 +1386,7 @@ where
                 preview_message_id,
                 disposition,
             );
-            self.apply_cleanup_feedback(scope, delay, feedback);
+            apply_retry_feedback(&self.limiter, scope, delay, feedback);
         }
         self.record_error_with_preview_message_id(
             DrafterEventKind::CleanupError,
@@ -1316,6 +1416,7 @@ where
     source: Arc<S>,
     source_failed: fn(&S) -> bool,
     commands: mpsc::Sender<Command<B>>,
+    flush_cancelled: Arc<Notify>,
     worker: Option<tokio::task::JoinHandle<()>>,
     generation: Arc<Mutex<Option<DrafterGeneration>>>,
     _limiter: PhantomData<L>,
@@ -1425,6 +1526,7 @@ where
         );
         let source = Arc::new(source);
         let notify = Arc::new(Notify::new());
+        let flush_cancelled = Arc::new(Notify::new());
         let failure_notify = Arc::new(Notify::new());
         let (commands, command_rx) = mpsc::channel(16);
         let worker = Worker {
@@ -1436,6 +1538,7 @@ where
             source_failed,
             failure_notify: Arc::clone(&failure_notify),
             notify: Arc::clone(&notify),
+            flush_cancelled: Arc::clone(&flush_cancelled),
             command_rx,
             backend: Some(backend),
             limiter,
@@ -1505,6 +1608,7 @@ where
                 source,
                 source_failed,
                 commands,
+                flush_cancelled,
                 worker: Some(worker),
                 generation,
                 _limiter: PhantomData,
@@ -1539,6 +1643,9 @@ where
     /// Waits until a revision existing at call time has been delivered.
     /// A revision whose accumulator produces no preview is settled locally;
     /// this does not confirm a remote message or reset backend failure history.
+    /// Dropping an admitted flush withdraws its waiting demand; it does not
+    /// discard the dirty revision or recall a backend operation already
+    /// started.
     pub async fn flush(&self) -> Result<DraftRevision, DraftFlushError> {
         let target = self.source.current_revision();
         if (self.source_failed)(&self.source) {
@@ -1549,7 +1656,11 @@ where
             .send(Command::Flush { target, reply })
             .await
             .map_err(|_| DraftFlushError::WorkerStopped)?;
-        receiver.await.map_err(|_| DraftFlushError::WorkerStopped)?
+        let mut waiting =
+            FlushReplyWait { receiver, cancelled: &self.flush_cancelled, completed: false };
+        let result = (&mut waiting.receiver).await;
+        waiting.completed = true;
+        result.map_err(|_| DraftFlushError::WorkerStopped)?
     }
 
     /// Commits the current segment and reopens the producer for a new one.
@@ -2600,6 +2711,319 @@ mod tests {
         }
 
         fn penalize(&self, _scope: DrafterRateLimitScope, _retry_after: Duration) {}
+    }
+
+    #[tokio::test]
+    async fn closed_flush_waiters_are_removed_without_losing_live_targets() {
+        let cancelled = Notify::new();
+        let (first, first_receiver) = oneshot::channel();
+        let (second, second_receiver) = oneshot::channel();
+        let (third, third_receiver) = oneshot::channel();
+        let (fourth, fourth_receiver) = oneshot::channel();
+        let abandoned =
+            FlushReplyWait { receiver: first_receiver, cancelled: &cancelled, completed: false };
+        let also_abandoned =
+            FlushReplyWait { receiver: fourth_receiver, cancelled: &cancelled, completed: false };
+        let mut waiters = vec![
+            FlushWaiter { target: DraftRevision(3), reply: first },
+            FlushWaiter { target: DraftRevision(1), reply: second },
+            FlushWaiter { target: DraftRevision(2), reply: third },
+            FlushWaiter { target: DraftRevision(4), reply: fourth },
+        ];
+
+        drop(abandoned);
+        drop(also_abandoned);
+        // Notify may coalesce two cancellations into one wake. Pruning must
+        // observe both closed receivers, not assume a one-to-one wake count.
+        tokio::time::timeout(Duration::from_secs(1), cancelled.notified()).await.unwrap();
+        assert!(waiters[0].reply.is_closed() && waiters[3].reply.is_closed());
+        assert!(!has_live_flush_demand(&waiters, DraftRevision(2)));
+        prune_closed_flush_waiters(&mut waiters);
+        assert_eq!(
+            waiters.iter().map(|waiter| waiter.target).collect::<Vec<_>>(),
+            vec![DraftRevision(1), DraftRevision(2)]
+        );
+        assert!(has_live_flush_demand(&waiters, DraftRevision(1)));
+
+        drop(second_receiver);
+        prune_closed_flush_waiters(&mut waiters);
+        assert_eq!(waiters.len(), 1);
+        assert_eq!(waiters[0].target, DraftRevision(2));
+        drop(third_receiver);
+        prune_closed_flush_waiters(&mut waiters);
+        assert!(waiters.is_empty());
+    }
+
+    #[derive(Clone, Default)]
+    struct FlushGateLimiter {
+        started: Arc<AtomicUsize>,
+        cancelled: Arc<AtomicUsize>,
+        entered: Arc<Notify>,
+        released: Arc<Notify>,
+        cancellation_observed: Arc<Notify>,
+        completions: Arc<Mutex<Vec<DrafterPermitCompletion>>>,
+    }
+
+    struct FlushPermitProbe(Arc<Mutex<Vec<DrafterPermitCompletion>>>);
+
+    impl crate::drafter::limiter::DrafterPermitLease for FlushPermitProbe {
+        fn complete(
+            self: Box<Self>,
+            completion: DrafterPermitCompletion,
+        ) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+            self.0.lock().unwrap().push(completion);
+            Box::pin(async {})
+        }
+    }
+
+    struct PendingFlushAcquire<'a> {
+        gate: &'a FlushGateLimiter,
+        completed: bool,
+    }
+
+    impl Drop for PendingFlushAcquire<'_> {
+        fn drop(&mut self) {
+            if !self.completed {
+                self.gate.cancelled.fetch_add(1, Ordering::SeqCst);
+                self.gate.cancellation_observed.notify_one();
+            }
+        }
+    }
+
+    impl DrafterRateLimiter for FlushGateLimiter {
+        async fn acquire(
+            &self,
+            _key: DrafterRateLimitKey,
+            priority: DrafterPriority,
+            _request_class: DrafterRequestClass,
+        ) -> Result<DrafterPermit, DrafterAcquireError> {
+            if matches!(priority, DrafterPriority::ChangedPreview | DrafterPriority::RefreshPreview)
+            {
+                let mut pending = PendingFlushAcquire { gate: self, completed: false };
+                self.started.fetch_add(1, Ordering::SeqCst);
+                self.entered.notify_one();
+                self.released.notified().await;
+                pending.completed = true;
+                return Ok(DrafterPermit::from_lease(FlushPermitProbe(Arc::clone(
+                    &self.completions,
+                ))));
+            }
+            Ok(DrafterPermit::new())
+        }
+
+        fn penalize(&self, _scope: DrafterRateLimitScope, _retry_after: Duration) {}
+    }
+
+    #[derive(Default)]
+    struct FlushLifecycleProbe {
+        accepted: Notify,
+        preview: Notify,
+        completed: AtomicUsize,
+    }
+
+    impl DrafterObserver for FlushLifecycleProbe {
+        fn record(&self, event: DrafterEvent) {
+            match event.kind {
+                DrafterEventKind::FlushStart => self.accepted.notify_one(),
+                DrafterEventKind::FlushComplete => {
+                    self.completed.fetch_add(1, Ordering::SeqCst);
+                }
+                DrafterEventKind::PreviewSuccess => self.preview.notify_one(),
+                _ => {}
+            }
+        }
+    }
+
+    fn flush_cancellation_config() -> DraftConfig {
+        DraftConfig {
+            coalesce_window: Duration::from_secs(30),
+            min_update_interval: Duration::from_millis(1),
+            ..DraftConfig::default()
+        }
+    }
+
+    async fn await_flush_probe(notify: &Notify) {
+        tokio::time::timeout(Duration::from_secs(1), notify.notified()).await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelled_flush_withdraws_only_urgent_admission_and_normal_preview_recovers() {
+        let gate = FlushGateLimiter::default();
+        let observer = Arc::new(FlushLifecycleProbe::default());
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let backend = FakeBackend { previews: Arc::clone(&previews), ..FakeBackend::default() };
+        let (drafter, sink) = Drafter::snapshots_with_observer(
+            backend,
+            gate.clone(),
+            flush_cancellation_config(),
+            observer.clone(),
+        )
+        .unwrap();
+        let revision = sink.update("dirty".to_owned()).unwrap();
+        let mut flush = Box::pin(drafter.flush());
+        assert!(futures::poll!(&mut flush).is_pending());
+        await_flush_probe(&observer.accepted).await;
+        await_flush_probe(&gate.entered).await;
+
+        drop(flush);
+        await_flush_probe(&gate.cancellation_observed).await;
+        assert_eq!(gate.started.load(Ordering::SeqCst), 1);
+        assert!(previews.lock().unwrap().is_empty());
+
+        // The dirty revision is still eligible at its ordinary deadline,
+        // with no live flush caller forcing another preview acquisition.
+        tokio::time::advance(Duration::from_secs(30)).await;
+        await_flush_probe(&gate.entered).await;
+        gate.released.notify_one();
+        await_flush_probe(&observer.preview).await;
+        assert_eq!(gate.started.load(Ordering::SeqCst), 2);
+        assert_eq!(&*previews.lock().unwrap(), &["dirty"]);
+        assert_eq!(observer.completed.load(Ordering::SeqCst), 0);
+        assert_eq!(drafter.flush().await.unwrap(), revision);
+        drafter.abort().await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelled_flush_does_not_restart_ordinary_due_admission() {
+        let gate = FlushGateLimiter::default();
+        let observer = Arc::new(FlushLifecycleProbe::default());
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let backend = FakeBackend { previews: Arc::clone(&previews), ..FakeBackend::default() };
+        let (drafter, sink) = Drafter::snapshots_with_observer(
+            backend,
+            gate.clone(),
+            flush_cancellation_config(),
+            observer.clone(),
+        )
+        .unwrap();
+        let revision = sink.update("ordinary".to_owned()).unwrap();
+        tokio::time::advance(Duration::from_secs(30)).await;
+        await_flush_probe(&gate.entered).await;
+
+        // A single closed command already accepted into the normal channel
+        // is not live demand and must not interrupt this ordinary acquire.
+        let (reply, receiver) = oneshot::channel();
+        drop(receiver);
+        assert!(drafter.commands.send(Command::Flush { target: revision, reply }).await.is_ok());
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(gate.started.load(Ordering::SeqCst), 1);
+        assert_eq!(gate.cancelled.load(Ordering::SeqCst), 0);
+
+        let mut flush = Box::pin(drafter.flush());
+        assert!(futures::poll!(&mut flush).is_pending());
+        await_flush_probe(&observer.accepted).await;
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let starts = gate.started.load(Ordering::SeqCst);
+        let cancellations = gate.cancelled.load(Ordering::SeqCst);
+        drop(flush);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(gate.started.load(Ordering::SeqCst), starts);
+        assert_eq!(gate.cancelled.load(Ordering::SeqCst), cancellations);
+
+        gate.released.notify_one();
+        await_flush_probe(&observer.preview).await;
+        assert_eq!(&*previews.lock().unwrap(), &["ordinary"]);
+        assert_eq!(observer.completed.load(Ordering::SeqCst), 0);
+        drafter.abort().await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn simultaneous_flush_cancellation_and_grant_never_force_obsolete_urgency() {
+        let gate = FlushGateLimiter::default();
+        let observer = Arc::new(FlushLifecycleProbe::default());
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let backend = FakeBackend { previews: Arc::clone(&previews), ..FakeBackend::default() };
+        let (drafter, sink) = Drafter::snapshots_with_observer(
+            backend,
+            gate.clone(),
+            flush_cancellation_config(),
+            observer.clone(),
+        )
+        .unwrap();
+        sink.update("ordinary later".to_owned()).unwrap();
+        let mut flush = Box::pin(drafter.flush());
+        assert!(futures::poll!(&mut flush).is_pending());
+        await_flush_probe(&observer.accepted).await;
+        await_flush_probe(&gate.entered).await;
+
+        // Both readiness and withdrawal are published without an intervening
+        // worker poll. Either branch can win: no request may start, and a
+        // completed acquisition must receive exactly NoRequest.
+        gate.released.notify_one();
+        drop(flush);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert!(previews.lock().unwrap().is_empty());
+        assert_eq!(observer.completed.load(Ordering::SeqCst), 0);
+        {
+            let completions = gate.completions.lock().unwrap();
+            assert!(
+                completions.is_empty()
+                    || completions.as_slice() == [DrafterPermitCompletion::NoRequest]
+            );
+        }
+        drafter.abort().await.unwrap();
+    }
+
+    async fn check_live_flush_after_peer_cancellation(stop: bool) {
+        let gate = FlushGateLimiter::default();
+        let observer = Arc::new(FlushLifecycleProbe::default());
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let backend = FakeBackend { previews: Arc::clone(&previews), ..FakeBackend::default() };
+        let (drafter, sink) = Drafter::snapshots_with_observer(
+            backend,
+            gate.clone(),
+            flush_cancellation_config(),
+            observer.clone(),
+        )
+        .unwrap();
+        sink.update("first".to_owned()).unwrap();
+        let mut first = Box::pin(drafter.flush());
+        assert!(futures::poll!(&mut first).is_pending());
+        await_flush_probe(&observer.accepted).await;
+        await_flush_probe(&gate.entered).await;
+
+        let latest = sink.update("latest".to_owned()).unwrap();
+        let mut live = Box::pin(drafter.flush());
+        assert!(futures::poll!(&mut live).is_pending());
+        await_flush_probe(&observer.accepted).await;
+        // Allow the accepted live command to settle back into a pending
+        // acquire, without advancing anywhere near the coalescing deadline.
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let starts = gate.started.load(Ordering::SeqCst);
+        let cancellations = gate.cancelled.load(Ordering::SeqCst);
+
+        drop(first);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(gate.started.load(Ordering::SeqCst), starts);
+        assert_eq!(gate.cancelled.load(Ordering::SeqCst), cancellations);
+
+        if stop {
+            let handle = drafter.handle();
+            tokio::time::timeout(Duration::from_secs(1), handle.stop()).await.unwrap().unwrap();
+            assert!(matches!(live.await, Err(DraftFlushError::WorkerStopped)));
+            assert_eq!(observer.completed.load(Ordering::SeqCst), 0);
+            assert!(previews.lock().unwrap().is_empty());
+            assert!(matches!(sink.update("closed".to_owned()), Err(DraftPushError::Closed)));
+        } else {
+            gate.released.notify_one();
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(1), live).await.unwrap().unwrap(),
+                latest
+            );
+            assert_eq!(&*previews.lock().unwrap(), &["latest"]);
+            assert_eq!(observer.completed.load(Ordering::SeqCst), 1);
+            drafter.abort().await.unwrap();
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelled_flush_peer_does_not_restart_live_admission() {
+        check_live_flush_after_peer_cancellation(false).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelled_flush_peer_does_not_prevent_terminal_shutdown() {
+        check_live_flush_after_peer_cancellation(true).await;
     }
 
     #[tokio::test(start_paused = true)]

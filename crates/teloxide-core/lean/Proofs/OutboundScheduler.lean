@@ -148,4 +148,11 @@ theorem model_outbound_reservation_weight.proof.refines :
   intro promoted parkedHead
   cases promoted <;> cases parkedHead <;> rfl
 
+unseal Result in
+@[utf16_audit]
+theorem model_outbound_owns_reservation.proof.refines :
+    model_outbound_owns_reservation.obligation.refines := by
+  intro sameIdentity exactTicket
+  cases sameIdentity <;> cases exactTicket <;> rfl
+
 end teloxide_utf16_verification

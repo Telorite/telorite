@@ -246,6 +246,10 @@ def teloxide_utf16_verification.model_outbound_retire_reservation.obligation.ref
 def teloxide_utf16_verification.model_outbound_reservation_weight.obligation.refines : Prop :=
   ∀ promoted parked_head, teloxide_utf16_verification.model_outbound_reservation_weight promoted parked_head = ok (_root_.outbound_scheduler_spec.reservationWeight promoted parked_head)
 
+/-- `refines` of `crate::model_outbound_owns_reservation`. -/
+def teloxide_utf16_verification.model_outbound_owns_reservation.obligation.refines : Prop :=
+  ∀ same_identity exact_ticket, teloxide_utf16_verification.model_outbound_owns_reservation same_identity exact_ticket = ok (_root_.outbound_scheduler_spec.ownsReservation same_identity exact_ticket)
+
 /-- `refines` of `crate::model_drafter_preview_address`. -/
 def teloxide_utf16_verification.model_drafter_preview_address.obligation.refines : Prop :=
   ∀ business modern receiver callback, teloxide_utf16_verification.model_drafter_preview_address business modern receiver callback = ok (_root_.drafter_preview_address_spec.routeCode business modern receiver callback)

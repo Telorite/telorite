@@ -697,6 +697,15 @@ label = "refines"
 spec = "outbound_scheduler_spec.reservationWeight"
 axioms = ["Quot.sound", "propext"]
 
+# F1 PROPOSAL: provisional refinement axiom row until actual extraction/kernel audit.
+[[obligation]]
+rust_model = "crate::model_outbound_owns_reservation"
+lean_model = "teloxide_utf16_verification.model_outbound_owns_reservation"
+items = ["crate::model_outbound_owns_reservation", "crate::outbound_scheduler_policy::owns_reservation"]
+label = "refines"
+spec = "outbound_scheduler_spec.ownsReservation"
+axioms = ["Quot.sound", "propext"]
+
 [[obligation]]
 rust_model = "crate::model_outbox_executor_admission"
 lean_model = "teloxide_utf16_verification.model_outbox_executor_admission"

@@ -966,6 +966,11 @@ axioms = ["Quot.sound", "propext"]
 name = "teloxide_utf16_verification.model_outbound_reservation_weight.proof.refines"
 axioms = ["Quot.sound", "propext"]
 
+# F1 PROPOSAL: provisional until actual generated proof and kernel audit.
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_owns_reservation.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
 [[theorem]]
 name = "teloxide_utf16_verification.model_outbox_executor_admission.proof.refines"
 axioms = ["Quot.sound", "propext"]

@@ -248,10 +248,21 @@ blocked candidate. A held global window stops the whole downstream drain
 expires, admission rechecks every constraint. A longer chat, class or
 resource pause cannot extend a shorter global reservation. An eligible
 owner proceeds and the hold is re-armed for the next parked candidate.
-Ownership can remain with the current
-live ordering lane, but after that lane has fully drained and been
-retired, a new lane with the same key does not inherit the reservation's
-owner exemption. Older parked work retains its existing hold. Once the
+A lane lifetime identifies where to wake the exact waiting owner job.
+The admission exemption belongs only to that job, not to subsequent jobs
+of the same live lane or a new lane with a reused key. Older parked work
+retains its hold even while the owning lane progresses. Lane ordering
+and capacity rules are unchanged.
+
+For a fixed single rolling window of positive duration W, with ready
+highest-priority feasible tickets, no other blocking scopes or penalties,
+and timely admission passes and predecessor completions, a parked full-
+window ticket behind a granted owner cannot be postponed by later lane
+successors: it fits by the next W boundary after the owner's debit. Each
+earlier full-window ticket adds at most one W to that bound. Cancelling an
+earlier ticket removes its wait; aging to highest priority preserves FIFO
+against later arrivals. Multiple windows, external pauses and predecessors
+that never finish are separate constraints, not covered by this bound. Once the
 selected owner is no longer waiting, cancellation of the last live parked
 ticket releases the hold immediately. A partial cancellation does not.
 
@@ -869,6 +880,14 @@ so legacy implementations remain source-compatible. Existing custom backends
 remain legacy operation-level schedulers by default; scheduler-aware custom
 backends must keep success cleanup outside `finish`/`commit_segment` and opt
 into the new hook when they issue cleanup requests.
+
+For an observable typed retry classification, the Drafter worker uses the actual
+completed permit or a matching operation-local completion receipt as evidence
+that scheduler feedback was handled. A limiter capability flag or admission of a
+request context alone does not establish feedback ownership. Each primary retry
+attempt and each separate cleanup has its own receipt collector. If the
+observable classification has no matching completion owner, the worker applies
+the guidance directly. The public retry budget and result contract are unchanged.
 
 The lifecycle observer keeps the original `record(DrafterEvent)` callback and
 adds the backward-compatible `record_error(DrafterErrorEvent)` hook. Classified

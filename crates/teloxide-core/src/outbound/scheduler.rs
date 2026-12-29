@@ -348,9 +348,10 @@ impl ReservationOwner {
 /// parked in `queue`. On expiry exactly the head is promoted per tick, so a
 /// rate-limited drain stays linear instead of re-pushing the whole queue.
 ///
-/// `owner` is the admission identity (which may outlive its original job on
-/// a live lane). `owner_job` names the waiting job that created or last
-/// extended the hold. After its grant the hold only serves the parked FIFO.
+/// `owner` identifies the job or lane lifetime for wakeups. `owner_job`
+/// is the exact waiting ticket that created or last extended the hold;
+/// a successor in the same live lane never inherits its admission exemption.
+/// After its grant the hold only serves the parked FIFO.
 /// `stale` counts cancelled parked tickets until compaction or promotion.
 struct Reservation {
     owner: Option<ReservationOwner>,
@@ -996,10 +997,20 @@ impl SchedulerState {
     /// an owner is re-evaluated and its blocking window changes, so an old
     /// hold cannot become a phantom lock after the job moves to another
     /// window.
-    fn release_reservation(&mut self, window: &WindowRef, owner: CandidateRef, now: Instant) {
+    fn release_reservation(
+        &mut self,
+        window: &WindowRef,
+        owner: CandidateRef,
+        job: JobId,
+        now: Instant,
+    ) {
         let Some(owner) = self.reservation_identity(owner) else { return };
-        if self.reservations.get(window).is_none_or(|reservation| reservation.owner != Some(owner))
-        {
+        if self.reservations.get(window).is_none_or(|reservation| {
+            !policy::owns_reservation(
+                reservation.owner == Some(owner),
+                reservation.owner_job == Some(job),
+            )
+        }) {
             return;
         }
         let Some(reservation) = self.reservations.remove(window) else { return };
@@ -1069,7 +1080,7 @@ impl SchedulerState {
             // The candidate the window was held back for is gone: release
             // the hold and wake every parked job now — the window state
             // may admit them immediately.
-            self.release_reservation(&window, owner, now);
+            self.release_reservation(&window, owner, job, now);
         }
         self.remove_coalesce_entry(job, coalesce_key);
         self.jobs.remove(&job);
@@ -1412,11 +1423,17 @@ impl SchedulerState {
     /// reservation and its parked FIFO remain intact, so newer consumers
     /// cannot overtake a heavy owner merely because one debit disappeared.
     fn rearm_reservation_owner(&mut self, window: &WindowRef, now: Instant) {
-        let Some(owner) = self.reservations.get(window).and_then(|reservation| reservation.owner)
+        let Some((owner, ticket)) = self
+            .reservations
+            .get(window)
+            .and_then(|reservation| reservation.owner.zip(reservation.owner_job))
         else {
             return;
         };
-        if self.reservation_identity(owner.reference()) != Some(owner) {
+        // A dead owner must not wake a blocked successor on its old lane.
+        if !self.jobs.contains_key(&ticket)
+            || self.reservation_identity(owner.reference()) != Some(owner)
+        {
             return;
         }
         match owner.reference() {
@@ -1436,7 +1453,12 @@ impl SchedulerState {
             }
             CandidateRef::Lane(lane) => {
                 let rearm = self.lanes.get_mut(&lane).is_some_and(|lane_state| {
-                    if lane_state.in_blocked_heap {
+                    let exact_head = lane_state
+                        .pending
+                        .iter()
+                        .find(|(_, id)| self.jobs.contains_key(id))
+                        .is_some_and(|(_, id)| *id == ticket);
+                    if exact_head && lane_state.in_blocked_heap {
                         lane_state.in_blocked_heap = false;
                         lane_state.blocked_generation =
                             lane_state.blocked_generation.wrapping_add(1);
@@ -1857,7 +1879,7 @@ impl SchedulerState {
             return;
         }
         let Some(previous_window) = previous_window else { return };
-        self.release_reservation(&previous_window, reference, now);
+        self.release_reservation(&previous_window, reference, candidate.job, now);
         if let Some(job) = self.jobs.get_mut(&candidate.job) {
             if job.reservation_owner.as_ref() == Some(&previous_window) {
                 job.reservation_owner = None;
@@ -2247,7 +2269,12 @@ impl SchedulerState {
         let Some(owner) = self.reservation_identity(self.reference_of(candidate)) else {
             return false;
         };
-        self.reservations.get(window).is_some_and(|reservation| reservation.owner == Some(owner))
+        self.reservations.get(window).is_some_and(|reservation| {
+            policy::owns_reservation(
+                reservation.owner == Some(owner),
+                reservation.owner_job == Some(candidate.job),
+            )
+        })
     }
 
     fn grant(&mut self, candidate: Candidate, now: Instant) {
@@ -7576,13 +7603,140 @@ mod tests {
 
     #[test]
     fn surviving_lane_keeps_its_existing_owner_exemption() {
+        // Historical test identity retained. The former transferable
+        // exemption conflicts with the weighted progress contract; a live
+        // lane keeps ordering, not its completed owner's exemption.
         for mode in [
             OutboundLaneMode::Serial,
             OutboundLaneMode::OrderedStart,
             OutboundLaneMode::BoundedOrderedStart(std::num::NonZeroUsize::new(2).unwrap()),
         ] {
             let (mut s, at, _, successor) = lane_generation_hold(mode, true);
-            assert_eq!(jobs(&s.grant_ready(at)), vec![successor.unwrap()], "{mode:?}");
+            assert!(s.grant_ready(at).is_empty(), "{mode:?}");
+            assert!(s.jobs.contains_key(&successor.unwrap()), "{mode:?}: lane ticket retained");
+        }
+    }
+
+    #[test]
+    fn exact_reservation_ticket_bounds_weighted_progress_during_live_lane_succession() {
+        // Independent bound: after the original owner grants at t, the
+        // remaining unit debits of a fixed single rolling window expire
+        // by t+W. Without other constraints, each earlier weight=capacity
+        // peer grants by its next W boundary, regardless of later ready
+        // successors. No successor can spend an inherited exemption.
+        // Confirm both already-highest and fully aged older tickets.
+        let modes = [
+            OutboundLaneMode::Serial,
+            OutboundLaneMode::OrderedStart,
+            OutboundLaneMode::BoundedOrderedStart(std::num::NonZeroUsize::new(2).unwrap()),
+        ];
+        for mode in modes {
+            for aged in [false, true] {
+                for cancel_first in [false, true] {
+                    for chat_only in [false, true] {
+                        let duration = Duration::from_secs(10);
+                        let limit = WindowLimit::new(2, duration);
+                        let (limits, scope) = if chat_only {
+                            (
+                                OutboundLimits { global: Vec::new(), chat: vec![limit] },
+                                OutboundScope::Chat(OutboundChatKey::id(1)),
+                            )
+                        } else {
+                            (
+                                OutboundLimits { global: vec![limit], chat: Vec::new() },
+                                OutboundScope::Global,
+                            )
+                        };
+                        let mut s = scheduler(
+                            limits,
+                            AgingPolicy { quantum: Duration::from_millis(1), max_boost: u8::MAX },
+                        );
+                        let t0 = base();
+                        let lane = Some(OutboundLaneKey(1));
+                        let older_priority =
+                            if aged { OutboundPriority::NORMAL } else { OutboundPriority::HIGHEST };
+                        let weighted = |priority, weight, lane| OutboundMeta {
+                            weight: NonZeroU32::new(weight).unwrap(),
+                            ..meta(scope.clone(), lane, priority)
+                        };
+                        let fill = fifo(&mut s, weighted(OutboundPriority::HIGHEST, 2, None), t0);
+                        assert_eq!(jobs(&s.grant_ready(t0)), vec![fill]);
+                        s.complete(fill, OutboundCompletion::Success, t0, t0);
+                        let enqueue_lane = |s: &mut SchedulerState, priority, now| {
+                            s.enqueue_with_lane_mode(
+                                weighted(priority, 1, lane),
+                                mode,
+                                OutboundEnqueueMode::Fifo,
+                                usize::MAX,
+                                None,
+                                now,
+                            )
+                            .unwrap()
+                            .job
+                        };
+                        let at = t0 + Duration::from_secs(1);
+                        let owner = enqueue_lane(&mut s, older_priority, at);
+                        assert!(s.grant_ready(at).is_empty());
+                        let h1 = fifo(&mut s, weighted(older_priority, 2, None), at);
+                        let h2 = fifo(&mut s, weighted(older_priority, 2, None), at);
+                        assert!(s.grant_ready(at).is_empty());
+                        let first_window = t0 + duration;
+                        assert_eq!(jobs(&s.grant_ready(first_window)), vec![owner]);
+
+                        // Keep the lane live with a bounded burst of newer
+                        // successors. For OrderedStart, explicitly release
+                        // on start; other modes release through completion.
+                        let successor1 =
+                            enqueue_lane(&mut s, OutboundPriority::HIGHEST, first_window);
+                        let successor2 =
+                            enqueue_lane(&mut s, OutboundPriority::HIGHEST, first_window);
+                        assert!(s.grant_ready(first_window).is_empty());
+                        let midway = first_window + Duration::from_secs(6);
+                        if mode == OutboundLaneMode::OrderedStart {
+                            s.start(owner, midway);
+                        }
+                        s.complete(owner, OutboundCompletion::Success, midway, midway);
+                        if cancel_first {
+                            s.cancel(h1, midway);
+                        }
+                        assert!(s.grant_ready(midway).is_empty(), "{mode:?}/{aged}/{cancel_first}");
+
+                        let heavy = if cancel_first { vec![h2] } else { vec![h1, h2] };
+                        let mut deadline = first_window + duration;
+                        for id in heavy {
+                            assert_eq!(
+                                jobs(&s.grant_ready(deadline)),
+                                vec![id],
+                                "{mode:?}/{aged}/{cancel_first}/{chat_only}"
+                            );
+                            s.complete(id, OutboundCompletion::Success, deadline, deadline);
+                            deadline += duration;
+                        }
+                        // Lane FIFO and progress are still required once
+                        // that prior weighted work drains. The two remaining
+                        // unit jobs fit in one fresh window; Serial may need
+                        // the head completion in between, and Bounded may
+                        // deliver both together.
+                        let mut actual = Vec::new();
+                        for _ in 0..2 {
+                            let granted = jobs(&s.grant_ready(deadline));
+                            assert!(!granted.is_empty(), "{mode:?}: lane stalled");
+                            for id in granted {
+                                if mode == OutboundLaneMode::OrderedStart {
+                                    s.start(id, deadline);
+                                }
+                                s.complete(id, OutboundCompletion::Success, deadline, deadline);
+                                actual.push(id);
+                            }
+                            if actual.len() == 2 {
+                                break;
+                            }
+                        }
+                        assert_eq!(actual, vec![successor1, successor2]);
+                        assert!(s.grant_ready(deadline).is_empty());
+                    }
+                }
+            }
         }
     }
 

@@ -1,4 +1,4 @@
--- Independent model of observable cleanup feedback ownership.  A key identifies
+-- Independent model of observable operation feedback ownership.  A key identifies
 -- an operation-local scope and duration.  A completion *receipt* is issued only
 -- by the actual owning permit after its completion boundary, never by a
 -- limiter capability declaration or context admission alone.
@@ -43,6 +43,30 @@ theorem exactlyOneObservationalOwner (r : Receipts) (k : Key) :
   unfold directNeeded
   cases (consume r k).1 <;> decide
 
+-- Independently distinguish attempts even when they report the same key.
+abbrev Attempts := Nat → Receipts
+
+def recordAt (r : Attempts) (attempt : Nat) (k : Key) (actualOwner : Bool) : Attempts :=
+  fun q => if q = attempt then record (r q) k actualOwner else r q
+
+def consumeAt (r : Attempts) (attempt : Nat) (k : Key) : Attempts :=
+  fun q => if q = attempt then (consume (r q) k).2 else r q
+
+theorem differentAttemptIgnoresReceipt (r : Attempts) (attempt other : Nat) (k : Key)
+    (distinct : other ≠ attempt) :
+    (recordAt r attempt k true) other k = r other k := by
+  simp [recordAt, distinct]
+
+theorem differentAttemptPreservesReceipt (r : Attempts) (attempt other : Nat) (k q : Key)
+    (distinct : other ≠ attempt) :
+    consumeAt r attempt k other q = r other q := by
+  simp [consumeAt, distinct]
+
+theorem freshAttemptRequiresDirectFeedback (attempt other : Nat) (k : Key)
+    (distinct : other ≠ attempt) :
+    directNeeded ((recordAt (fun _ => empty) attempt k true) other) k = true := by
+  simp [directNeeded, consume, recordAt, empty, distinct]
+
 #print axioms capabilityWithoutCompletionDoesNotSuppress
 #print axioms actualCompletionSuppressesMatchingOnly
 #print axioms anotherScopeOrDurationCannotSuppress
@@ -50,4 +74,7 @@ theorem exactlyOneObservationalOwner (r : Receipts) (k : Key) :
 #print axioms differentObservationPreservesReceipt
 #print axioms eachObservationDecrementsOnlyItsOwnReceipt
 #print axioms exactlyOneObservationalOwner
+#print axioms differentAttemptIgnoresReceipt
+#print axioms differentAttemptPreservesReceipt
+#print axioms freshAttemptRequiresDirectFeedback
 end CleanupFeedbackOwnership

@@ -163,6 +163,9 @@ pub trait DrafterRateLimiter: Send + Sync + 'static {
 
     fn penalize(&self, scope: DrafterRateLimitScope, retry_after: Duration);
 
+    /// Legacy capability hint. The Drafter worker now determines feedback
+    /// ownership from the actual permit and matching operation receipts,
+    /// rather than using this declaration to suppress feedback.
     fn completion_handles_retry_after(&self) -> bool {
         false
     }

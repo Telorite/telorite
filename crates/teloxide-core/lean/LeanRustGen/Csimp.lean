@@ -324,6 +324,12 @@ def teloxide_utf16_verification.model_outbound_reservation_weight.impl : type_of
 
 @[csimp] theorem teloxide_utf16_verification.model_outbound_reservation_weight.csimp : @outbound_scheduler_spec.reservationWeight = @teloxide_utf16_verification.model_outbound_reservation_weight.impl := rfl
 
+/-- `outbound_scheduler_spec.ownsReservation` runs the Rust function `crate::model_outbound_owns_reservation`: `teloxide_utf16_verification.model_outbound_owns_reservation.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbound_owns_reservation(_,_)"]
+def teloxide_utf16_verification.model_outbound_owns_reservation.impl : type_of% @outbound_scheduler_spec.ownsReservation := @outbound_scheduler_spec.ownsReservation
+
+@[csimp] theorem teloxide_utf16_verification.model_outbound_owns_reservation.csimp : @outbound_scheduler_spec.ownsReservation = @teloxide_utf16_verification.model_outbound_owns_reservation.impl := rfl
+
 /-- `drafter_preview_address_spec.routeCode` runs the Rust function `crate::model_drafter_preview_address`: `teloxide_utf16_verification.model_drafter_preview_address.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_drafter_preview_address(_,_,_,_)"]
 def teloxide_utf16_verification.model_drafter_preview_address.impl : type_of% @drafter_preview_address_spec.routeCode := @drafter_preview_address_spec.routeCode

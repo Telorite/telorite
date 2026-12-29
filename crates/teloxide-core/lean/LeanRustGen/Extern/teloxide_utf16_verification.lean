@@ -152,6 +152,9 @@ def teloxide_utf16_verification.model_outbound_retire_reservation.rs : type_of% 
 @[extern "rs:crate::model_outbound_reservation_weight(_,_)"]
 def teloxide_utf16_verification.model_outbound_reservation_weight.rs : type_of% @teloxide_utf16_verification.model_outbound_reservation_weight := @teloxide_utf16_verification.model_outbound_reservation_weight
 
+@[extern "rs:crate::model_outbound_owns_reservation(_,_)"]
+def teloxide_utf16_verification.model_outbound_owns_reservation.rs : type_of% @teloxide_utf16_verification.model_outbound_owns_reservation := @teloxide_utf16_verification.model_outbound_owns_reservation
+
 @[extern "rs:crate::model_drafter_preview_address(_,_,_,_)"]
 def teloxide_utf16_verification.model_drafter_preview_address.rs : type_of% @teloxide_utf16_verification.model_drafter_preview_address := @teloxide_utf16_verification.model_drafter_preview_address
 

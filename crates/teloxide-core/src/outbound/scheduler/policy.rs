@@ -53,3 +53,9 @@ pub(super) fn reservation_weight(promoted: Option<u32>, parked_head: Option<u32>
         None => parked_head,
     }
 }
+
+/// A lane lifetime identifies where to wake; only the exact waiting job
+/// is exempt from its own reservation. Exemption cannot pass to successors.
+pub(super) fn owns_reservation(same_identity: bool, same_ticket: bool) -> bool {
+    same_identity && same_ticket
+}

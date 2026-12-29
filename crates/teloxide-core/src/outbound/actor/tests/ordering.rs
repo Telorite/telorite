@@ -110,6 +110,62 @@ async fn admission_cut_applies_captured_penalties_to_already_accepted_work() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn live_serial_lane_successors_do_not_postpone_older_weighted_waiters() {
+    // All operations are local permit grants on a paused clock.
+    async fn wait_pending(handle: &OutboundQueueHandle, expected: usize) {
+        for _ in 0..100 {
+            if handle.snapshot().await.unwrap().pending == expected {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("pending admission did not reach {expected}");
+    }
+    let duration = Duration::from_secs(10);
+    let queue =
+        OutboundQueue::new_spawn(settings_with(vec![window(2, duration)], Vec::new())).unwrap();
+    let handle = queue.handle();
+    let lane = handle.serial_lane();
+    let light = || global_metadata(OutboundPriority::HIGHEST, 1);
+    let heavy = || global_metadata(OutboundPriority::HIGHEST, 2);
+    let fill = handle.acquire(heavy()).await.unwrap();
+    let anchor = tokio::time::Instant::now();
+    fill.complete_and_await(OutboundCompletion::Success).await;
+    let owner = lane.acquire(light());
+    let h1 = handle.acquire(heavy());
+    let h2 = handle.acquire(heavy());
+    wait_pending(handle, 3).await;
+    tokio::time::advance(duration).await;
+    let owner = tokio::time::timeout(Duration::from_secs(1), owner).await.unwrap().unwrap();
+    assert_eq!(anchor.elapsed(), duration);
+    let mut successor1 = lane.acquire(light());
+    let mut successor2 = lane.acquire(light());
+    wait_pending(handle, 4).await;
+    let delay = Duration::from_secs(6);
+    tokio::time::advance(delay).await;
+    owner.complete_and_await(OutboundCompletion::Success).await;
+    wait_pending(handle, 4).await;
+    assert!(futures::poll!(&mut successor1).is_pending());
+    assert!(futures::poll!(&mut successor2).is_pending());
+    tokio::time::advance(duration - delay).await;
+    let h1 = tokio::time::timeout(Duration::from_secs(1), h1).await.unwrap().unwrap();
+    assert_eq!(anchor.elapsed(), duration * 2);
+    h1.complete_and_await(OutboundCompletion::Success).await;
+    tokio::time::advance(duration).await;
+    let h2 = tokio::time::timeout(Duration::from_secs(1), h2).await.unwrap().unwrap();
+    assert_eq!(anchor.elapsed(), duration * 3);
+    h2.complete_and_await(OutboundCompletion::Success).await;
+    tokio::time::advance(duration).await;
+    let first = tokio::time::timeout(Duration::from_secs(1), successor1).await.unwrap().unwrap();
+    assert_eq!(anchor.elapsed(), duration * 4);
+    assert!(futures::poll!(&mut successor2).is_pending());
+    first.complete_and_await(OutboundCompletion::Success).await;
+    let second = tokio::time::timeout(Duration::from_secs(1), successor2).await.unwrap().unwrap();
+    assert_eq!(anchor.elapsed(), duration * 4);
+    second.complete_and_await(OutboundCompletion::Success).await;
+}
+
 #[test]
 fn oversized_capacity_returns_a_configuration_error() {
     let mut cfg = settings();

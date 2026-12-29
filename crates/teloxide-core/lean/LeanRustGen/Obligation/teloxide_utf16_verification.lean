@@ -370,6 +370,10 @@ def teloxide_utf16_verification.model_drafter_restore_on_rejection.obligation.re
 def teloxide_utf16_verification.model_drafter_refresh_noop.obligation.refines : Prop :=
   ∀ scheduling refresh, teloxide_utf16_verification.model_drafter_refresh_noop scheduling refresh = ok (_root_.drafter_confirmation_spec.mayCheckLocalPreviewNoop scheduling refresh)
 
+/-- `refines` of `crate::model_drafter_terminal_cutoff`. -/
+def teloxide_utf16_verification.model_drafter_terminal_cutoff.obligation.refines : Prop :=
+  ∀ observed possible_effect rejected, teloxide_utf16_verification.model_drafter_terminal_cutoff observed possible_effect rejected = ok (_root_.drafter_confirmation_spec.terminalCutoffCode observed possible_effect rejected)
+
 /-- `refines` of `crate::model_drafter_rate_limit_retry`. -/
 def teloxide_utf16_verification.model_drafter_rate_limit_retry.obligation.refines : Prop :=
   ∀ definite_no_effect exhausted, teloxide_utf16_verification.model_drafter_rate_limit_retry definite_no_effect exhausted = ok (_root_.drafter_confirmation_spec.rateLimitRetryCode definite_no_effect exhausted)

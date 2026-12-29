@@ -36,6 +36,15 @@ public-contract breaks use minor releases.
   penalty timestamps, queue/lane validation and durable outbox heartbeat
   progress (#973, #974). The facade requires core ^0.17.2.
 
+- When an enclosing terminal deadline rejects a typed callback before it
+  starts, preserve the actual prior delivery evidence. Report the operation
+  deadline, return a genuinely unused permit and allow the existing cleanup
+  policy only for known no-effect outcomes. A previous unresolved or
+  acknowledged effect remains conservatively unknown.
+- Observe an already-issued terminal write only at or before the original
+  acknowledged observation horizon, even if its reply and timer are both
+  ready after a delayed poll. Late observation retains the original renewal
+  error and does not issue another write or adopt an invalid lease.
 - Retain the already-issued Outbox terminal write observation after either
   renewal error, including an invalid renewal acknowledgement; do not adopt
   the invalid lease or repeat the write. A returned store error is an observed

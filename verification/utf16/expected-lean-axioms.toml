@@ -1162,3 +1162,23 @@ axioms = []
 [[theorem]]
 name = "teloxide_utf16_verification.model_drafter_enclosing_start.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.cutoff_retains_definite_rejection"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.observed_empty_history_means_non_attempt"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.possible_effect_dominates_rejection"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DrafterConfirmation.unobserved_cutoff_does_not_infer_certainty"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_terminal_cutoff.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

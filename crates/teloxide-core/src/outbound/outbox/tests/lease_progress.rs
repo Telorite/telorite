@@ -596,6 +596,153 @@ async fn terminal_observation_preserves_definite_reply_after_either_renewal_erro
     );
 }
 
+// Unlike a sleep-racing-timeout fixture, this test owns the only
+// polling handle and withholds it while advancing past either boundary.
+// The terminal store operation is issued once, with its reply availability
+// independently controlled by a local channel.
+#[tokio::test(start_paused = true)]
+async fn terminal_observation_checks_actual_poll_time_when_reply_and_timer_are_ready() {
+    let _clock = PausedOutboxWallClock::start();
+    let mut failures = Vec::new();
+    for invalid_ack in [false, true] {
+        for rejected in [false, true] {
+            for observed_at in [29, 30, 31] {
+                let inner = InMemoryOutboxStore::new();
+                let OutboxEnqueueResult::Inserted(id) =
+                    inner.enqueue(request("terminal-observation-cut")).await.unwrap()
+                else {
+                    unreachable!()
+                };
+                let started_at = tokio::time::Instant::now();
+                let now = outbox_wall_now();
+                let lease_for = Duration::from_secs(30);
+                let lease = inner
+                    .claim_due(
+                        OutboxWorkerId::new(1),
+                        now,
+                        lease_for,
+                        NonZeroUsize::new(1).unwrap(),
+                    )
+                    .await
+                    .unwrap()
+                    .pop()
+                    .unwrap()
+                    .lease;
+                assert_eq!(
+                    inner.begin_attempt(id, lease).await.unwrap(),
+                    OutboxAttemptStart::Started { attempt: 1 }
+                );
+                let store = Arc::new(TestStore::new(
+                    inner.clone(),
+                    Scenario::TerminalRenewalFailure { invalid_ack },
+                ));
+                let mut heartbeat =
+                    LeaseHeartbeat::new(store.clone(), id, lease, lease_for, started_at).unwrap();
+                if rejected {
+                    inner.fail_next_complete().unwrap();
+                }
+                let operation = inner.complete(id, lease, now);
+                let (release, received) = tokio::sync::oneshot::channel::<()>();
+                let starts = AtomicUsize::new(0);
+                let commits = AtomicUsize::new(0);
+                let settled_errors = AtomicUsize::new(0);
+                let replies = AtomicUsize::new(0);
+                let polls = AtomicUsize::new(0);
+                let mutation = async {
+                    starts.fetch_add(1, Ordering::SeqCst);
+                    let result = operation.await;
+                    if result.is_ok() {
+                        commits.fetch_add(1, Ordering::SeqCst);
+                    } else {
+                        settled_errors.fetch_add(1, Ordering::SeqCst);
+                    }
+                    received.await.expect("controlled reply release");
+                    replies.fetch_add(1, Ordering::SeqCst);
+                    result
+                };
+                tokio::pin!(mutation);
+                let observed = std::future::poll_fn(|cx| {
+                    polls.fetch_add(1, Ordering::SeqCst);
+                    mutation.as_mut().poll(cx)
+                });
+                let mut finish = Box::pin(heartbeat.finish(observed));
+                assert!(futures::poll!(finish.as_mut()).is_pending());
+                assert_eq!(starts.load(Ordering::SeqCst), 1);
+                assert_eq!(commits.load(Ordering::SeqCst), usize::from(!rejected));
+                assert_eq!(settled_errors.load(Ordering::SeqCst), usize::from(rejected));
+
+                // Explicitly observe renewal failure at t=10 and park the
+                // already-started terminal future in its observation window.
+                tokio::time::advance(Duration::from_secs(10)).await;
+                assert!(futures::poll!(finish.as_mut()).is_pending());
+                assert_eq!(store.renew_calls.load(Ordering::SeqCst), 1);
+                assert_eq!(replies.load(Ordering::SeqCst), 0);
+                let polls_before = polls.load(Ordering::SeqCst);
+
+                // Do not spawn or poll finish during this advance. At 30
+                // and 31 the timer and independently released reply can
+                // both be ready for the very first subsequent poll.
+                tokio::time::advance(Duration::from_secs(observed_at - 10)).await;
+                assert_eq!(started_at.elapsed(), Duration::from_secs(observed_at));
+                assert_eq!(polls.load(Ordering::SeqCst), polls_before);
+                release.send(()).unwrap();
+                let outcome = match futures::poll!(finish.as_mut()) {
+                    std::task::Poll::Ready(result) => Some(result),
+                    std::task::Poll::Pending => None,
+                };
+                drop(finish);
+
+                let permitted = observed_at <= 30;
+                let correct_result = match (permitted, rejected, invalid_ack, outcome) {
+                    (true, false, _, Some(Ok(()))) => true,
+                    (
+                        true,
+                        true,
+                        _,
+                        Some(Err(OutboxWorkerError::Store(InMemoryOutboxError::InjectedFailure))),
+                    ) => true,
+                    (false, _, true, Some(Err(OutboxWorkerError::InvalidLeaseDuration))) => true,
+                    (
+                        false,
+                        _,
+                        false,
+                        Some(Err(OutboxWorkerError::Store(InMemoryOutboxError::LeaseMismatch {
+                            id: actual,
+                        }))),
+                    ) => actual == id,
+                    _ => false,
+                };
+                let snap = inner.get(id).unwrap().unwrap();
+                let expected_status =
+                    if rejected { OutboxStatus::Claimed } else { OutboxStatus::Completed };
+                // Result error does not undo a committed write. No
+                // additional write, renewal, or invalid lease adoption.
+                let correct_state = snap.status == expected_status
+                    && snap.claim_count == 1
+                    && snap.attempt == 1
+                    && heartbeat.lease() == lease
+                    && store.renew_calls.load(Ordering::SeqCst) == 1
+                    && starts.load(Ordering::SeqCst) == 1
+                    && commits.load(Ordering::SeqCst) == usize::from(!rejected)
+                    && settled_errors.load(Ordering::SeqCst) == usize::from(rejected)
+                    && replies.load(Ordering::SeqCst) == usize::from(permitted)
+                    && polls.load(Ordering::SeqCst) == polls_before + usize::from(permitted)
+                    && started_at.elapsed() == Duration::from_secs(observed_at);
+                if !correct_result || !correct_state {
+                    failures.push((
+                        invalid_ack,
+                        rejected,
+                        observed_at,
+                        correct_result,
+                        correct_state,
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{} incorrect observation cuts: {:?}", failures.len(), failures);
+}
+
 #[tokio::test(start_paused = true)]
 async fn one_connection_can_finish_commit() {
     check_transition(Scenario::Pool).await;

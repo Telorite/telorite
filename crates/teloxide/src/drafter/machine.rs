@@ -24,7 +24,7 @@ use super::{
         FlushScopeDecision, RateLimitRetryDecision,
     },
     observer::{next_instance_id, DrafterErrorEvent},
-    outbound::{CleanupProgressReceipt, RetryFeedbackReceipt},
+    outbound::{RequestProgressReceipt, RetryFeedbackReceipt},
     preview_failure_policy::{count_after_observation, limit_reached},
     source::FlushTarget,
     AccumulatorSource, CleanupFailure, DeliveryCertainty, DraftAbortError, DraftCommitError,
@@ -312,7 +312,7 @@ pub(super) fn enclosing_deadline_allows_start(deadline: Option<Instant>) -> bool
 
 struct CleanupOperationReceipts {
     feedback: RetryFeedbackReceipt,
-    progress: CleanupProgressReceipt,
+    progress: RequestProgressReceipt,
 }
 
 async fn wait_for_terminal_permit<L, R>(
@@ -1427,7 +1427,7 @@ where
                     }
                     let operation_receipts = CleanupOperationReceipts {
                         feedback: context.track_retry_feedback(),
-                        progress: context.track_cleanup_progress(),
+                        progress: context.track_request_progress(),
                     };
                     self.backend
                         .as_mut()
@@ -1473,7 +1473,7 @@ where
         &mut self,
         result: Result<Result<(), B::Error>, tokio::time::error::Elapsed>,
         feedback: Option<&RetryFeedbackReceipt>,
-        progress: Option<&super::outbound::CleanupProgressReceipt>,
+        progress: Option<&super::outbound::RequestProgressReceipt>,
     ) {
         match result {
             Ok(Ok(())) => {}
@@ -1498,19 +1498,19 @@ where
     fn cleanup_local_timeout(
         &self,
         error: &B::Error,
-        progress: Option<&CleanupProgressReceipt>,
+        progress: Option<&RequestProgressReceipt>,
     ) -> bool {
-        progress.is_some_and(CleanupProgressReceipt::deadline_before_request)
+        progress.is_some_and(RequestProgressReceipt::deadline_before_request)
             && self.backend.as_ref().is_some_and(|backend| backend.is_request_timeout(error))
     }
 
-    fn observe_unreported_cleanup_deadline(&self, progress: Option<&CleanupProgressReceipt>) {
-        if progress.is_some_and(CleanupProgressReceipt::deadline_before_request) {
+    fn observe_unreported_cleanup_deadline(&self, progress: Option<&RequestProgressReceipt>) {
+        if progress.is_some_and(RequestProgressReceipt::deadline_before_request) {
             self.record_cleanup_operation_timeout(progress);
         }
     }
 
-    fn record_cleanup_operation_timeout(&self, progress: Option<&CleanupProgressReceipt>) {
+    fn record_cleanup_operation_timeout(&self, progress: Option<&RequestProgressReceipt>) {
         if progress.is_some_and(|receipt| {
             receipt.deadline_before_request() && !receipt.claim_deadline_observation()
         }) {
@@ -1567,7 +1567,7 @@ where
         &mut self,
         failure: CleanupFailure<B::Error>,
         feedback: Option<&RetryFeedbackReceipt>,
-        progress: Option<&CleanupProgressReceipt>,
+        progress: Option<&RequestProgressReceipt>,
     ) {
         if self.cleanup_local_timeout(&failure.error, progress) {
             self.record_cleanup_operation_timeout(progress);

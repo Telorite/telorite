@@ -1,13 +1,26 @@
 #!/usr/bin/env python3
-"""Verify local actual accounting marker inventory; no source or runtime writes."""
+"""Verify captured named observer inventories; no source or runtime writes."""
 import argparse
 import hashlib
+from itertools import product
 import json
 import re
 from pathlib import Path
 
 MARKER = "OUTBOUND_ACCOUNTING_TRACE_RAW"
 TEST = "outbound::scheduler::tests::outbound_class_traces::independent_scheduler_accounting_class_traces"
+
+TERMINAL_MARKER = "F11_TERMINAL_CUTOFF_CLASS"
+TERMINAL_TEST = "independent_primary_deadline_cartesian_terminal_history_boundary"
+
+def terminal_expected():
+    # Independently declared mandatory Cartesian execution coordinates.
+    # true is an assertion-completion witness, not a projected outcome.
+    return {f"{op}/{prior}/{cut}": True for op, prior, cut in product(
+        ("commit", "finish"),
+        ("None", "Rejected", "RetryRejected", "Uncertain", "Acknowledged"),
+        (39, 40, 41),
+    )}
 
 def require(ok, message):
     if not ok:
@@ -26,7 +39,7 @@ def parse(s):
 def compact(value):
     return json.dumps(value, separators=(",", ":"), sort_keys=True)
 
-def verify(expected, report):
+def verify(expected, report, marker=MARKER, test=TEST):
     running = False
     section = False
     group_test = group_section = group_markers = 0
@@ -39,11 +52,11 @@ def verify(expected, report):
             section = False
             group_test = group_section = group_markers = 0
             continue
-        if line.startswith("test " + TEST + " ... "):
-            require(running and line == f"test {TEST} ... ok", "named observer failed or skipped")
+        if line.startswith("test " + test + " ... "):
+            require(running and line == f"test {test} ... ok", "named observer failed or skipped")
             group_test += 1
         if line.startswith("---- ") and line.endswith(" stdout ----"):
-            section = line == f"---- {TEST} stdout ----"
+            section = line == f"---- {test} stdout ----"
             if section:
                 require(running, "observer stdout outside test group")
                 group_section += 1
@@ -51,7 +64,7 @@ def verify(expected, report):
         if line.startswith("test result:"):
             require(running, "test result outside group")
             if group_test or group_section or group_markers:
-                require(line.startswith("test result: ok."), "accounting test group failed")
+                require(line.startswith("test result: ok."), "observer test group failed")
                 require(group_test == group_section == 1 and group_markers == len(expected),
                         "observer test/section/marker count mismatch")
                 completed += 1
@@ -59,18 +72,18 @@ def verify(expected, report):
             continue
         if line == "----":
             section = False
-        if MARKER not in line:
+        if marker not in line:
             continue
         fields = line.split("\t", 2)
-        require(len(fields) == 3 and fields[0] == MARKER and running and section,
+        require(len(fields) == 3 and fields[0] == marker and running and section,
                 "marker outside exact observer stdout")
         _, tid, payload = fields
-        require(tid in expected and tid not in observed, f"unknown or duplicate accounting trace {tid}")
-        require(compact(parse(payload)) == compact(expected[tid]), f"wrong actual accounting trace {tid}")
+        require(tid in expected and tid not in observed, f"unknown or duplicate observer trace {tid}")
+        require(compact(parse(payload)) == compact(expected[tid]), f"wrong actual observer trace {tid}")
         observed[tid] = hashlib.sha256(line.encode()).hexdigest()
         group_markers += 1
     require(not running and completed == 1, "missing, truncated or duplicate actual observer group")
-    require(set(observed) == set(expected), "missing accounting witness")
+    require(set(observed) == set(expected), "missing observer witness")
     return observed
 
 def self_test():
@@ -96,6 +109,30 @@ def self_test():
             print("REJECTED SYNTHETIC:", label)
         else:
             raise ValueError("accepted synthetic negative: " + label)
+    expected = terminal_expected()
+    require(len(expected) == 30, "terminal Cartesian inventory mismatch")
+    terminal_markers = [f"{TERMINAL_MARKER}\t{key}\ttrue" for key in expected]
+    terminal_good = ["running 1 test", f"test {TERMINAL_TEST} ... ok", "successes:",
+                     f"---- {TERMINAL_TEST} stdout ----", *terminal_markers, "----",
+                     "test result: ok. 1 passed; 0 failed"]
+    require(len(verify(expected, terminal_good, TERMINAL_MARKER, TERMINAL_TEST)) == 30,
+            "synthetic terminal positive failed")
+    terminal_negatives = {
+        "missing": terminal_good[:4]+terminal_good[5:],
+        "duplicate": terminal_good[:4]+terminal_markers[:1]+terminal_good[4:],
+        "wrong-coordinate": [line.replace("commit/None/39", "commit/None/42") for line in terminal_good],
+        "wrong-type": [line.replace("\ttrue", "\t1") for line in terminal_good],
+        "wrong-section": [line.replace(f"---- {TERMINAL_TEST} stdout ----", "---- unrelated stdout ----") for line in terminal_good],
+        "skipped": [line.replace(f"test {TERMINAL_TEST} ... ok", f"test {TERMINAL_TEST} ... ignored") for line in terminal_good],
+        "truncated": terminal_good[:-1],
+    }
+    for label, bad in terminal_negatives.items():
+        try:
+            verify(expected, bad, TERMINAL_MARKER, TERMINAL_TEST)
+        except (ValueError, KeyError, TypeError):
+            print("REJECTED SYNTHETIC TERMINAL:", label)
+        else:
+            raise ValueError("accepted synthetic terminal negative: " + label)
     print("PASS parser-only synthetic controls; no runtime evidence")
 
 def main():
@@ -103,10 +140,18 @@ def main():
     parser.add_argument("--fixture", type=Path)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--terminal-cutoff", action="store_true")
     args = parser.parse_args()
     if args.self_test:
-        require(args.fixture is None and args.report is None, "synthetic tests cannot use real evidence")
+        require(args.fixture is None and args.report is None and not args.terminal_cutoff, "synthetic tests cannot use real evidence")
         self_test()
+        return
+    if args.terminal_cutoff:
+        require(args.fixture is None and args.report is not None, "terminal report only")
+        expected = terminal_expected()
+        require(len(expected) == 30, "terminal Cartesian inventory mismatch")
+        observed = verify(expected, args.report.read_text().splitlines(), TERMINAL_MARKER, TERMINAL_TEST)
+        print(f"PASS {len(observed)} terminal cutoff assertion-completion coordinates; execution inventory only")
         return
     require(args.fixture is not None and args.report is not None, "fixture and report required")
     expected = {}

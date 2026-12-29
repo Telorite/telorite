@@ -134,20 +134,22 @@ impl RetryFeedbackReceipt {
     }
 }
 
-/// Evidence about outstanding uncertainty in a typed cleanup operation.
+/// Evidence about outstanding effects in a typed backend operation.
 /// A context is serial (`execute` takes `&mut self`); an earlier unresolved
 /// request must remain sticky even when a later request is acknowledged.
 #[derive(Clone, Default)]
-pub(super) struct CleanupProgressReceipt(Arc<CleanupProgress>);
+pub(super) struct RequestProgressReceipt(Arc<RequestProgress>);
 
 #[derive(Default)]
-struct CleanupProgress {
+struct RequestProgress {
     unconfirmed: AtomicBool,
     deadline_before_request: AtomicBool,
     deadline_reported: AtomicBool,
+    acknowledged: AtomicBool,
+    rejected: AtomicBool,
 }
 
-impl CleanupProgressReceipt {
+impl RequestProgressReceipt {
     fn begin_request(&self) -> bool {
         self.0.unconfirmed.swap(true, Ordering::AcqRel)
     }
@@ -158,6 +160,30 @@ impl CleanupProgressReceipt {
 
     pub(super) fn has_unconfirmed_request(&self) -> bool {
         self.0.unconfirmed.load(Ordering::Acquire)
+    }
+
+    /// Distinguish a local enclosing cutoff from lost confirmation. Unlike
+    /// cleanup, a previous acknowledged terminal subrequest is not proof
+    /// that the entire terminal operation had no external effect.
+    pub(super) fn terminal_deadline_delivery(
+        &self,
+        history: Option<super::DeliveryCertainty>,
+    ) -> Option<super::DeliveryCertainty> {
+        use super::{
+            confirmation_policy::{classify_terminal_cutoff, TerminalCutoff},
+            DeliveryCertainty,
+        };
+        let possible_effect = self.has_unconfirmed_request()
+            || self.0.acknowledged.load(Ordering::Acquire)
+            || history == Some(DeliveryCertainty::Unknown);
+        let rejected =
+            self.0.rejected.load(Ordering::Acquire) || history == Some(DeliveryCertainty::Rejected);
+        match classify_terminal_cutoff(self.deadline_before_request(), possible_effect, rejected) {
+            TerminalCutoff::Unobserved => None,
+            TerminalCutoff::Unknown => Some(DeliveryCertainty::Unknown),
+            TerminalCutoff::Rejected => Some(DeliveryCertainty::Rejected),
+            TerminalCutoff::NotAttempted => Some(DeliveryCertainty::NotAttempted),
+        }
     }
 
     fn deny_expired_start(&self) {
@@ -186,7 +212,7 @@ pub struct DrafterRequestContext {
     request_timeout: Option<Duration>,
     enclosing_deadline: Option<tokio::time::Instant>,
     retry_feedback: Option<RetryFeedbackReceipt>,
-    cleanup_progress: Option<CleanupProgressReceipt>,
+    request_progress: Option<RequestProgressReceipt>,
 }
 
 impl DrafterRequestContext {
@@ -204,7 +230,7 @@ impl DrafterRequestContext {
             request_timeout: None,
             enclosing_deadline: None,
             retry_feedback: None,
-            cleanup_progress: None,
+            request_progress: None,
         }
     }
 
@@ -214,10 +240,16 @@ impl DrafterRequestContext {
         receipt
     }
 
-    pub(super) fn track_cleanup_progress(&mut self) -> CleanupProgressReceipt {
-        let receipt = CleanupProgressReceipt::default();
-        self.cleanup_progress = Some(receipt.clone());
+    pub(super) fn track_request_progress(&mut self) -> RequestProgressReceipt {
+        let receipt = RequestProgressReceipt::default();
+        self.request_progress = Some(receipt.clone());
         receipt
+    }
+
+    /// Retain effects across separately admitted retries of one terminal
+    /// operation. No allocation until the first typed context exists.
+    pub(super) fn share_request_progress(&mut self, progress: &mut Option<RequestProgressReceipt>) {
+        self.request_progress = Some(progress.get_or_insert_with(Default::default).clone());
     }
 
     /// Configures the timeout applied only after a request receives a permit.
@@ -265,7 +297,7 @@ impl DrafterRequestContext {
         if self.initial_permit.is_none()
             && !super::machine::enclosing_deadline_allows_start(self.enclosing_deadline)
         {
-            if let Some(receipt) = &self.cleanup_progress {
+            if let Some(receipt) = &self.request_progress {
                 receipt.deny_expired_start();
             }
             return Err(DrafterRequestError::Timeout);
@@ -304,32 +336,45 @@ impl DrafterRequestContext {
         // callback boundary: there is no await between this check, marking
         // uncertainty and invoking the callback.
         if !super::machine::enclosing_deadline_allows_start(self.enclosing_deadline) {
-            if let Some(receipt) = &self.cleanup_progress {
+            if let Some(receipt) = &self.request_progress {
                 receipt.deny_expired_start();
             }
             permit.complete(DrafterPermitCompletion::NoRequest).await;
             return Err(DrafterRequestError::Timeout);
         }
         let previous_unconfirmed =
-            self.cleanup_progress.as_ref().map(CleanupProgressReceipt::begin_request);
+            self.request_progress.as_ref().map(RequestProgressReceipt::begin_request);
         let future = request();
         let result = if let Some(deadline) = deadline {
             tokio::time::timeout_at(deadline, future).await
         } else {
             Ok(future.await)
         };
-        if let (Some(receipt), Some(previous)) = (&self.cleanup_progress, previous_unconfirmed) {
+        if let (Some(receipt), Some(previous)) = (&self.request_progress, previous_unconfirmed) {
             let known = match &result {
-                Ok(Ok(_)) => true,
+                Ok(Ok(_)) => {
+                    receipt.0.acknowledged.store(true, Ordering::Release);
+                    true
+                }
                 // Reuse existing typed Telegram classification; never infer
                 // certainty from the mere fact an error was returned.
                 Ok(Err(error)) => {
-                    super::telegram::classify_request_error(
+                    let delivery = super::telegram::classify_request_error(
                         super::DrafterOperation::Cleanup,
                         &DrafterRequestError::Inner(error.clone()),
                     )
-                    .delivery
-                        != super::DeliveryCertainty::Unknown
+                    .delivery;
+                    if matches!(
+                        error,
+                        RequestError::Api(teloxide_core::errors::ApiError::MessageNotModified)
+                    ) {
+                        // This response can acknowledge the desired terminal
+                        // state without supplying a fresh output object.
+                        receipt.0.acknowledged.store(true, Ordering::Release);
+                    } else if delivery == super::DeliveryCertainty::Rejected {
+                        receipt.0.rejected.store(true, Ordering::Release);
+                    }
+                    delivery != super::DeliveryCertainty::Unknown
                 }
                 Err(_) => false,
             };
@@ -466,7 +511,7 @@ mod tests {
     #[test]
     fn cleanup_progress_receipt_preserves_earlier_uncertainty() {
         use super::*;
-        let receipt = CleanupProgressReceipt::default();
+        let receipt = RequestProgressReceipt::default();
         assert!(!receipt.has_unconfirmed_request());
         let previous = receipt.begin_request();
         assert!(receipt.has_unconfirmed_request());

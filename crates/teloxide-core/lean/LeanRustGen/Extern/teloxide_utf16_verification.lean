@@ -245,6 +245,9 @@ def teloxide_utf16_verification.model_drafter_restore_on_rejection.rs : type_of%
 @[extern "rs:crate::model_drafter_refresh_noop(_,_)"]
 def teloxide_utf16_verification.model_drafter_refresh_noop.rs : type_of% @teloxide_utf16_verification.model_drafter_refresh_noop := @teloxide_utf16_verification.model_drafter_refresh_noop
 
+@[extern "rs:crate::model_drafter_terminal_cutoff(_,_,_)"]
+def teloxide_utf16_verification.model_drafter_terminal_cutoff.rs : type_of% @teloxide_utf16_verification.model_drafter_terminal_cutoff := @teloxide_utf16_verification.model_drafter_terminal_cutoff
+
 @[extern "rs:crate::model_drafter_rate_limit_retry(_,_)"]
 def teloxide_utf16_verification.model_drafter_rate_limit_retry.rs : type_of% @teloxide_utf16_verification.model_drafter_rate_limit_retry := @teloxide_utf16_verification.model_drafter_rate_limit_retry
 

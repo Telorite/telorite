@@ -509,6 +509,8 @@ jobs:
           python3 -B verification/cleanroom/verify_scheduler_accounting_trace.py --self-test
           python3 -B verification/cleanroom/verify_scheduler_accounting_trace.py \
             --fixture crates/teloxide-core/tests/fixtures/scheduler-accounting-traces.jsonl --report "$report"
+          python3 -B verification/cleanroom/verify_scheduler_accounting_trace.py \
+            --terminal-cutoff --report "$report"
           python3 -B verification/cleanroom/generate_outbox_lifecycle_traces_v2.py \
             --out crates/teloxide-core/tests/fixtures/outbox-lifecycle-traces-v2.jsonl --check
           python3 -B verification/cleanroom/verify_outbox_lifecycle_trace.py --self-test

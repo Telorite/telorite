@@ -1439,6 +1439,13 @@ lean_rust::lean! {
       Teloxide.DrafterConfirmation.restoreOnRejection rejected retained
     def mayCheckLocalPreviewNoop (scheduling refresh : Bool) : Bool :=
       Teloxide.DrafterConfirmation.mayCheckLocalPreviewNoop scheduling refresh
+    def terminalCutoffCode (observed possibleEffect rejected : Bool) : U8 :=
+      match Teloxide.DrafterConfirmation.terminalCutoffCode observed possibleEffect rejected with
+      | 0 => 0#u8
+      | 1 => 1#u8
+      | 2 => 2#u8
+      | _ => 3#u8
+
     def rateLimitRetryCode (definiteNoEffect exhausted : Bool) : U8 :=
       match Teloxide.DrafterConfirmation.rateLimitRetryCode definiteNoEffect exhausted with
       | 0 => 0#u8
@@ -1480,6 +1487,17 @@ pub fn model_drafter_restore_on_rejection(rejected: bool, retained: bool) -> boo
 #[lean_rust::model(refines = drafter_confirmation_spec::may_check_local_preview_noop)]
 pub fn model_drafter_refresh_noop(scheduling: bool, refresh: bool) -> bool {
     drafter_confirmation_policy::may_check_local_preview_noop(scheduling, refresh)
+}
+
+#[lean_rust::model(refines = drafter_confirmation_spec::terminal_cutoff_code)]
+pub fn model_drafter_terminal_cutoff(observed: bool, possible_effect: bool, rejected: bool) -> u8 {
+    use drafter_confirmation_policy::{classify_terminal_cutoff, TerminalCutoff};
+    match classify_terminal_cutoff(observed, possible_effect, rejected) {
+        TerminalCutoff::Unobserved => 0,
+        TerminalCutoff::Unknown => 1,
+        TerminalCutoff::Rejected => 2,
+        TerminalCutoff::NotAttempted => 3,
+    }
 }
 
 #[lean_rust::model(refines = drafter_confirmation_spec::rate_limit_retry_code)]

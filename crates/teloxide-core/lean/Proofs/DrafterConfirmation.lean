@@ -66,4 +66,14 @@ theorem model_drafter_flush_scope.proof.refines :
       drafter_confirmation_spec.flushScopeCode, Teloxide.DrafterConfirmation.flushScopeCode,
       Aeneas.Std.bind_ok]
 
+unseal Result in
+@[utf16_audit]
+theorem model_drafter_terminal_cutoff.proof.refines :
+    model_drafter_terminal_cutoff.obligation.refines := by
+  intro observed possible_effect rejected
+  cases observed <;> cases possible_effect <;> cases rejected <;>
+    simp [model_drafter_terminal_cutoff, drafter_confirmation_policy.classify_terminal_cutoff,
+      drafter_confirmation_spec.terminalCutoffCode,
+      Teloxide.DrafterConfirmation.terminalCutoffCode, Aeneas.Std.bind_ok]
+
 end teloxide_utf16_verification

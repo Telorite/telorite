@@ -203,6 +203,22 @@ def drafter_confirmation_policy.classify_rate_limit_retry
     else ok drafter_confirmation_policy.RateLimitRetryDecision.Retry
   else ok drafter_confirmation_policy.RateLimitRetryDecision.Uncertain
 
+/-- [teloxide_utf16_verification::drafter_confirmation_policy::classify_terminal_cutoff]:
+    Source: 'src/drafter_confirmation_policy.rs', lines 112:0-126:1 -/
+def drafter_confirmation_policy.classify_terminal_cutoff
+  (cutoff_observed : Bool) (possible_effect : Bool) (rejected : Bool) :
+  Result drafter_confirmation_policy.TerminalCutoff
+  := do
+  if cutoff_observed
+  then
+    if possible_effect
+    then ok drafter_confirmation_policy.TerminalCutoff.Unknown
+    else
+      if rejected
+      then ok drafter_confirmation_policy.TerminalCutoff.Rejected
+      else ok drafter_confirmation_policy.TerminalCutoff.NotAttempted
+  else ok drafter_confirmation_policy.TerminalCutoff.Unobserved
+
 /-- [teloxide_utf16_verification::drafter_preview_address_policy::classify_preview_address]:
     Source: 'src/drafter_preview_address_policy.rs', lines 9:0-22:1 -/
 def drafter_preview_address_policy.classify_preview_address
@@ -3112,7 +3128,7 @@ def model_polling_admission_ack
   polling_admission_policy.ack_offset phase admitted
 
 /-- [teloxide_utf16_verification::model_drafter_flush_scope]:
-    Source: 'src/lib.rs', lines 1456:0-1463:1
+    Source: 'src/lib.rs', lines 1463:0-1470:1
     Visibility: public -/
 def model_drafter_flush_scope
   (same_segment : Bool) (target_delivered : Bool) : Result Std.U8 := do
@@ -3125,7 +3141,7 @@ def model_drafter_flush_scope
   | drafter_confirmation_policy.FlushScopeDecision.Confirmed => ok 2#u8
 
 /-- [teloxide_utf16_verification::model_drafter_confirmation]:
-    Source: 'src/lib.rs', lines 1466:0-1473:1
+    Source: 'src/lib.rs', lines 1473:0-1480:1
     Visibility: public -/
 def model_drafter_confirmation
   (matching : Bool) (retained : Bool) : Result Std.U8 := do
@@ -3136,21 +3152,37 @@ def model_drafter_confirmation
   | drafter_confirmation_policy.Confirmation.WithOutput => ok 2#u8
 
 /-- [teloxide_utf16_verification::model_drafter_restore_on_rejection]:
-    Source: 'src/lib.rs', lines 1476:0-1478:1
+    Source: 'src/lib.rs', lines 1483:0-1485:1
     Visibility: public -/
 def model_drafter_restore_on_rejection
   (rejected : Bool) (retained : Bool) : Result Bool := do
   drafter_confirmation_policy.restore_after_rejection rejected retained
 
 /-- [teloxide_utf16_verification::model_drafter_refresh_noop]:
-    Source: 'src/lib.rs', lines 1481:0-1483:1
+    Source: 'src/lib.rs', lines 1488:0-1490:1
     Visibility: public -/
 def model_drafter_refresh_noop
   (scheduling : Bool) (refresh : Bool) : Result Bool := do
   drafter_confirmation_policy.may_check_local_preview_noop scheduling refresh
 
+/-- [teloxide_utf16_verification::model_drafter_terminal_cutoff]:
+    Source: 'src/lib.rs', lines 1493:0-1501:1
+    Visibility: public -/
+def model_drafter_terminal_cutoff
+  (observed : Bool) (possible_effect : Bool) (rejected : Bool) :
+  Result Std.U8
+  := do
+  let tc ←
+    drafter_confirmation_policy.classify_terminal_cutoff observed
+      possible_effect rejected
+  match tc with
+  | drafter_confirmation_policy.TerminalCutoff.Unobserved => ok 0#u8
+  | drafter_confirmation_policy.TerminalCutoff.Unknown => ok 1#u8
+  | drafter_confirmation_policy.TerminalCutoff.Rejected => ok 2#u8
+  | drafter_confirmation_policy.TerminalCutoff.NotAttempted => ok 3#u8
+
 /-- [teloxide_utf16_verification::model_drafter_rate_limit_retry]:
-    Source: 'src/lib.rs', lines 1486:0-1493:1
+    Source: 'src/lib.rs', lines 1504:0-1511:1
     Visibility: public -/
 def model_drafter_rate_limit_retry
   (definite_no_effect : Bool) (exhausted : Bool) : Result Std.U8 := do
@@ -3163,7 +3195,7 @@ def model_drafter_rate_limit_retry
   | drafter_confirmation_policy.RateLimitRetryDecision.Retry => ok 2#u8
 
 /-- [teloxide_utf16_verification::model_drafter_abort_delete]:
-    Source: 'src/lib.rs', lines 1496:0-1503:1
+    Source: 'src/lib.rs', lines 1514:0-1521:1
     Visibility: public -/
 def model_drafter_abort_delete
   (acknowledged : Bool) (refused : Bool) (retained : Bool) :
@@ -3181,14 +3213,14 @@ def model_drafter_abort_delete
     ok 2#u8
 
 /-- [teloxide_utf16_verification::model_drafter_preview_failure_count]:
-    Source: 'src/lib.rs', lines 1524:0-1526:1
+    Source: 'src/lib.rs', lines 1542:0-1544:1
     Visibility: public -/
 def model_drafter_preview_failure_count
   (previous : Std.U32) (confirmed : Bool) : Result Std.U32 := do
   drafter_preview_failure_policy.count_after_observation previous confirmed
 
 /-- [teloxide_utf16_verification::model_drafter_preview_failure_limit]:
-    Source: 'src/lib.rs', lines 1529:0-1531:1
+    Source: 'src/lib.rs', lines 1547:0-1549:1
     Visibility: public -/
 def model_drafter_preview_failure_limit
   (count : Std.U32) (limit : Option Std.U32) : Result Bool := do

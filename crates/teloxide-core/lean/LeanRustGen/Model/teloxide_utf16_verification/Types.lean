@@ -78,6 +78,15 @@ inductive drafter_confirmation_policy.RateLimitRetryDecision where
 | Exhausted : drafter_confirmation_policy.RateLimitRetryDecision
 | Retry : drafter_confirmation_policy.RateLimitRetryDecision
 
+/-- [teloxide_utf16_verification::drafter_confirmation_policy::TerminalCutoff]
+    Source: 'src/drafter_confirmation_policy.rs', lines 105:0-110:1 -/
+@[discriminant isize]
+inductive drafter_confirmation_policy.TerminalCutoff where
+| Unobserved : drafter_confirmation_policy.TerminalCutoff
+| Unknown : drafter_confirmation_policy.TerminalCutoff
+| Rejected : drafter_confirmation_policy.TerminalCutoff
+| NotAttempted : drafter_confirmation_policy.TerminalCutoff
+
 /-- [teloxide_utf16_verification::drafter_preview_address_policy::PreviewAddress]
     Source: 'src/drafter_preview_address_policy.rs', lines 3:0-7:1 -/
 @[discriminant isize]

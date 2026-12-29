@@ -117,6 +117,11 @@ narrow coverage.
 #print axioms Teloxide.DrafterConfirmation.definite_rate_limit_budget_exhausted
 #print axioms Teloxide.DrafterConfirmation.definite_rate_limit_with_budget_retries
 #print axioms teloxide_utf16_verification.model_drafter_rate_limit_retry.proof.refines
+#print axioms Teloxide.DrafterConfirmation.unobserved_cutoff_does_not_infer_certainty
+#print axioms Teloxide.DrafterConfirmation.possible_effect_dominates_rejection
+#print axioms Teloxide.DrafterConfirmation.cutoff_retains_definite_rejection
+#print axioms Teloxide.DrafterConfirmation.observed_empty_history_means_non_attempt
+#print axioms teloxide_utf16_verification.model_drafter_terminal_cutoff.proof.refines
 #print axioms Teloxide.DrafterConfirmation.no_restore_on_unknown
 #print axioms Teloxide.DrafterConfirmation.no_restore_without_receipt
 #print axioms Teloxide.DrafterConfirmation.matching_receipt_survives_rejection

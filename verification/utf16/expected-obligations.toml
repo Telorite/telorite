@@ -801,3 +801,11 @@ items = ["crate::drafter_timer_deadline_policy::allow_enclosing_start", "crate::
 label = "refines"
 spec = "drafter_timer_deadline_spec.allowStart"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_terminal_cutoff"
+lean_model = "teloxide_utf16_verification.model_drafter_terminal_cutoff"
+items = ["crate::drafter_confirmation_policy::TerminalCutoff", "crate::drafter_confirmation_policy::classify_terminal_cutoff", "crate::model_drafter_terminal_cutoff"]
+label = "refines"
+spec = "drafter_confirmation_spec.terminalCutoffCode"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

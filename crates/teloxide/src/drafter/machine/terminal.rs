@@ -71,7 +71,7 @@ where
                     }
                     receipts = Some(CleanupOperationReceipts {
                         feedback: context.track_retry_feedback(),
-                        progress: context.track_cleanup_progress(),
+                        progress: context.track_request_progress(),
                     });
                     self.backend
                         .as_mut()
@@ -140,6 +140,7 @@ where
         let mut retry_not_before = None;
         let mut retry_count = 0;
         let mut cleanup_feedback = None;
+        let mut primary_progress = None;
         let result = loop {
             // A prior attempt can change the backend's first operation.
             // Admission must describe this attempt, not the initial one.
@@ -205,6 +206,9 @@ where
                 request_context.is_none().then_some(self.config.request_timeout);
             let primary_feedback =
                 request_context.as_mut().map(DrafterRequestContext::track_retry_feedback);
+            if let Some(context) = request_context.as_mut() {
+                context.share_request_progress(&mut primary_progress);
+            }
             if request_scheduling {
                 self.backend
                     .as_mut()
@@ -267,6 +271,26 @@ where
                             primary_feedback.as_ref(),
                         )
                         .await;
+                        if let Some(delivery) = primary_progress.as_ref().and_then(|progress| {
+                            progress.terminal_deadline_delivery(
+                                last_failure_disposition.map(|d| d.delivery),
+                            )
+                        }) {
+                            let disposition = DrafterErrorDisposition {
+                                class: DrafterErrorClass::Ambiguous,
+                                delivery,
+                            };
+                            self.record_error(
+                                DrafterEventKind::OperationDeadlineExceeded,
+                                None,
+                                Some(DrafterOperation::SegmentCommit),
+                                disposition,
+                            );
+                            break TerminalOutcome::Synthetic {
+                                failure: TerminalFailure::Deadline(delivery),
+                                disposition,
+                            };
+                        }
                         let disposition = DrafterErrorDisposition {
                             class: DrafterErrorClass::Ambiguous,
                             delivery: DeliveryCertainty::Unknown,
@@ -373,10 +397,16 @@ where
                         primary_feedback.as_ref(),
                     )
                     .await;
-                    let disposition = DrafterErrorDisposition {
-                        class: DrafterErrorClass::Ambiguous,
-                        delivery: DeliveryCertainty::Unknown,
-                    };
+                    let delivery = primary_progress
+                        .as_ref()
+                        .and_then(|progress| {
+                            progress.terminal_deadline_delivery(
+                                last_failure_disposition.map(|d| d.delivery),
+                            )
+                        })
+                        .unwrap_or(DeliveryCertainty::Unknown);
+                    let disposition =
+                        DrafterErrorDisposition { class: DrafterErrorClass::Ambiguous, delivery };
                     self.record_error(
                         DrafterEventKind::OperationDeadlineExceeded,
                         None,
@@ -384,7 +414,7 @@ where
                         disposition,
                     );
                     break TerminalOutcome::Synthetic {
-                        failure: TerminalFailure::Deadline(DeliveryCertainty::Unknown),
+                        failure: TerminalFailure::Deadline(delivery),
                         disposition,
                     };
                 }
@@ -534,6 +564,7 @@ where
         let mut retry_not_before = None;
         let mut retry_count = 0;
         let mut cleanup_feedback = None;
+        let mut primary_progress = None;
         let result = loop {
             // A prior attempt can change the backend's first operation.
             // Admission must describe this attempt, not the initial one.
@@ -599,6 +630,9 @@ where
                 request_context.is_none().then_some(self.config.request_timeout);
             let primary_feedback =
                 request_context.as_mut().map(DrafterRequestContext::track_retry_feedback);
+            if let Some(context) = request_context.as_mut() {
+                context.share_request_progress(&mut primary_progress);
+            }
             if request_scheduling {
                 self.backend
                     .as_mut()
@@ -661,6 +695,26 @@ where
                             primary_feedback.as_ref(),
                         )
                         .await;
+                        if let Some(delivery) = primary_progress.as_ref().and_then(|progress| {
+                            progress.terminal_deadline_delivery(
+                                last_failure_disposition.map(|d| d.delivery),
+                            )
+                        }) {
+                            let disposition = DrafterErrorDisposition {
+                                class: DrafterErrorClass::Ambiguous,
+                                delivery,
+                            };
+                            self.record_error(
+                                DrafterEventKind::OperationDeadlineExceeded,
+                                None,
+                                Some(DrafterOperation::Final),
+                                disposition,
+                            );
+                            break TerminalOutcome::Synthetic {
+                                failure: TerminalFailure::Deadline(delivery),
+                                disposition,
+                            };
+                        }
                         let disposition = DrafterErrorDisposition {
                             class: DrafterErrorClass::Ambiguous,
                             delivery: DeliveryCertainty::Unknown,
@@ -765,10 +819,16 @@ where
                         primary_feedback.as_ref(),
                     )
                     .await;
-                    let disposition = DrafterErrorDisposition {
-                        class: DrafterErrorClass::Ambiguous,
-                        delivery: DeliveryCertainty::Unknown,
-                    };
+                    let delivery = primary_progress
+                        .as_ref()
+                        .and_then(|progress| {
+                            progress.terminal_deadline_delivery(
+                                last_failure_disposition.map(|d| d.delivery),
+                            )
+                        })
+                        .unwrap_or(DeliveryCertainty::Unknown);
+                    let disposition =
+                        DrafterErrorDisposition { class: DrafterErrorClass::Ambiguous, delivery };
                     self.record_error(
                         DrafterEventKind::OperationDeadlineExceeded,
                         None,
@@ -776,7 +836,7 @@ where
                         disposition,
                     );
                     break TerminalOutcome::Synthetic {
-                        failure: TerminalFailure::Deadline(DeliveryCertainty::Unknown),
+                        failure: TerminalFailure::Deadline(delivery),
                         disposition,
                     };
                 }
@@ -899,7 +959,7 @@ where
                         return false;
                     }
                     cleanup_feedback = Some(context.track_retry_feedback());
-                    cleanup_progress = Some(context.track_cleanup_progress());
+                    cleanup_progress = Some(context.track_request_progress());
                     self.backend.as_mut().expect("backend exists for abort").set_request_context(
                         Some(context.with_enclosing_deadline(cleanup_deadline)),
                     );

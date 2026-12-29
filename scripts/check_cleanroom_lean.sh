@@ -44,6 +44,13 @@ done
 test "$(grep -c "^'" RefreshAndTerminalObservation.log)" = 23
 test "$(grep -c "^'" ObserverAndRevision.log)" = 11
 echo "PASS: independent refresh/terminal/observer/revision 34 model theorems (not runtime admission)"
+# Primary terminal cutoff and actual sampled observation (model-only).
+cp -- "$source/TerminalCutoffRefinement.lean" "$work/"
+"${LEAN:-lean}" -DwarningAsError=true TerminalCutoffRefinement.lean > TerminalCutoffRefinement.log
+diff -u "$source/TerminalCutoffRefinement.axioms.txt" TerminalCutoffRefinement.log
+test "$(grep -c "^'" TerminalCutoffRefinement.log)" = 13
+cat TerminalCutoffRefinement.log
+echo 'PASS: independent terminal cutoff 13 model theorems (not runtime admission)'
 # Independent scheduler cutoff/order proofs: check exact audited reports.
 "${LEAN:-lean}" -DwarningAsError=true AdmissionCut.lean > scheduler-proofs.log
 "${LEAN:-lean}" -DwarningAsError=true ReservationFairness.lean >> scheduler-proofs.log

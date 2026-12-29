@@ -632,9 +632,24 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
                 else {
                     return Err(error);
                 };
-                let reply = tokio::time::timeout_at(deadline, &mut mutation)
+                // timeout_at may poll its inner future before its timer
+                // when both are ready. Keep the actual observation inside
+                // the original checked horizon, including exact equality.
+                let observation = std::future::poll_fn(|cx| {
+                    if tokio::time::Instant::now() > deadline {
+                        return std::task::Poll::Ready(None);
+                    }
+                    match mutation.as_mut().poll(cx) {
+                        std::task::Poll::Ready(reply) => std::task::Poll::Ready(
+                            (tokio::time::Instant::now() <= deadline).then_some(reply),
+                        ),
+                        std::task::Poll::Pending => std::task::Poll::Pending,
+                    }
+                });
+                let reply = tokio::time::timeout_at(deadline, observation)
                     .await
                     .ok()
+                    .flatten()
                     .map(|reply| reply.map_err(OutboxWorkerError::Store));
                 heartbeat_policy::terminal_outcome(reply, Err(error))
             }

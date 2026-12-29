@@ -98,3 +98,29 @@ pub(super) fn classify_rate_limit_retry(
         RateLimitRetryDecision::Retry
     }
 }
+
+/// Evidence from the typed context only. An unresolved or acknowledged
+/// earlier effect dominates evidence of any rejection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TerminalCutoff {
+    Unobserved,
+    Unknown,
+    Rejected,
+    NotAttempted,
+}
+
+pub(super) fn classify_terminal_cutoff(
+    cutoff_observed: bool,
+    possible_effect: bool,
+    rejected: bool,
+) -> TerminalCutoff {
+    if !cutoff_observed {
+        TerminalCutoff::Unobserved
+    } else if possible_effect {
+        TerminalCutoff::Unknown
+    } else if rejected {
+        TerminalCutoff::Rejected
+    } else {
+        TerminalCutoff::NotAttempted
+    }
+}

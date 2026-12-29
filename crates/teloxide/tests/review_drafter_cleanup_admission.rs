@@ -1710,3 +1710,405 @@ async fn stored_pre_request_deadline_retains_prior_unresolved_cleanup() {
         check_stored_deadline_before_followup_acquire(route, true).await;
     }
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PrimaryDeadlinePrior {
+    None,
+    Rejected,
+    Uncertain,
+    Acknowledged,
+    RetryRejected,
+}
+
+#[derive(Default)]
+struct PrimaryDeadlineObserver {
+    events: Mutex<Vec<(DrafterEventKind, Option<DrafterErrorDisposition>)>>,
+}
+
+impl DrafterObserver for PrimaryDeadlineObserver {
+    fn record(&self, event: DrafterEvent) {
+        if matches!(
+            event.operation,
+            Some(DrafterOperation::SegmentCommit | DrafterOperation::Final)
+        ) {
+            self.events.lock().unwrap().push((event.kind, None));
+        }
+    }
+
+    fn record_error(&self, error: DrafterErrorEvent) {
+        if matches!(
+            error.event.operation,
+            Some(DrafterOperation::SegmentCommit | DrafterOperation::Final)
+        ) {
+            self.events.lock().unwrap().push((error.event.kind, Some(error.disposition)));
+        }
+    }
+}
+
+struct PrimaryDeadlineBackend {
+    inner: DeadlineTieBackend,
+    prior: PrimaryDeadlinePrior,
+    callbacks: Arc<AtomicUsize>,
+    attempts: usize,
+}
+
+impl PrimaryDeadlineBackend {
+    async fn terminal(&mut self, payload: &str) -> Result<String, DrafterRequestError> {
+        self.attempts += 1;
+        let mut context = self.inner.context.take().expect("actual terminal context");
+        let callbacks = self.callbacks.clone();
+        let prior = self.prior;
+        if prior == PrimaryDeadlinePrior::RetryRejected && self.attempts == 1 {
+            return context
+                .execute(DrafterRequestClass::Send, || {
+                    callbacks.fetch_add(1, Ordering::SeqCst);
+                    async {
+                        Err(RequestError::RetryAfter(telorite::types::Seconds::from_seconds(0)))
+                    }
+                })
+                .await;
+        }
+        let followup = matches!(
+            prior,
+            PrimaryDeadlinePrior::Rejected
+                | PrimaryDeadlinePrior::Uncertain
+                | PrimaryDeadlinePrior::Acknowledged
+        );
+        if followup {
+            let first = context
+                .execute(DrafterRequestClass::Send, || {
+                    callbacks.fetch_add(1, Ordering::SeqCst);
+                    async {
+                        match prior {
+                            PrimaryDeadlinePrior::Rejected => {
+                                Err(RequestError::Api(ApiError::ChatNotFound))
+                            }
+                            PrimaryDeadlinePrior::Uncertain => {
+                                Err(RequestError::Api(ApiError::ServerFailure(500)))
+                            }
+                            PrimaryDeadlinePrior::Acknowledged => Ok(()),
+                            _ => unreachable!(),
+                        }
+                    }
+                })
+                .await;
+            assert_eq!(first.is_ok(), prior == PrimaryDeadlinePrior::Acknowledged);
+        }
+        let journal = self.inner.journal.clone();
+        let mut second = Box::pin(context.execute(DrafterRequestClass::Send, || {
+            callbacks.fetch_add(1, Ordering::SeqCst);
+            async { Ok(payload.to_owned()) }
+        }));
+        if followup {
+            // Let the real actor grant the followup, but hold the actual future
+            // after its first Pending poll until the synchronized cutoff.
+            assert!(futures::poll!(second.as_mut()).is_pending());
+        }
+        journal.held.notify_one();
+        journal.release.notified().await;
+        second.await
+    }
+}
+
+impl DrafterBackend for PrimaryDeadlineBackend {
+    type Preview = String;
+    type Final = String;
+    type SegmentOutput = String;
+    type Output = String;
+    type Error = DrafterRequestError;
+
+    fn capabilities(&self) -> DrafterCapabilities {
+        self.inner.capabilities()
+    }
+    fn supports_request_scheduler(&self) -> bool {
+        true
+    }
+    fn set_request_context(&mut self, context: Option<DrafterRequestContext>) {
+        self.inner.set_request_context(context);
+    }
+    fn first_request_class(&self, operation: DrafterOperation) -> DrafterRequestClass {
+        self.inner.first_request_class(operation)
+    }
+    fn abort_request_possible(&self) -> bool {
+        true
+    }
+    fn cleanup_after_delivery_possible(&self) -> bool {
+        true
+    }
+    async fn update(&mut self, _: String) -> Result<PreviewAck, Self::Error> {
+        panic!("no preview expected in primary deadline test")
+    }
+    async fn commit_segment(&mut self, payload: &String) -> Result<String, Self::Error> {
+        self.terminal(payload).await
+    }
+    async fn finish(&mut self, payload: &String) -> Result<String, Self::Error> {
+        self.terminal(payload).await
+    }
+    async fn abort(&mut self) -> Result<(), Self::Error> {
+        self.inner.cleanup().await
+    }
+    async fn cleanup_after_delivery(&mut self) -> Result<(), Self::Error> {
+        self.inner.cleanup().await
+    }
+    fn is_request_timeout(&self, error: &Self::Error) -> bool {
+        self.inner.is_request_timeout(error)
+    }
+    fn classify_error(
+        &self,
+        operation: DrafterOperation,
+        error: &Self::Error,
+    ) -> DrafterErrorDisposition {
+        match error {
+            DrafterRequestError::Inner(RequestError::RetryAfter(_)) => DrafterErrorDisposition {
+                class: DrafterErrorClass::RetryAfter {
+                    delay: Duration::ZERO,
+                    scope: DrafterRateLimitScope::Global,
+                },
+                delivery: DeliveryCertainty::Rejected,
+            },
+            _ => self.inner.classify_error(operation, error),
+        }
+    }
+}
+
+async fn primary_deadline_cut(commit: bool, prior: PrimaryDeadlinePrior, release_at: u64) {
+    const DEADLINE: Duration = Duration::from_millis(40);
+    let initial = tokio::time::Instant::now();
+    let queue = OutboundQueue::new_spawn(OutboundSettings {
+        limits: OutboundLimits { global: Vec::new(), chat: Vec::new() },
+        queue_capacity: 16,
+        aging: AgingPolicy { quantum: Duration::from_secs(1), max_boost: u8::MAX },
+    })
+    .unwrap();
+    let (sender, events) = std::sync::mpsc::channel();
+    queue.handle().set_observer(Arc::new(CompletionObserver(sender)));
+    assert!(queue.handle().snapshot().await.is_some());
+    let journal = Arc::new(DeadlineTieJournal::default());
+    let callbacks = Arc::new(AtomicUsize::new(0));
+    let observer = Arc::new(PrimaryDeadlineObserver::default());
+    let backend = PrimaryDeadlineBackend {
+        inner: DeadlineTieBackend {
+            context: None,
+            journal: journal.clone(),
+            stage: DeadlineTieStage::Initial,
+            rejected: false,
+        },
+        prior,
+        callbacks: callbacks.clone(),
+        attempts: 0,
+    };
+    let (mut owner, _sink) = Drafter::snapshots_with_observer(
+        backend,
+        DrafterOutboundLimiter::new(queue.clone()),
+        DraftConfig {
+            request_timeout: Duration::from_secs(1),
+            terminal_timeout: DEADLINE,
+            terminal_retry_budget: 1,
+            ..DraftConfig::default()
+        },
+        observer.clone(),
+    )
+    .unwrap();
+    let mut result = Box::pin(async move {
+        if commit {
+            match owner.commit_segment("payload".to_owned()).await {
+                Ok(value) => {
+                    assert_eq!(value, "payload");
+                    None
+                }
+                Err(DraftCommitError::DeadlineExceeded { delivery }) => {
+                    Some(("deadline", delivery))
+                }
+                Err(DraftCommitError::RequestTimeout { delivery }) => Some(("request", delivery)),
+                other => panic!("unexpected commit result: {other:?}"),
+            }
+        } else {
+            match owner.finish("payload".to_owned()).await {
+                Ok(value) => {
+                    assert_eq!(value, "payload");
+                    None
+                }
+                Err(DraftFinishError::DeadlineExceeded { delivery }) => {
+                    Some(("deadline", delivery))
+                }
+                Err(DraftFinishError::RequestTimeout { delivery }) => Some(("request", delivery)),
+                other => panic!("unexpected finish result: {other:?}"),
+            }
+        }
+    });
+    assert!(futures::poll!(result.as_mut()).is_pending());
+    let (watchdog, mut expired) = tokio::sync::oneshot::channel::<()>();
+    let (cancel, done) = std::sync::mpsc::channel::<()>();
+    let watchdog_thread = std::thread::spawn(move || {
+        if matches!(
+            done.recv_timeout(Duration::from_secs(3)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ) {
+            let _ = watchdog.send(());
+        }
+    });
+    tokio::select! {
+        biased;
+        _ = journal.held.notified() => {},
+        _ = &mut expired => panic!("actual primary callback readiness gate absent"),
+    }
+    let _ = cancel.send(());
+    watchdog_thread.join().unwrap();
+    let snapshot = queue.handle().snapshot().await.unwrap();
+    assert_eq!((snapshot.pending, snapshot.in_flight), (0, 1));
+    let earlier = usize::from(prior != PrimaryDeadlinePrior::None);
+    assert_eq!(callbacks.load(Ordering::SeqCst), earlier);
+    assert_eq!(tokio::time::Instant::now(), initial, "no hidden advance");
+    let mut advance = Box::pin(tokio::time::advance(Duration::from_millis(release_at)));
+    assert!(futures::poll!(advance.as_mut()).is_pending());
+    assert_eq!(tokio::time::Instant::now(), initial + Duration::from_millis(release_at));
+    journal.release.notify_one();
+    advance.await;
+    let actual = result.await;
+    let expired = Duration::from_millis(release_at) >= DEADLINE;
+    assert_eq!(
+        callbacks.load(Ordering::SeqCst),
+        earlier + usize::from(!expired),
+        "primary callback cannot start at/after enclosing cutoff"
+    );
+    let expected_delivery = match prior {
+        PrimaryDeadlinePrior::None => DeliveryCertainty::NotAttempted,
+        PrimaryDeadlinePrior::Rejected | PrimaryDeadlinePrior::RetryRejected => {
+            DeliveryCertainty::Rejected
+        }
+        PrimaryDeadlinePrior::Uncertain | PrimaryDeadlinePrior::Acknowledged => {
+            DeliveryCertainty::Unknown
+        }
+    };
+    let cleanup = !expired || expected_delivery != DeliveryCertainty::Unknown;
+    assert_eq!(
+        actual.map(|(_, delivery)| delivery),
+        expired.then_some(expected_delivery),
+        "primary cutoff must report observed delivery history"
+    );
+    // A denied callback is an enclosing deadline, not a per-request timeout.
+    assert_eq!(
+        actual.map(|(kind, _)| kind),
+        expired.then_some("deadline"),
+        "observed cutoff remains operation deadline rather than request timeout"
+    );
+    assert_eq!(
+        journal.callbacks.load(Ordering::SeqCst),
+        usize::from(cleanup),
+        "cleanup depends on actual primary delivery certainty"
+    );
+    {
+        let raw = observer.events.lock().unwrap();
+        let timeouts = raw
+            .iter()
+            .filter(|(kind, _)| {
+                matches!(
+                    kind,
+                    DrafterEventKind::OperationDeadlineExceeded | DrafterEventKind::BackendTimeout
+                )
+            })
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            timeouts,
+            if expired {
+                vec![(
+                    DrafterEventKind::OperationDeadlineExceeded,
+                    Some(DrafterErrorDisposition {
+                        class: DrafterErrorClass::Ambiguous,
+                        delivery: expected_delivery,
+                    }),
+                )]
+            } else {
+                Vec::new()
+            },
+            "actual observer primary deadline disposition"
+        );
+    }
+    let mut expected = Vec::new();
+    match prior {
+        PrimaryDeadlinePrior::None => {}
+        PrimaryDeadlinePrior::Rejected | PrimaryDeadlinePrior::Uncertain => {
+            expected.push(OutboundCompletion::Failed)
+        }
+        PrimaryDeadlinePrior::Acknowledged => expected.push(OutboundCompletion::Success),
+        PrimaryDeadlinePrior::RetryRejected => expected.push(OutboundCompletion::RetryAfter {
+            scope: telorite::outbound::OutboundScope::Global,
+            duration: Duration::ZERO,
+        }),
+    }
+    expected.push(if expired {
+        OutboundCompletion::NoRequest
+    } else {
+        OutboundCompletion::Success
+    });
+    if cleanup {
+        expected.push(OutboundCompletion::Success);
+    }
+    let snapshot = queue.handle().snapshot().await.unwrap();
+    assert_eq!((snapshot.pending, snapshot.in_flight), (0, 0));
+    assert_eq!(
+        completions(&queue, events).await,
+        expected,
+        "primary unused grant refunded exactly once"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn primary_deadline_first_callback_denial_is_not_attempted() {
+    for commit in [true, false] {
+        for release in [40, 41] {
+            primary_deadline_cut(commit, PrimaryDeadlinePrior::None, release).await;
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn primary_deadline_rejected_history_survives_local_denial() {
+    for commit in [true, false] {
+        for prior in [PrimaryDeadlinePrior::Rejected, PrimaryDeadlinePrior::RetryRejected] {
+            primary_deadline_cut(commit, prior, 40).await;
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn primary_deadline_prior_possible_effect_is_not_reclassified() {
+    for commit in [true, false] {
+        for prior in [PrimaryDeadlinePrior::Uncertain, PrimaryDeadlinePrior::Acknowledged] {
+            primary_deadline_cut(commit, prior, 40).await;
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn primary_deadline_callback_just_before_cutoff_can_complete() {
+    for commit in [true, false] {
+        primary_deadline_cut(commit, PrimaryDeadlinePrior::None, 39).await;
+    }
+}
+
+// Reuse the already qualified callback/permit/observer assertion helper.
+// A successful backend acknowledgement before the cutoff is the public
+// operation result; the worker does not infer a duplicate or rollback from
+// internal subrequest history after the backend has returned success.
+#[tokio::test(start_paused = true)]
+async fn independent_primary_deadline_cartesian_terminal_history_boundary() {
+    for commit in [true, false] {
+        for prior in [
+            PrimaryDeadlinePrior::None,
+            PrimaryDeadlinePrior::Rejected,
+            PrimaryDeadlinePrior::RetryRejected,
+            PrimaryDeadlinePrior::Uncertain,
+            PrimaryDeadlinePrior::Acknowledged,
+        ] {
+            for release_at in [39, 40, 41] {
+                primary_deadline_cut(commit, prior, release_at).await;
+                // This marker is emitted only after all actual runtime
+                // assertions for this coordinate pass.
+                let operation = if commit { "commit" } else { "finish" };
+                println!("F11_TERMINAL_CUTOFF_CLASS\t{operation}/{prior:?}/{release_at}\ttrue");
+            }
+        }
+    }
+}

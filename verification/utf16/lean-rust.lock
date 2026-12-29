@@ -1431,8 +1431,8 @@ items = [
 label = "refines"
 spec = "drafter_confirmation_spec.flushScopeCode"
 spec_block = "crate::drafter_confirmation_spec"
-spec_hash = "sha256:3c97d583c50d00a847a5ccac52b397ea7682682435b68e7f3b2a15de10b103b8"
-hash = "sha256:24419038c01a8dca7ab4198a929eb88edc1c02be2b3384dd59d6459684806bdd"
+spec_hash = "sha256:74d220cdf935ea8c794a8db40365133778d85432b20a64f3f9ef27006ef22917"
+hash = "sha256:636a152d3e3b63cb8237c3fd16379a9b43ef4dcc9ea658f05c497db6ab183e77"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/DrafterConfirmation.lean:60"
@@ -1450,8 +1450,8 @@ items = [
 label = "refines"
 spec = "drafter_confirmation_spec.routeCode"
 spec_block = "crate::drafter_confirmation_spec"
-spec_hash = "sha256:3c97d583c50d00a847a5ccac52b397ea7682682435b68e7f3b2a15de10b103b8"
-hash = "sha256:cedc6b4f4f30b89eede8de5bfc48807682a7c9e56ef4a15c023ca89cb5b89693"
+spec_hash = "sha256:74d220cdf935ea8c794a8db40365133778d85432b20a64f3f9ef27006ef22917"
+hash = "sha256:82bc08acba2e7cc89e48ac8603d4828327273f03d40b4052ba012dfded66c8c0"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/DrafterConfirmation.lean:9"
@@ -1468,8 +1468,8 @@ items = [
 label = "refines"
 spec = "drafter_confirmation_spec.restoreOnRejection"
 spec_block = "crate::drafter_confirmation_spec"
-spec_hash = "sha256:3c97d583c50d00a847a5ccac52b397ea7682682435b68e7f3b2a15de10b103b8"
-hash = "sha256:4b0cd9cfc0907119d1da7fd4b793b175296f7a26806b6242b26a64ef713aa644"
+spec_hash = "sha256:74d220cdf935ea8c794a8db40365133778d85432b20a64f3f9ef27006ef22917"
+hash = "sha256:a10d23f90856f8a5c871621ada4dbbc2752e2d3e6046fb599f77c3e98c8a41fe"
 status = "proved"
 axioms = ["Quot.sound", "propext"]
 proof = "lean/Proofs/DrafterConfirmation.lean:19"
@@ -1486,11 +1486,30 @@ items = [
 label = "refines"
 spec = "drafter_confirmation_spec.mayCheckLocalPreviewNoop"
 spec_block = "crate::drafter_confirmation_spec"
-spec_hash = "sha256:3c97d583c50d00a847a5ccac52b397ea7682682435b68e7f3b2a15de10b103b8"
-hash = "sha256:01a1fc6fa3343d3c596b62b781764f07ee40c7ae6ade5b0b6c4be9dfa3c87481"
+spec_hash = "sha256:74d220cdf935ea8c794a8db40365133778d85432b20a64f3f9ef27006ef22917"
+hash = "sha256:6aebf38a03781e448dccebaf8747b4c0c9280b61138f7481461f910fbb25152d"
 status = "proved"
 axioms = ["Quot.sound", "propext"]
 proof = "lean/Proofs/DrafterConfirmation.lean:40"
+
+[[model]]
+rust = "crate::model_drafter_terminal_cutoff"
+lean = "teloxide_utf16_verification.model_drafter_terminal_cutoff"
+items = [
+  { rust = "crate::drafter_confirmation_policy::TerminalCutoff", hash = "sha256:dc32b54e03e1410d077b2726b9b61a3e54bed81ba60b8975866a90bbc103ee98" },
+  { rust = "crate::drafter_confirmation_policy::classify_terminal_cutoff", hash = "sha256:66835ec713543d93967661b05a5e6e29b55d0ecb81498f358429d665c6ee5708" },
+  { rust = "crate::model_drafter_terminal_cutoff", hash = "sha256:6c952a9e18e8c3a60ced15cf1098bf22ff14fcf71672fb35eefaa23c86ac333f" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "drafter_confirmation_spec.terminalCutoffCode"
+spec_block = "crate::drafter_confirmation_spec"
+spec_hash = "sha256:74d220cdf935ea8c794a8db40365133778d85432b20a64f3f9ef27006ef22917"
+hash = "sha256:eee9b37104745e1ca62ffd585ec29b3c0f1b8f14b5bdd27fbc8a589dd8874ab9"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/DrafterConfirmation.lean:70"
 
 [[model]]
 rust = "crate::model_drafter_rate_limit_retry"
@@ -1505,8 +1524,8 @@ items = [
 label = "refines"
 spec = "drafter_confirmation_spec.rateLimitRetryCode"
 spec_block = "crate::drafter_confirmation_spec"
-spec_hash = "sha256:3c97d583c50d00a847a5ccac52b397ea7682682435b68e7f3b2a15de10b103b8"
-hash = "sha256:fb0e7583e17ee4b9f22150c3dfaab1b7840e0b039ce88664944cf1e8f657b66e"
+spec_hash = "sha256:74d220cdf935ea8c794a8db40365133778d85432b20a64f3f9ef27006ef22917"
+hash = "sha256:7af4f9b47152026aab3fa01d2dff040d72fad61eb0c69bac4ebba18a487fe654"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/DrafterConfirmation.lean:50"
@@ -1525,8 +1544,8 @@ items = [
 label = "refines"
 spec = "drafter_confirmation_spec.abortDeleteCode"
 spec_block = "crate::drafter_confirmation_spec"
-spec_hash = "sha256:3c97d583c50d00a847a5ccac52b397ea7682682435b68e7f3b2a15de10b103b8"
-hash = "sha256:e5575e9891b1174438effe0324a9330b44caac896cf21564964fe00df7d99519"
+spec_hash = "sha256:74d220cdf935ea8c794a8db40365133778d85432b20a64f3f9ef27006ef22917"
+hash = "sha256:983d07ca95b60ac85b16591e49fa7abb851a11f8ac2b76b090c318348abbf28f"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/DrafterConfirmation.lean:29"

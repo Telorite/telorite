@@ -121,4 +121,30 @@ theorem same_segment_unconfirmed_flush_waits :
 theorem same_segment_confirmed_flush_completes :
     flushScopeCode true true = 2 := rfl
 
+/-- A local enclosing cutoff must itself be observed. Prior possible
+effects (including acknowledged subrequests) dominate prior rejections. -/
+def terminalCutoffCode (observed possibleEffect rejected : Bool) : Nat :=
+  match observed, possibleEffect, rejected with
+  | false, _, _ => 0
+  | true, true, _ => 1
+  | true, false, true => 2
+  | true, false, false => 3
+
+@[utf16_audit]
+theorem unobserved_cutoff_does_not_infer_certainty (effect rejected : Bool) :
+    terminalCutoffCode false effect rejected = 0 := by
+  cases effect <;> cases rejected <;> rfl
+
+@[utf16_audit]
+theorem possible_effect_dominates_rejection (rejected : Bool) :
+    terminalCutoffCode true true rejected = 1 := by cases rejected <;> rfl
+
+@[utf16_audit]
+theorem cutoff_retains_definite_rejection :
+    terminalCutoffCode true false true = 2 := rfl
+
+@[utf16_audit]
+theorem observed_empty_history_means_non_attempt :
+    terminalCutoffCode true false false = 3 := rfl
+
 end Teloxide.DrafterConfirmation

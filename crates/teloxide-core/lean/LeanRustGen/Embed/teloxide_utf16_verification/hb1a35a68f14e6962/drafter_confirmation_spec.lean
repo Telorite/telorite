@@ -17,6 +17,13 @@ def restoreOnRejection (rejected retained : Bool) : Bool :=
   Teloxide.DrafterConfirmation.restoreOnRejection rejected retained
 def mayCheckLocalPreviewNoop (scheduling refresh : Bool) : Bool :=
   Teloxide.DrafterConfirmation.mayCheckLocalPreviewNoop scheduling refresh
+def terminalCutoffCode (observed possibleEffect rejected : Bool) : U8 :=
+  match Teloxide.DrafterConfirmation.terminalCutoffCode observed possibleEffect rejected with
+  | 0 => 0#u8
+  | 1 => 1#u8
+  | 2 => 2#u8
+  | _ => 3#u8
+
 def rateLimitRetryCode (definiteNoEffect exhausted : Bool) : U8 :=
   match Teloxide.DrafterConfirmation.rateLimitRetryCode definiteNoEffect exhausted with
   | 0 => 0#u8

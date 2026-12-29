@@ -1,8 +1,8 @@
 diff --git a/crates/teloxide/src/drafter/machine/terminal.rs b/crates/teloxide/src/drafter/machine/terminal.rs
-index 3efc0faad5faba32175eb2089c9e01e97e4da179..6f4c43f14ebab788c406c31e67187a841950662e 100644
+index 9c2c78aac43b4a0d521f6cc586b0888e4f85955e..2469f8037bd9473805eec50a812a0c7741de7420 100644
 --- a/crates/teloxide/src/drafter/machine/terminal.rs
 +++ b/crates/teloxide/src/drafter/machine/terminal.rs
-@@ -294,10 +294,7 @@ where
+@@ -310,10 +310,7 @@ where
                              Some(DrafterOperation::SegmentCommit),
                          );
                          match classify_rate_limit_retry(
@@ -14,7 +14,7 @@ index 3efc0faad5faba32175eb2089c9e01e97e4da179..6f4c43f14ebab788c406c31e67187a84
                              retry_count >= self.config.terminal_retry_budget,
                          ) {
                              RateLimitRetryDecision::Uncertain => {
-@@ -683,10 +680,7 @@ where
+@@ -704,10 +701,7 @@ where
                              Some(DrafterOperation::Final),
                          );
                          match classify_rate_limit_retry(

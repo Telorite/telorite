@@ -455,7 +455,7 @@
     {
       "id": "D04-cleanup-refusal-observer",
       "cell": "D04",
-      "patch_sha256": "a44a4e6de6f3efe07f68b5b32d4723370e8e04b5559c2d1695b99e4760b888c6",
+      "patch_sha256": "24aee9a8ff53f883f3c1dc4b2e923c82db3446ab367463e7c4771aea5f9f5ea6",
       "paths": [
         "crates/teloxide/src/drafter/machine/terminal.rs"
       ],
@@ -482,7 +482,7 @@
     {
       "id": "D04-cleanup-admission-deadline",
       "cell": "D04",
-      "patch_sha256": "67560ef92ab107bbb1db8f69225bd9032b9c8aaf9ef401e3afbfbf5907181ddc",
+      "patch_sha256": "953c3011d0da41bb68299b04eb02e0e0e93b1e591f2fa4e8c5b6538c03dcbc02",
       "paths": [
         "crates/teloxide/src/drafter/machine/terminal.rs"
       ],
@@ -549,7 +549,7 @@
     {
       "id": "D04-cleanup-unused-permit",
       "cell": "D04",
-      "patch_sha256": "0ff600db447db813519597359f531782e56138d5744b57717b3690dcd1e3b8f0",
+      "patch_sha256": "a4c322ea3eb6c498648855f3821f66fccf954f55b0e5c5513f61ef399ebcea24",
       "paths": [
         "crates/teloxide/src/drafter/machine.rs"
       ],
@@ -603,7 +603,7 @@
     {
       "id": "D07-terminal-retry-class",
       "cell": "D07",
-      "patch_sha256": "71120a468521398739231077d07f2c93b6f01ad0ac75a935ca44f8c97676a1ac",
+      "patch_sha256": "36021a49a5ab0667b99f1150072000ec7b36df15965b3300d8b3fb82278c720e",
       "paths": [
         "crates/teloxide/src/drafter/machine/terminal.rs"
       ],
@@ -636,7 +636,7 @@
     {
       "id": "D07-terminal-retry-certainty",
       "cell": "D07",
-      "patch_sha256": "67b88e1f70000f5caee56b05d568b3034ca69e617420184750e8daab1027a0a7",
+      "patch_sha256": "8f66cc2512fbbb02ea6bf5325af2b2600d77fd19acfc6dc95e95c86b9e9aee30",
       "paths": [
         "crates/teloxide/src/drafter/machine/terminal.rs"
       ],
@@ -669,7 +669,7 @@
     {
       "id": "D03-dirty-refresh-deadline",
       "cell": "D03",
-      "patch_sha256": "52fb54be0cb7425935d33ca176f63e3f8c7fe82e0957c874618e22cef804084e",
+      "patch_sha256": "d3a1ed727651af18765514a62838400e4997ab3eb0e7d91b9855d9cce80b4ee5",
       "paths": [
         "crates/teloxide/src/drafter/machine.rs"
       ],

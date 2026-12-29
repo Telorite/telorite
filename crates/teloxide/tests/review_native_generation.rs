@@ -139,10 +139,10 @@ async fn check_case<P, B>(
         assert_eq!(receipt.chat.id, ChatId(7));
         let next = handle.generation().unwrap();
         assert_eq!(next.chat_id, old.chat_id);
-        assert!(
-            !generations.contains(&next),
-            "custom draft identity reused after successful commit: rich={rich}, offset={offset}"
-        );
+        if generations.contains(&next) {
+            eprintln!("native generation reuse context: rich={rich}, offset={offset}");
+            panic!("custom draft identity reused after successful commit");
+        }
         for prior in &generations {
             assert!(
                 !handle.matches_generation_stopped(&stop_event(*prior)),

@@ -596,7 +596,7 @@
           "id": "caller_draft_id_never_reuses_previous_segment_generation",
           "name": "caller_draft_id_never_reuses_previous_segment_generation",
           "mutant": "FAILED",
-          "failure_line": "custom draft identity reused after successful commit: rich=false, offset=2"
+          "failure_line": "custom draft identity reused after successful commit"
         }
       ]
     },

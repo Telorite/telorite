@@ -306,7 +306,10 @@ def run_phase(case,phase,repo,target,phase_dir,root,env,guard,expected,paths,pri
         # Validate immediately; don't continue a failed/unknown baseline or
         # classify a wrong mutant failure as caught. Separate phase root avoids
         # consuming the verifier's global uniqueness state in this local check.
-        V.verify_test(t,o,case,build,phase,V.Artifacts(root),tid,expected)
+        try:
+            V.verify_test(t,o,case,build,phase,V.Artifacts(root),tid,expected)
+        except V.Invalid as exc:
+            raise V.Invalid(f"case {case['id']}, phase {phase}, observer {o['id']}: {exc}") from exc
         tests.append(t)
     return {"phase":phase,"head_sha":actual["head_sha"],"status":actual["status"],"paths":paths,
             "diff":diffref,"build":build,"tests":tests}

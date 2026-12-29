@@ -188,6 +188,11 @@ impl DurableStorageContract {
         ));
         assert_eq!(storage.get(&a).await?, Some(vec![5]));
         assert_eq!(storage.get(&b).await?, Some(Vec::new()));
+        storage.remove(&a).await?;
+        assert_eq!(reopened.get(&a).await?, None, "V02 remove post-state");
+        assert_eq!(reopened.get(&b).await?, Some(Vec::new()));
+        storage.put(a.clone(), vec![5]).await?;
+        assert_eq!(reopened.get(&a).await?, Some(vec![5]), "V02 put post-state");
 
         // Fixture setup only: the production backend always moves the
         // counter via supported V2 operations. Exercise exact i64 FFI with
@@ -264,6 +269,10 @@ impl DurableStorageContract {
         assert!(storage.acquire(lease_key.clone(), Duration::from_secs(60)).await?.is_none());
         assert!(!storage.renew(&zero, Duration::from_secs(10)).await?);
         assert!(!storage.release(&zero).await?);
+        assert!(
+            reopened.acquire(lease_key.clone(), Duration::from_secs(60)).await?.is_none(),
+            "V06 stale release post-state"
+        );
         assert!(matches!(
             storage.renew(&held, Duration::MAX).await,
             Err(StorageError::Unsupported(_))

@@ -1257,6 +1257,62 @@ impl LeaseStorage for InMemTx {
 }
 
 // Shared contract for every native LeaseStorage backend and transaction.
+// Observers deliberately use the public read/claim APIs after each mutation.
+// A successful return alone is not evidence that the effect took place.
+#[cfg(test)]
+pub(crate) async fn semantic_kv_post_state<S: KvStorage<Error = StorageError>>(
+    store: &S,
+    observer: &S,
+    a: ScopedKey,
+    neighbour: ScopedKey,
+    other_scope: ScopedKey,
+) {
+    assert_eq!(observer.get(&a).await.unwrap(), None);
+    store.put(neighbour.clone(), b"neighbour".to_vec()).await.unwrap();
+    store.put(other_scope.clone(), b"other scope".to_vec()).await.unwrap();
+    for value in [Vec::new(), vec![0, 0xff], b"replacement".to_vec()] {
+        store.put(a.clone(), value.clone()).await.unwrap();
+        assert_eq!(observer.get(&a).await.unwrap(), Some(value), "V02 put post-state");
+        assert_eq!(observer.get(&neighbour).await.unwrap(), Some(b"neighbour".to_vec()));
+        assert_eq!(observer.get(&other_scope).await.unwrap(), Some(b"other scope".to_vec()));
+    }
+    for _ in 0..2 {
+        store.remove(&a).await.unwrap();
+        assert_eq!(observer.get(&a).await.unwrap(), None, "V02 remove post-state");
+        assert_eq!(observer.get(&neighbour).await.unwrap(), Some(b"neighbour".to_vec()));
+        assert_eq!(observer.get(&other_scope).await.unwrap(), Some(b"other scope".to_vec()));
+    }
+}
+
+#[cfg(test)]
+pub(crate) async fn semantic_release_post_state<S: LeaseStorage<Error = StorageError>>(
+    store: &S,
+    observer: &S,
+    a: ScopedKey,
+    neighbour: ScopedKey,
+    other_scope: ScopedKey,
+) {
+    let ttl = Duration::from_secs(60);
+    let unrelated = store.acquire(neighbour.clone(), ttl).await.unwrap().unwrap();
+    let separate = store.acquire(other_scope.clone(), ttl).await.unwrap().unwrap();
+    let first = store.acquire(a.clone(), ttl).await.unwrap().unwrap();
+    assert!(observer.acquire(a.clone(), ttl).await.unwrap().is_none());
+    assert!(store.release(&first).await.unwrap());
+    let current =
+        observer.acquire(a.clone(), ttl).await.unwrap().expect("V06 released claim available");
+    assert!(current.fencing_token() > first.fencing_token());
+    assert!(!store.release(&first).await.unwrap());
+    assert!(store.acquire(a.clone(), ttl).await.unwrap().is_none(), "V06 stale release post-state");
+    assert!(observer.acquire(neighbour, ttl).await.unwrap().is_none());
+    assert!(observer.acquire(other_scope, ttl).await.unwrap().is_none());
+    assert!(observer.release(&current).await.unwrap());
+    let third = store.acquire(a, ttl).await.unwrap().expect("V06 current release post-state");
+    assert!(third.fencing_token() > current.fencing_token());
+    assert!(store.release(&third).await.unwrap());
+    assert!(store.release(&unrelated).await.unwrap());
+    assert!(store.release(&separate).await.unwrap());
+}
+
 // A short renewal can never give another claimant the live lease; release
 // remains the explicit hand-off operation. The only sleep is longer than
 // the intentionally tiny candidate deadline, far shorter than the live TTL.
@@ -1860,5 +1916,31 @@ mod tests {
         assert!(matches!(outcome, ConditionalOutcome::Applied));
         tx.commit().await.unwrap();
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"v2".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn inmem_semantic_v02_post_state() {
+        let storage = InMemKvStorage::new();
+        semantic_kv_post_state(
+            &*storage,
+            &*storage,
+            key("v02-a", "k"),
+            key("v02-a", "near"),
+            key("v02-b", "k"),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn inmem_semantic_v06_post_state() {
+        let storage = InMemKvStorage::new();
+        semantic_release_post_state(
+            &*storage,
+            &*storage,
+            key("v06-a", "k"),
+            key("v06-a", "near"),
+            key("v06-b", "k"),
+        )
+        .await;
     }
 }

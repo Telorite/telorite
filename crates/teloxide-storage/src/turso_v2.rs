@@ -1927,4 +1927,62 @@ mod tests {
         drop(storage);
         cleanup(&path);
     }
+
+    #[tokio::test]
+    async fn turso_semantic_v02_post_state() {
+        for mvcc in [false, true] {
+            let path =
+                temp_db_path(if mvcc { "v02-mvcc-post-state" } else { "v02-wal-post-state" });
+            let storage = if mvcc {
+                TursoKvStorage::open_mvcc(&path).await.unwrap()
+            } else {
+                TursoKvStorage::open(&path).await.unwrap()
+            };
+            let observer = if mvcc {
+                TursoKvStorage::open_mvcc(&path).await.unwrap()
+            } else {
+                TursoKvStorage::open(&path).await.unwrap()
+            };
+            crate::v2::semantic_kv_post_state(
+                &*storage,
+                &*observer,
+                key("v02-a", "k"),
+                key("v02-a", "near"),
+                key("v02-b", "k"),
+            )
+            .await;
+            drop(observer);
+            drop(storage);
+            cleanup(&path);
+        }
+    }
+
+    #[tokio::test]
+    async fn turso_semantic_v06_post_state() {
+        for mvcc in [false, true] {
+            let path =
+                temp_db_path(if mvcc { "v06-mvcc-post-state" } else { "v06-wal-post-state" });
+            let storage = if mvcc {
+                TursoKvStorage::open_mvcc(&path).await.unwrap()
+            } else {
+                TursoKvStorage::open(&path).await.unwrap()
+            };
+            let observer = if mvcc {
+                TursoKvStorage::open_mvcc(&path).await.unwrap()
+            } else {
+                TursoKvStorage::open(&path).await.unwrap()
+            };
+            crate::v2::semantic_release_post_state(
+                &*storage,
+                &*observer,
+                key("v06-a", "k"),
+                key("v06-a", "near"),
+                key("v06-b", "k"),
+            )
+            .await;
+            drop(observer);
+            drop(storage);
+            cleanup(&path);
+        }
+    }
 }

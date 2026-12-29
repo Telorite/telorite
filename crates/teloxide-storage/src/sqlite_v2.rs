@@ -1589,4 +1589,40 @@ mod tests {
         drop(storage);
         let _ = std::fs::remove_file(&path);
     }
+
+    #[tokio::test]
+    async fn sqlite_semantic_v02_post_state() {
+        let path = temp_db_path("v02-post-state");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        let observer = SqliteKvStorage::open(&path).await.unwrap();
+        crate::v2::semantic_kv_post_state(
+            &*storage,
+            &*observer,
+            key("v02-a", "k"),
+            key("v02-a", "near"),
+            key("v02-b", "k"),
+        )
+        .await;
+        drop(observer);
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_semantic_v06_post_state() {
+        let path = temp_db_path("v06-post-state");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        let observer = SqliteKvStorage::open(&path).await.unwrap();
+        crate::v2::semantic_release_post_state(
+            &*storage,
+            &*observer,
+            key("v06-a", "k"),
+            key("v06-a", "near"),
+            key("v06-b", "k"),
+        )
+        .await;
+        drop(observer);
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+    }
 }

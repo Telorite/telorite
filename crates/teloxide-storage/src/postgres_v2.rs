@@ -1373,4 +1373,38 @@ mod tests {
             .is_none());
         assert!(storage.release(&first).await.unwrap());
     }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_POSTGRES), ignore)]
+    async fn postgres_semantic_v02_post_state() {
+        let storage = PostgresKvStorage::open(&test_url()).await.unwrap();
+        let observer = PostgresKvStorage::open(&test_url()).await.unwrap();
+        let scope = format!("v02-{}-{}", std::process::id(), now_unix_ms());
+        let other_scope = format!("{scope}-other");
+        crate::v2::semantic_kv_post_state(
+            &*storage,
+            &*observer,
+            key(&scope, "k"),
+            key(&scope, "near"),
+            key(&other_scope, "k"),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_POSTGRES), ignore)]
+    async fn postgres_semantic_v06_post_state() {
+        let storage = PostgresKvStorage::open(&test_url()).await.unwrap();
+        let observer = PostgresKvStorage::open(&test_url()).await.unwrap();
+        let scope = format!("v06-{}-{}", std::process::id(), now_unix_ms());
+        let other_scope = format!("{scope}-other");
+        crate::v2::semantic_release_post_state(
+            &*storage,
+            &*observer,
+            key(&scope, "k"),
+            key(&scope, "near"),
+            key(&other_scope, "k"),
+        )
+        .await;
+    }
 }

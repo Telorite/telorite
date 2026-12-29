@@ -955,4 +955,53 @@ mod tests {
         assert!(storage.release(&second).await.unwrap());
         assert!(storage.release(&second).await.unwrap());
     }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_REDIS), ignore)]
+    async fn redis_semantic_v02_post_state() {
+        let storage = RedisKvStorage::open(&test_url()).unwrap();
+        let observer = RedisKvStorage::open(&test_url()).unwrap();
+        let scope = unique_scope("v02-post-state");
+        let other_scope = format!("{scope}-other");
+        crate::v2::semantic_kv_post_state(
+            &*storage,
+            &*observer,
+            key(&scope, "k"),
+            key(&scope, "near"),
+            key(&other_scope, "k"),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_REDIS), ignore)]
+    async fn redis_semantic_v06_post_state() {
+        let storage = RedisKvStorage::open(&test_url()).unwrap();
+        let observer = RedisKvStorage::open(&test_url()).unwrap();
+        let scope = unique_scope("v06-post-state");
+        let other_scope = format!("{scope}-other");
+        crate::v2::semantic_release_post_state(
+            &*storage,
+            &*observer,
+            key(&scope, "k"),
+            key(&scope, "near"),
+            key(&other_scope, "k"),
+        )
+        .await;
+    }
+
+    // Synthetic response mapping only. No server, ACL mutation or connection.
+    // The native permitted/denied profile remains a separate V08 obligation.
+    #[test]
+    fn redis_semantic_v08_synthetic_backend_error() {
+        let error = redis::RedisError::from((
+            redis::ErrorKind::Server(redis::ServerErrorKind::NoPerm),
+            "synthetic backend refused ordinary operation",
+        ));
+        let StorageError::Backend(error) = backend_err(error) else {
+            panic!("V08 backend refusal must remain a backend error");
+        };
+        let error = error.downcast_ref::<redis::RedisError>().expect("V08 preserve backend error");
+        assert_eq!(error.kind(), redis::ErrorKind::Server(redis::ServerErrorKind::NoPerm));
+    }
 }

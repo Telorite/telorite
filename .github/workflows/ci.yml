@@ -492,9 +492,20 @@ jobs:
             sqlite_v2::tests::sqlite_renewal_never_shortens_autocommit_or_transaction \
             turso_v2::tests::turso_renewal_never_shortens_autocommit_or_transaction \
             postgres_v2::tests::postgres_renewal_never_shortens_autocommit_or_transaction \
-            redis_v2::tests::redis_renewal_never_shortens
+            redis_v2::tests::redis_renewal_never_shortens \
+            v2::tests::inmem_semantic_v02_post_state \
+            v2::tests::inmem_semantic_v06_post_state \
+            sqlite_v2::tests::sqlite_semantic_v02_post_state \
+            sqlite_v2::tests::sqlite_semantic_v06_post_state \
+            turso_v2::tests::turso_semantic_v02_post_state \
+            turso_v2::tests::turso_semantic_v06_post_state \
+            postgres_v2::tests::postgres_semantic_v02_post_state \
+            postgres_v2::tests::postgres_semantic_v06_post_state \
+            redis_v2::tests::redis_semantic_v02_post_state \
+            redis_v2::tests::redis_semantic_v06_post_state \
+            redis_v2::tests::redis_semantic_v08_synthetic_backend_error
           do
-            grep -Fx "test $test_name ... ok" "$report"
+            [[ $(grep -Fxc "test $test_name ... ok" "$report") -eq 1 ]]
           done
           cargo +${{ matrix.toolchain }} test --locked -p telorite-storage \
             --no-default-features --features full,turso-storage --test statistics_conformance

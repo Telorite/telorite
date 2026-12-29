@@ -1,5 +1,5 @@
 diff --git a/crates/teloxide/src/drafter/machine/terminal.rs b/crates/teloxide/src/drafter/machine/terminal.rs
-index 9c2c78aac43b4a0d521f6cc586b0888e4f85955e..4e9a8a43f70a64e51b2199a3b0e655a7134d8125 100644
+index d9ed60407c828b191e239c4b86d44e240d95c8f0..8f0638ec44cf3c9f344a1e7811c6705f7eafc695 100644
 --- a/crates/teloxide/src/drafter/machine/terminal.rs
 +++ b/crates/teloxide/src/drafter/machine/terminal.rs
 @@ -32,7 +32,19 @@ where

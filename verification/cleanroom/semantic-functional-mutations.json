@@ -422,7 +422,7 @@
     {
       "id": "D03-refresh-noop",
       "cell": "D03",
-      "patch_sha256": "84ba81876baf6ab51ef9b9931785ef7b0ee6b3968b13e8e465cee8aed6f2673a",
+      "patch_sha256": "4a2768e45712381e46ec9efe265d37c00e9cb9e0282c566b81bbd6c4eab732a7",
       "paths": [
         "crates/teloxide/src/drafter/confirmation_policy.rs"
       ],
@@ -455,7 +455,7 @@
     {
       "id": "D04-cleanup-refusal-observer",
       "cell": "D04",
-      "patch_sha256": "24aee9a8ff53f883f3c1dc4b2e923c82db3446ab367463e7c4771aea5f9f5ea6",
+      "patch_sha256": "b9e6e2a6591cbe4d4f62055c7c9629b683400a56044fae18f41af1d7353a1306",
       "paths": [
         "crates/teloxide/src/drafter/machine/terminal.rs"
       ],
@@ -482,7 +482,7 @@
     {
       "id": "D04-cleanup-admission-deadline",
       "cell": "D04",
-      "patch_sha256": "953c3011d0da41bb68299b04eb02e0e0e93b1e591f2fa4e8c5b6538c03dcbc02",
+      "patch_sha256": "5db72c87a0b8eeea79488a0174c0b28256c4ab5aa1065d6a4957b879680bfada",
       "paths": [
         "crates/teloxide/src/drafter/machine/terminal.rs"
       ],
@@ -549,7 +549,7 @@
     {
       "id": "D04-cleanup-unused-permit",
       "cell": "D04",
-      "patch_sha256": "d80291e89bac8a21a9d18f967f4fd6f337e6f8f26bcc5f75cc32e003a1c3f35e",
+      "patch_sha256": "5bd6f343ec433ac05eddc01447090c40477763b53d5419f234278ee7ee0426c8",
       "paths": [
         "crates/teloxide/src/drafter/machine.rs"
       ],
@@ -636,7 +636,7 @@
     {
       "id": "D07-terminal-retry-certainty",
       "cell": "D07",
-      "patch_sha256": "8f66cc2512fbbb02ea6bf5325af2b2600d77fd19acfc6dc95e95c86b9e9aee30",
+      "patch_sha256": "a643fb33629bbcde0478c9d325e9a186701ff7afdfe187147d0c10cda97ea595",
       "paths": [
         "crates/teloxide/src/drafter/machine/terminal.rs"
       ],
@@ -669,7 +669,7 @@
     {
       "id": "D03-dirty-refresh-deadline",
       "cell": "D03",
-      "patch_sha256": "f9a6e8731ff19890c6a129367a31c44a1c01ae86561652efed5dd8dde62764c9",
+      "patch_sha256": "1479af71ab94f257012000d95caa7bf75cbbe3235e6d227319cccd4781e9f9a4",
       "paths": [
         "crates/teloxide/src/drafter/machine.rs"
       ],
@@ -702,7 +702,7 @@
     {
       "id": "D06-flush-segment-scope",
       "cell": "D06",
-      "patch_sha256": "078ad527866e05f4671f25a9dcc333f689d6c282cc5e3e1a0e1d82108599493b",
+      "patch_sha256": "f7a297d995716ed53d0b9ab5f07bb11bf2a67e52a72c50abad50390b326fc63b",
       "paths": [
         "crates/teloxide/src/drafter/confirmation_policy.rs"
       ],
@@ -735,7 +735,7 @@
     {
       "id": "D04-cleanup-followup-certainty",
       "cell": "D04",
-      "patch_sha256": "4b7e5a7107bd9a04e56f5a3e86e8187808993ec8dfd5a9d1a06334439c50dcec",
+      "patch_sha256": "3cfb3d77b10bba8dfc29d57a72e850bd92991b0b8f81c79bef6f9c24505df0bf",
       "paths": [
         "crates/teloxide/src/drafter/machine.rs"
       ],
@@ -825,7 +825,7 @@
     {
       "id": "O07-terminal-invalid-renewal-observation",
       "cell": "O07",
-      "patch_sha256": "a8a6ed759bda5d9854132dab4f48647d13fb571d36ae1fee7c5a35f08744c415",
+      "patch_sha256": "a9879a23a9655f44138a61ee09176135cad60cd83bda66fbf8aff50d2c1bcd91",
       "paths": [
         "crates/teloxide-core/src/outbound/outbox.rs"
       ],
@@ -885,7 +885,7 @@
     {
       "id": "D03-pending-refresh-priority",
       "cell": "D03",
-      "patch_sha256": "b4f7f6c7c37c4c3e4b8211d230895e1b6e767b60486950a848be2f8dacae82d9",
+      "patch_sha256": "b2f81816ec351d96846f5bba513cc7e9b91a22989dcd45a5e2e41f1449dd66af",
       "paths": [
         "crates/teloxide/src/drafter/machine.rs"
       ],
@@ -918,7 +918,7 @@
     {
       "id": "D03-refresh-start-observation",
       "cell": "D03",
-      "patch_sha256": "04e4663f5ef50a217deaaaa975f1b9b05e106f78d990dd3731bf6695294bdd46",
+      "patch_sha256": "217fb1307662492f5ddec97a5808585c3ff4b76de8307cde17d59456ce187966",
       "paths": [
         "crates/teloxide/src/drafter/machine.rs"
       ],

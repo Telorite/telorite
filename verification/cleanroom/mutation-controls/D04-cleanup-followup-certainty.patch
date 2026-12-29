@@ -1,5 +1,5 @@
 diff --git a/crates/teloxide/src/drafter/machine.rs b/crates/teloxide/src/drafter/machine.rs
-index 496ba2f0a2a86ae1aaa95798da4171908c8b58bd..a08c41e8d52b98651a85f7fe3b7e08421fd794c0 100644
+index 5e685dc188c1626db9a37d960de602be9ed70d8b..edfe94e5beb36a7cc8205dcae2fe787d014ff7ee 100644
 --- a/crates/teloxide/src/drafter/machine.rs
 +++ b/crates/teloxide/src/drafter/machine.rs
 @@ -1516,7 +1516,7 @@ where

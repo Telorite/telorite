@@ -1,5 +1,5 @@
 diff --git a/crates/teloxide/src/drafter/confirmation_policy.rs b/crates/teloxide/src/drafter/confirmation_policy.rs
-index b76711f5d17cf1a1c3ce33c95d79178d010601b5..b55b7723658fc2d6b9618f3f0086a722ae41df52 100644
+index 881d7319a11f19a9064ddbcd8daff3f1adb077f7..ed10823ee59e53e3d90d0e64b03b84394c15d329 100644
 --- a/crates/teloxide/src/drafter/confirmation_policy.rs
 +++ b/crates/teloxide/src/drafter/confirmation_policy.rs
 @@ -73,7 +73,8 @@ pub(super) fn classify_abort_delete(

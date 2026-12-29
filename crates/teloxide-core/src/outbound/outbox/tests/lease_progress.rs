@@ -18,6 +18,7 @@ enum Scenario {
     WrongClaimOwner,
     WrongRenewalOwner,
     WrongRenewalToken,
+    ShortRenewalExpiryAck,
     SlowRenewReturn,
     AckLag(u64),
     NoReply,
@@ -177,6 +178,15 @@ impl OutboxStore for TestStore {
             if matches!(self.fault, Scenario::Lost | Scenario::Unknown | Scenario::WriteError) {
                 self.record_poll_contract(PollContractEvent::RenewalRejected);
                 return Err(InMemoryOutboxError::LeaseMismatch { id });
+            }
+            if self.fault == Scenario::ShortRenewalExpiryAck {
+                self.renew_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // Malformed same-fence reply, not a change to the stored lease.
+                // Still live, yet shorter than its last acknowledged expiry.
+                let shortened = OutboxLease { until: l.until - Duration::from_secs(1), ..l };
+                assert!(shortened.until > outbox_wall_now());
+                self.record_poll_contract(PollContractEvent::RenewalReply(shortened));
+                return Ok(shortened);
             }
             if matches!(self.fault, Scenario::WrongRenewalOwner | Scenario::WrongRenewalToken) {
                 self.renew_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -743,6 +753,226 @@ async fn terminal_observation_checks_actual_poll_time_when_reply_and_timer_are_r
     assert!(failures.is_empty(), "{} incorrect observation cuts: {:?}", failures.len(), failures);
 }
 
+// The renewal's connection is held while the original terminal write is
+// already settled but its reply is Pending. The first poll of that reply
+// after renewal rejection is separately controlled; no runtime task can
+// poll either future in between the explicit clock cuts.
+#[tokio::test(start_paused = true)]
+async fn independent_terminal_observation_uses_original_acknowledged_horizon() {
+    let _clock = PausedOutboxWallClock::start();
+    let mut failures = Vec::new();
+    for (sample_gap, early_wall, cutoff) in [(0, 0, 30), (3, 0, 30), (0, 3, 27)] {
+        for failed_at in [cutoff - 1, cutoff, cutoff + 1] {
+            for observed_at in [cutoff - 1, cutoff, cutoff + 1] {
+                if observed_at < failed_at {
+                    // A ready reply before rejection wins the biased drive
+                    // poll, not its post-rejection observation path.
+                    continue;
+                }
+                for invalid_ack in [false, true] {
+                    for rejected in [false, true] {
+                        let inner = InMemoryOutboxStore::new();
+                        let OutboxEnqueueResult::Inserted(id) =
+                            inner.enqueue(request("original-observation-horizon")).await.unwrap()
+                        else {
+                            unreachable!()
+                        };
+                        let started_at = tokio::time::Instant::now();
+                        tokio::time::advance(Duration::from_secs(sample_gap)).await;
+                        let wall = outbox_wall_now();
+                        let lease_for = Duration::from_secs(30);
+                        let lease = inner
+                            .claim_due(
+                                OutboxWorkerId::new(1),
+                                wall,
+                                lease_for,
+                                NonZeroUsize::new(1).unwrap(),
+                            )
+                            .await
+                            .unwrap()
+                            .pop()
+                            .unwrap()
+                            .lease;
+                        assert_eq!(
+                            inner.begin_attempt(id, lease).await.unwrap(),
+                            OutboxAttemptStart::Started { attempt: 1 }
+                        );
+                        if early_wall != 0 {
+                            PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+                                clock.set(Some((
+                                    wall + Duration::from_secs(early_wall),
+                                    tokio::time::Instant::now(),
+                                )));
+                            });
+                        }
+                        let store = Arc::new(TestStore::new(
+                            inner.clone(),
+                            Scenario::TerminalRenewalFailure { invalid_ack },
+                        ));
+                        let mut heartbeat =
+                            LeaseHeartbeat::new(store.clone(), id, lease, lease_for, started_at)
+                                .unwrap();
+                        // A rollback after acknowledgment cannot move the
+                        // earlier bound (27), even if wall time appears live.
+                        if early_wall != 0 {
+                            PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+                                clock.set(Some((wall, tokio::time::Instant::now())));
+                            });
+                        }
+                        if rejected {
+                            inner.fail_next_complete().unwrap();
+                        }
+                        let operation = inner.complete(id, lease, wall);
+                        let connection = store.one_connection.lock().await;
+                        let starts = AtomicUsize::new(0);
+                        let commits = AtomicUsize::new(0);
+                        let settled_errors = AtomicUsize::new(0);
+                        let replies = AtomicUsize::new(0);
+                        let polls = AtomicUsize::new(0);
+                        let reply_ready = std::cell::Cell::new(false);
+                        let mutation = async {
+                            starts.fetch_add(1, Ordering::SeqCst);
+                            let result = operation.await;
+                            if result.is_ok() {
+                                commits.fetch_add(1, Ordering::SeqCst);
+                            } else {
+                                settled_errors.fetch_add(1, Ordering::SeqCst);
+                            }
+                            std::future::poll_fn(|_| {
+                                if store.renew_calls.load(Ordering::SeqCst) != 0
+                                    && reply_ready.get()
+                                {
+                                    std::task::Poll::Ready(())
+                                } else {
+                                    std::task::Poll::Pending
+                                }
+                            })
+                            .await;
+                            replies.fetch_add(1, Ordering::SeqCst);
+                            result
+                        };
+                        tokio::pin!(mutation);
+                        let observed = std::future::poll_fn(|cx| {
+                            polls.fetch_add(1, Ordering::SeqCst);
+                            mutation.as_mut().poll(cx)
+                        });
+                        let mut finish = Box::pin(heartbeat.finish(observed));
+                        assert!(futures::poll!(finish.as_mut()).is_pending());
+                        assert_eq!(starts.load(Ordering::SeqCst), 1);
+                        assert_eq!(commits.load(Ordering::SeqCst), usize::from(!rejected));
+                        assert_eq!(settled_errors.load(Ordering::SeqCst), usize::from(rejected));
+                        tokio::time::advance(Duration::from_secs(10 - sample_gap)).await;
+                        assert!(futures::poll!(finish.as_mut()).is_pending());
+                        assert_eq!(store.renew_calls.load(Ordering::SeqCst), 0);
+                        tokio::time::advance(Duration::from_secs(failed_at - 10)).await;
+                        assert_eq!(started_at.elapsed(), Duration::from_secs(failed_at));
+                        let polls_before = polls.load(Ordering::SeqCst);
+                        reply_ready.set(observed_at == failed_at);
+                        drop(connection);
+                        let first_poll = futures::poll!(finish.as_mut());
+                        assert_eq!(store.renew_calls.load(Ordering::SeqCst), 1);
+                        let failure_live = failed_at <= cutoff;
+                        // The biased drive polls once before rejection;
+                        // only a still-live horizon allows a fallback poll.
+                        let first_count = polls.load(Ordering::SeqCst);
+                        let correct_first_count =
+                            first_count == polls_before + 1 + usize::from(failure_live);
+                        let (outcome, correct_second_count) = match first_poll {
+                            std::task::Poll::Ready(result) => {
+                                (Some(result), observed_at == failed_at || failed_at == cutoff)
+                            }
+                            std::task::Poll::Pending => {
+                                // No hidden polls while the caller waits.
+                                tokio::time::advance(Duration::from_secs(observed_at - failed_at))
+                                    .await;
+                                assert_eq!(polls.load(Ordering::SeqCst), first_count);
+                                reply_ready.set(true);
+                                let result = match futures::poll!(finish.as_mut()) {
+                                    std::task::Poll::Ready(result) => Some(result),
+                                    std::task::Poll::Pending => None,
+                                };
+                                (
+                                    result,
+                                    polls.load(Ordering::SeqCst)
+                                        == first_count + usize::from(observed_at <= cutoff),
+                                )
+                            }
+                        };
+                        drop(finish);
+                        let permitted = observed_at <= cutoff;
+                        let correct_result = match (permitted, rejected, invalid_ack, outcome) {
+                            (true, false, _, Some(Ok(()))) => true,
+                            (
+                                true,
+                                true,
+                                _,
+                                Some(Err(OutboxWorkerError::Store(
+                                    InMemoryOutboxError::InjectedFailure,
+                                ))),
+                            ) => true,
+                            (
+                                false,
+                                _,
+                                true,
+                                Some(Err(OutboxWorkerError::InvalidLeaseDuration)),
+                            ) => true,
+                            (
+                                false,
+                                _,
+                                false,
+                                Some(Err(OutboxWorkerError::Store(
+                                    InMemoryOutboxError::LeaseMismatch { id: actual },
+                                ))),
+                            ) => actual == id,
+                            _ => false,
+                        };
+                        let snapshot = inner.get(id).unwrap().unwrap();
+                        let expected_status =
+                            if rejected { OutboxStatus::Claimed } else { OutboxStatus::Completed };
+                        let correct_state = snapshot.status == expected_status
+                            && snapshot.attempt == 1
+                            && snapshot.claim_count == 1
+                            && heartbeat.lease() == lease
+                            && store.renew_calls.load(Ordering::SeqCst) == 1
+                            && starts.load(Ordering::SeqCst) == 1
+                            && commits.load(Ordering::SeqCst) == usize::from(!rejected)
+                            && settled_errors.load(Ordering::SeqCst) == usize::from(rejected)
+                            && replies.load(Ordering::SeqCst) == usize::from(permitted);
+                        if !correct_result
+                            || !correct_state
+                            || !correct_first_count
+                            || !correct_second_count
+                        {
+                            failures.push((
+                                sample_gap,
+                                early_wall,
+                                cutoff,
+                                failed_at,
+                                observed_at,
+                                invalid_ack,
+                                rejected,
+                                correct_result,
+                                correct_state,
+                                correct_first_count,
+                                correct_second_count,
+                            ));
+                        } else {
+                            println!(
+                                "F13_LEASE_HORIZON_CLASS\t{sample_gap}/{early_wall}/{cutoff}/\
+                                 {failed_at}/{observed_at}/{invalid_ack}/{rejected}\ttrue"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !failures.is_empty() {
+        eprintln!("{} incorrect original horizons: {:?}", failures.len(), failures);
+    }
+    assert!(failures.is_empty(), "original acknowledged horizon observation mismatch");
+}
+
 #[tokio::test(start_paused = true)]
 async fn one_connection_can_finish_commit() {
     check_transition(Scenario::Pool).await;
@@ -1179,6 +1409,91 @@ async fn renewal_ack_with_wrong_owner_is_not_published() {
 #[tokio::test(start_paused = true)]
 async fn renewal_ack_with_wrong_token_is_not_published() {
     check_inconsistent_renewal_reply(Scenario::WrongRenewalToken).await;
+}
+
+// An acknowledged store expiry is monotonic for one fence. Test malformed
+// still-live shortening alongside real InMemory renewal with ordinary
+// extension and unchanged expiry after wall rollback.
+#[tokio::test(start_paused = true)]
+async fn renewal_ack_does_not_shorten_raw_expiry() {
+    let _clock = PausedOutboxWallClock::start();
+    for (fault, rollback, expected_delta) in [
+        (Scenario::Normal, false, 10),
+        (Scenario::Normal, true, 0),
+        (Scenario::ShortRenewalExpiryAck, false, 0),
+        (Scenario::ShortRenewalExpiryAck, true, 0),
+    ] {
+        let wall = outbox_wall_now();
+        let start = tokio::time::Instant::now();
+        let lease_for = Duration::from_secs(30);
+        let inner = InMemoryOutboxStore::new();
+        let OutboxEnqueueResult::Inserted(id) =
+            inner.enqueue(request("nonshortening-renewal-ack")).await.unwrap()
+        else {
+            unreachable!()
+        };
+        let lease = inner
+            .claim_due(OutboxWorkerId::new(1), wall, lease_for, NonZeroUsize::new(1).unwrap())
+            .await
+            .unwrap()
+            .pop()
+            .unwrap()
+            .lease;
+        let journal = Arc::new(Mutex::new(Vec::new()));
+        let store =
+            Arc::new(TestStore::new(inner.clone(), fault).with_poll_contract(journal.clone()));
+        let mut heartbeat =
+            LeaseHeartbeat::new(store.clone(), id, lease, lease_for, start).unwrap();
+        let previous_cutoff = heartbeat.terminal_deadline;
+        let previous_timer = heartbeat.timer.deadline();
+        tokio::time::advance(Duration::from_secs(10)).await;
+        if rollback {
+            PAUSED_OUTBOX_WALL_CLOCK.with(|clock| {
+                clock.set(Some((wall - Duration::from_secs(1), tokio::time::Instant::now())));
+            });
+        }
+        let renewed_at = tokio::time::Instant::now();
+        let rejected = fault == Scenario::ShortRenewalExpiryAck;
+        let result = heartbeat.renew().await;
+        if rejected {
+            assert!(
+                matches!(result, Err(OutboxWorkerError::InvalidLeaseDuration)),
+                "shorter raw renewal acknowledgement must be rejected"
+            );
+            assert_eq!(heartbeat.lease(), lease);
+            assert_eq!(heartbeat.lease_started_at, start);
+            assert_eq!(heartbeat.terminal_deadline, previous_cutoff);
+            assert_eq!(heartbeat.timer.deadline(), previous_timer);
+        } else {
+            assert!(result.is_ok());
+            assert_eq!(heartbeat.lease_started_at, renewed_at);
+            assert_eq!(heartbeat.terminal_deadline, Some(renewed_at + lease_for));
+            assert_eq!(heartbeat.timer.deadline(), renewed_at + Duration::from_secs(10));
+        }
+        let expected =
+            OutboxLease { until: lease.until + Duration::from_secs(expected_delta), ..lease };
+        assert_eq!(heartbeat.lease(), expected);
+        let snapshot = inner.get(id).unwrap().unwrap();
+        assert_eq!(snapshot.lease, Some(expected));
+        assert_eq!(snapshot.status, OutboxStatus::Claimed);
+        assert_eq!(snapshot.claim_count, 1);
+        assert_eq!(snapshot.attempt, 0);
+        let trace = journal.lock().unwrap();
+        assert_eq!(trace.len(), if rejected { 2 } else { 3 });
+        assert!(matches!(trace[0].event, PollContractEvent::RenewalRequest(l, _) if l == lease));
+        if rejected {
+            assert!(matches!(
+                trace[1].event,
+                PollContractEvent::RenewalReply(l)
+                    if l.has_same_fence(lease) && l.until + Duration::from_secs(1) == lease.until
+            ));
+        } else {
+            assert!(
+                matches!(trace[1].event, PollContractEvent::RenewalCommitted(l) if l == expected)
+            );
+            assert!(matches!(trace[2].event, PollContractEvent::RenewalReply(l) if l == expected));
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]

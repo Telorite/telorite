@@ -51,6 +51,14 @@ diff -u "$source/TerminalCutoffRefinement.axioms.txt" TerminalCutoffRefinement.l
 test "$(grep -c "^'" TerminalCutoffRefinement.log)" = 13
 cat TerminalCutoffRefinement.log
 echo 'PASS: independent terminal cutoff 13 model theorems (not runtime admission)'
+# Independently stated original/effective lease horizons. Wall/monotonic
+# sample adapter and same-write observation remain runtime obligations.
+cp -- "$source/OriginalLeaseHorizon.lean" "$work/"
+"${LEAN:-lean}" -DwarningAsError=true OriginalLeaseHorizon.lean > OriginalLeaseHorizon.log
+diff -u "$source/OriginalLeaseHorizon.axioms.txt" OriginalLeaseHorizon.log
+test "$(grep -c "^'OriginalLeaseHorizon\." OriginalLeaseHorizon.log)" = 12
+cat OriginalLeaseHorizon.log
+echo 'PASS: independent original/effective lease horizon 12 model theorems (not runtime admission)'
 # Independent scheduler cutoff/order proofs: check exact audited reports.
 "${LEAN:-lean}" -DwarningAsError=true AdmissionCut.lean > scheduler-proofs.log
 "${LEAN:-lean}" -DwarningAsError=true ReservationFairness.lean >> scheduler-proofs.log

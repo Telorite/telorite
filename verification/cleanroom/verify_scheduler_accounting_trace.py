@@ -22,6 +22,21 @@ def terminal_expected():
         (39, 40, 41),
     )}
 
+LEASE_MARKER = "F13_LEASE_HORIZON_CLASS"
+LEASE_TEST = "outbound::outbox::tests::lease_progress::independent_terminal_observation_uses_original_acknowledged_horizon"
+
+def lease_expected():
+    # The ordered cuts are explicitly declared from the independent contract,
+    # not discovered from Rust or captured output.
+    return {
+        f"{gap}/{early_wall}/{cutoff}/{cutoff+failure}/{cutoff+observation}/{invalid}/{rejected}": True
+        for (gap, early_wall, cutoff), (failure, observation), invalid, rejected in product(
+            ((0, 0, 30), (3, 0, 30), (0, 3, 27)),
+            ((-1, -1), (-1, 0), (-1, 1), (0, 0), (0, 1), (1, 1)),
+            ("false", "true"), ("false", "true"),
+        )
+    }
+
 def require(ok, message):
     if not ok:
         raise ValueError(message)
@@ -133,14 +148,40 @@ def self_test():
             print("REJECTED SYNTHETIC TERMINAL:", label)
         else:
             raise ValueError("accepted synthetic terminal negative: " + label)
+    expected = lease_expected()
+    require(len(expected) == 72, "lease horizon Cartesian inventory mismatch")
+    lease_markers = [f"{LEASE_MARKER}\t{key}\ttrue" for key in expected]
+    lease_good = ["running 1 test", f"test {LEASE_TEST} ... ok", "successes:",
+                  f"---- {LEASE_TEST} stdout ----", *lease_markers, "----",
+                  "test result: ok. 1 passed; 0 failed"]
+    require(len(verify(expected, lease_good, LEASE_MARKER, LEASE_TEST)) == 72,
+            "synthetic lease positive failed")
+    lease_negatives = {
+        "missing": lease_good[:4]+lease_good[5:],
+        "duplicate": lease_good[:4]+lease_markers[:1]+lease_good[4:],
+        "wrong-coordinate": [line.replace("0/0/30/29/29/false/false", "0/0/30/30/29/false/false") for line in lease_good],
+        "wrong-type": [line.replace("\ttrue", "\t1") for line in lease_good],
+        "wrong-section": [line.replace(f"---- {LEASE_TEST} stdout ----", "---- unrelated stdout ----") for line in lease_good],
+        "skipped": [line.replace(f"test {LEASE_TEST} ... ok", f"test {LEASE_TEST} ... ignored") for line in lease_good],
+        "truncated": lease_good[:-1],
+    }
+    for label, bad in lease_negatives.items():
+        try:
+            verify(expected, bad, LEASE_MARKER, LEASE_TEST)
+        except (ValueError, KeyError, TypeError):
+            print("REJECTED SYNTHETIC LEASE:", label)
+        else:
+            raise ValueError("accepted synthetic lease negative: " + label)
     print("PASS parser-only synthetic controls; no runtime evidence")
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixture", type=Path)
     parser.add_argument("--report", type=Path)
-    parser.add_argument("--self-test", action="store_true")
-    parser.add_argument("--terminal-cutoff", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--self-test", action="store_true")
+    mode.add_argument("--terminal-cutoff", action="store_true")
+    mode.add_argument("--lease-horizon", action="store_true")
     args = parser.parse_args()
     if args.self_test:
         require(args.fixture is None and args.report is None and not args.terminal_cutoff, "synthetic tests cannot use real evidence")
@@ -152,6 +193,13 @@ def main():
         require(len(expected) == 30, "terminal Cartesian inventory mismatch")
         observed = verify(expected, args.report.read_text().splitlines(), TERMINAL_MARKER, TERMINAL_TEST)
         print(f"PASS {len(observed)} terminal cutoff assertion-completion coordinates; execution inventory only")
+        return
+    if args.lease_horizon:
+        require(args.fixture is None and args.report is not None, "lease report only")
+        expected = lease_expected()
+        require(len(expected) == 72, "lease horizon Cartesian inventory mismatch")
+        observed = verify(expected, args.report.read_text().splitlines(), LEASE_MARKER, LEASE_TEST)
+        print(f"PASS {len(observed)} lease horizon assertion-completion coordinates; execution inventory only")
         return
     require(args.fixture is not None and args.report is not None, "fixture and report required")
     expected = {}

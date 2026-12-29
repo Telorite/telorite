@@ -1,0 +1,12 @@
+'OriginalLeaseHorizon.established_duration_bound' depends on axioms: [propext]
+'OriginalLeaseHorizon.established_wall_remaining_bound' depends on axioms: [propext]
+'OriginalLeaseHorizon.failure_never_moves_cutoff' does not depend on any axioms
+'OriginalLeaseHorizon.failure_never_moves_wall_expiry' does not depend on any axioms
+'OriginalLeaseHorizon.invalid_offer_not_adopted' does not depend on any axioms
+'OriginalLeaseHorizon.shorter_raw_wall_expiry_not_adopted' depends on axioms: [propext]
+'OriginalLeaseHorizon.closed_is_sticky' depends on axioms: [propext]
+'OriginalLeaseHorizon.strict_after_mono_is_closed' depends on axioms: [propext]
+'OriginalLeaseHorizon.strict_after_wall_is_closed' depends on axioms: [propext]
+'OriginalLeaseHorizon.equal_both_open' depends on axioms: [propext, Quot.sound]
+'OriginalLeaseHorizon.effective_no_later_than_original' depends on axioms: [propext]
+'OriginalLeaseHorizon.effective_never_extends' depends on axioms: [propext]

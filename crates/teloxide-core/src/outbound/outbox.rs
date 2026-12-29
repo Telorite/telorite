@@ -459,6 +459,25 @@ fn heartbeat_deadline(now: tokio::time::Instant, period: Duration) -> Option<tok
     heartbeat_policy::admit_timer_deadline(candidate, rounding_fits)
 }
 
+// Project an acknowledged wall expiry without allowing a later monotonic
+// sample to lengthen the projection. The request origin independently
+// bounds this acknowledged interval, even if the wall clock rolls back.
+fn terminal_observation_deadline(
+    lease: OutboxLease,
+    lease_started_at: tokio::time::Instant,
+    lease_for: Duration,
+) -> Option<tokio::time::Instant> {
+    let local = heartbeat_deadline(lease_started_at, lease_for)?;
+    let sampled_at = tokio::time::Instant::now();
+    let remaining = lease.until.duration_since(outbox_wall_now()).ok()?;
+    // Avoid adding an unnecessarily large wall-clock remainder.
+    if remaining >= local.saturating_duration_since(sampled_at) {
+        Some(local)
+    } else {
+        heartbeat_deadline(sampled_at, remaining)
+    }
+}
+
 /// Drives one operation while renewing its lease at a bounded interval.
 struct LeaseHeartbeat<S: OutboxStore> {
     store: Arc<S>,
@@ -468,6 +487,8 @@ struct LeaseHeartbeat<S: OutboxStore> {
     // Conservative local elapsed-time bound, anchored before the claim or
     // renewal request, not when a possibly delayed ACK is received.
     lease_started_at: tokio::time::Instant,
+    // Frozen at acknowledgment; subsequent samples may only tighten it.
+    terminal_deadline: Option<tokio::time::Instant>,
     renew_period: Duration,
     timer: Pin<Box<tokio::time::Sleep>>,
 }
@@ -489,6 +510,7 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
             lease,
             lease_for,
             lease_started_at,
+            terminal_deadline: terminal_observation_deadline(lease, lease_started_at, lease_for),
             renew_period,
             timer: Box::pin(tokio::time::sleep_until(deadline)),
         })
@@ -533,15 +555,21 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
         // The reply acknowledges a previous mutation, not present ownership.
         // Recheck the same fence and both deadlines before adopting it on
         // *every* path (including periodic heartbeat, while execution waits).
-        if !heartbeat_policy::admit_executor_lease(
-            self.lease.has_same_fence(renewed),
-            renewed.until > outbox_wall_now(),
-            tokio::time::Instant::now() < reply_deadline,
-        ) {
+        // A same-fence store acknowledgement must not shorten the raw
+        // expiry; this is separate from the conservative local horizon.
+        if renewed.until < self.lease.until
+            || !heartbeat_policy::admit_executor_lease(
+                self.lease.has_same_fence(renewed),
+                renewed.until > outbox_wall_now(),
+                tokio::time::Instant::now() < reply_deadline,
+            )
+        {
             return Err(OutboxWorkerError::InvalidLeaseDuration);
         }
         self.lease = renewed;
         self.lease_started_at = lease_started_at;
+        self.terminal_deadline =
+            terminal_observation_deadline(renewed, lease_started_at, self.lease_for);
         self.timer.as_mut().reset(deadline);
         Ok(())
     }
@@ -622,13 +650,14 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
                 // this same issued, fenced write, never issue it again.
                 // Invalid renewal replies never replace the acknowledged
                 // lease or authorize any later request.
-                let remaining = self
-                    .lease
-                    .until
-                    .duration_since(outbox_wall_now())
-                    .unwrap_or_default()
-                    .min(self.lease_for);
-                let Some(deadline) = heartbeat_deadline(tokio::time::Instant::now(), remaining)
+                let Some(deadline) = self
+                    .terminal_deadline
+                    .zip(terminal_observation_deadline(
+                        self.lease,
+                        self.lease_started_at,
+                        self.lease_for,
+                    ))
+                    .map(|(acknowledged, current)| acknowledged.min(current))
                 else {
                     return Err(error);
                 };
@@ -636,12 +665,16 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
                 // when both are ready. Keep the actual observation inside
                 // the original checked horizon, including exact equality.
                 let observation = std::future::poll_fn(|cx| {
-                    if tokio::time::Instant::now() > deadline {
+                    if self.lease.until < outbox_wall_now()
+                        || tokio::time::Instant::now() > deadline
+                    {
                         return std::task::Poll::Ready(None);
                     }
                     match mutation.as_mut().poll(cx) {
                         std::task::Poll::Ready(reply) => std::task::Poll::Ready(
-                            (tokio::time::Instant::now() <= deadline).then_some(reply),
+                            (self.lease.until >= outbox_wall_now()
+                                && tokio::time::Instant::now() <= deadline)
+                                .then_some(reply),
                         ),
                         std::task::Poll::Pending => std::task::Poll::Pending,
                     }

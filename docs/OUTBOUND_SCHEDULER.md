@@ -46,7 +46,8 @@ must tolerate cancellation and enforce monotonic expiry under the same fence. He
 are anchored at the start of the corresponding claim or renewal request,
 not at acknowledgement time; an overdue timer is polled immediately.
 A claim acknowledgement must name the requesting worker, and renewal must
-preserve both original fence components. The runtime refuses inconsistent
+preserve both original fence components and not shorten the previously
+acknowledged raw wall expiry. The runtime refuses inconsistent
 acknowledgements before scheduling or publishing a replacement lease, so
 later store operations cannot use a foreign response.
 

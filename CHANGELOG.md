@@ -41,6 +41,12 @@ public-contract breaks use minor releases.
   deadline, return a genuinely unused permit and allow the existing cleanup
   policy only for known no-effect outcomes. A previous unresolved or
   acknowledged effect remains conservatively unknown.
+- Establish the conservative terminal observation horizon at acknowledged
+  lease adoption. Renewal failure and subsequent clock samples cannot move
+  that original horizon later; an observed earlier wall expiry only tightens
+  the bound. Refuse a malformed same-fence acknowledgement that shortens the
+  already confirmed raw lease expiry, distinct from a conservative local
+  observation cutoff that can tighten when clocks are sampled.
 - Observe an already-issued terminal write only at or before the original
   acknowledged observation horizon, even if its reply and timer are both
   ready after a delayed poll. Late observation retains the original renewal

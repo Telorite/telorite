@@ -1,0 +1,23 @@
+'RefreshReplacement.not_coalesced_is_not_changed' does not depend on any axioms
+'RefreshReplacement.not_cadence_ready_is_not_changed' does not depend on any axioms
+'RefreshReplacement.not_retry_ready_is_not_changed' does not depend on any axioms
+'RefreshReplacement.waiting_before_changed_keeps_refresh' does not depend on any axioms
+'RefreshReplacement.owned_before_changed_keeps_refresh' does not depend on any axioms
+'RefreshReplacement.eligible_waiting_reselects_changed' does not depend on any axioms
+'RefreshReplacement.eligible_owned_reselects_changed' does not depend on any axioms
+'RefreshReplacement.old_pending_not_refunded' depends on axioms: [propext]
+'RefreshReplacement.old_owned_exactly_one_refund' depends on axioms: [propext]
+'RefreshReplacement.already_started_not_replaced' does not depend on any axioms
+'RefreshReplacement.abandon_no_maintenance_metric' does not depend on any axioms
+'RefreshReplacement.actual_due_request_one_metric' does not depend on any axioms
+'RefreshReplacement.no_due_no_maintenance_metric' does not depend on any axioms
+'TerminalObservation.no_existing_no_reply' does not depend on any axioms
+'TerminalObservation.foreign_reply_not_adopted' does not depend on any axioms
+'TerminalObservation.exact_ack_at_cutoff_wins' does not depend on any axioms
+'TerminalObservation.exact_store_error_at_cutoff_wins' does not depend on any axioms
+'TerminalObservation.exact_ack_before_cutoff_wins' does not depend on any axioms
+'TerminalObservation.late_reply_does_not_replace_error' does not depend on any axioms
+'TerminalObservation.missing_reply_does_not_replace_error' does not depend on any axioms
+'TerminalObservation.unusable_reply_not_adopted' does not depend on any axioms
+'TerminalObservation.original_horizon_preserved' does not depend on any axioms
+'TerminalObservation.observe_does_not_reissue' does not depend on any axioms

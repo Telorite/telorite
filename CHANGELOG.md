@@ -36,6 +36,17 @@ public-contract breaks use minor releases.
   penalty timestamps, queue/lane validation and durable outbox heartbeat
   progress (#973, #974). The facade requires core ^0.17.2.
 
+- Retain the already-issued Outbox terminal write observation after either
+  renewal error, including an invalid renewal acknowledgement; do not adopt
+  the invalid lease or repeat the write. A returned store error is an observed
+  result, not a guarantee of no external effect.
+- If outbound observer setup fails, retain the previous working observer or
+  remain unset rather than replacing it with a disconnected sender.
+- Reclassify an independently coalesced changed preview when it becomes due
+  during refresh admission. Count refresh only at actual preview request start;
+  cancelled admission is not a request. Keep current dirty state when a stale
+  or future revision is passed to the built-in source acknowledgement.
+
 - Keep an explicit `allowed_updates` subscription (including an empty list)
   for both ordinary and durable polling; handler-inferred subscriptions
   remain automatic. Preserve delivery and acknowledgement behavior across

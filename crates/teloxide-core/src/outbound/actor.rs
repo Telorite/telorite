@@ -1126,6 +1126,36 @@ impl OutboundActor {
         let _ = observer.try_send(event);
     }
 
+    /// Install a new consumer only after its startup succeeds. A failed
+    /// replacement must not orphan the current observer. Explicit None
+    /// remains the only unconditional removal.
+    fn replace_observer_with(
+        &mut self,
+        observer: Option<Arc<dyn OutboundObserver>>,
+        spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
+    ) {
+        let Some(observer) = observer else {
+            self.observer = None;
+            return;
+        };
+        let (sender, receiver) = std::sync::mpsc::sync_channel(OBSERVER_CHANNEL_CAPACITY);
+        let consumer = Box::new(move || {
+            while let Ok(event) = receiver.recv() {
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    observer.observe(event);
+                }))
+                .is_err()
+                {
+                    log::warn!("outbound observer panicked; event was dropped");
+                }
+            }
+        });
+        match spawn(consumer) {
+            Ok(()) => self.observer = Some(sender),
+            Err(_) => log::warn!("failed to start outbound observer consumer"),
+        }
+    }
+
     fn handle_command(&mut self, command: OutboundCommand) {
         match command {
             OutboundCommand::Enqueue {
@@ -1294,26 +1324,11 @@ impl OutboundActor {
                 let _ = response.send(self.scheduler.set_class_limits(limits, self.now()));
             }
             OutboundCommand::SetObserver { observer } => {
-                self.observer = observer.map(|observer| {
-                    let (sender, receiver) =
-                        std::sync::mpsc::sync_channel(OBSERVER_CHANNEL_CAPACITY);
-                    let thread = std::thread::Builder::new()
+                self.replace_observer_with(observer, |consumer| {
+                    std::thread::Builder::new()
                         .name("teloxide-outbound-observer".to_owned())
-                        .spawn(move || {
-                            while let Ok(event) = receiver.recv() {
-                                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                    observer.observe(event);
-                                }))
-                                .is_err()
-                                {
-                                    log::warn!("outbound observer panicked; event was dropped");
-                                }
-                            }
-                        });
-                    if thread.is_err() {
-                        log::warn!("failed to start outbound observer consumer");
-                    }
-                    sender
+                        .spawn(consumer)
+                        .map(|_| ())
                 });
             }
             OutboundCommand::GetSnapshot { response } => {
@@ -2007,6 +2022,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn observer_start_failure_preserves_working_sink_and_allows_reinstall() {
+        let (handle, mut actor) =
+            OutboundQueueHandle::new_with_class_limits(settings(), OutboundClassLimits::default())
+                .unwrap();
+        let initial_failure = Arc::new(RecordingObserver::default());
+        let reject = |_: Box<dyn FnOnce() + Send>| {
+            Err(std::io::Error::other("synthetic observer start rejection"))
+        };
+        actor.replace_observer_with(Some(initial_failure.clone()), reject);
+        assert!(actor.observer.is_none(), "failed first install must remain unset");
+
+        let first = Arc::new(RecordingObserver::default());
+        let rejected = Arc::new(RecordingObserver::default());
+        let mut consumer = None;
+        actor.replace_observer_with(Some(first.clone()), |run| {
+            consumer = Some(run);
+            Ok(())
+        });
+        assert!(actor.observer.is_some());
+        // Deterministic factory ownership: the rejected factory drops
+        // the new consumer without touching the old one.
+        actor.replace_observer_with(Some(rejected.clone()), reject);
+        assert!(actor.observer.is_some(), "failed replacement must preserve old sink");
+
+        let id = OutboundCorrelationId::new(301);
+        let acquire = handle.acquire_with_correlation(metadata(OutboundPriority::NORMAL), id);
+        let command = actor.enqueue.try_recv().expect("one enqueue");
+        actor.handle_command(command);
+        actor.run_admission().await.unwrap();
+        let mut permit = acquire.await.unwrap();
+        permit.start();
+        permit.complete(OutboundCompletion::Success);
+        actor.run_admission().await.unwrap();
+        assert_eq!(actor.scheduler.snapshot().pending, 0);
+        assert_eq!(actor.scheduler.snapshot().in_flight, 0);
+
+        actor.replace_observer_with(None, |_| panic!("explicit clear needs no consumer"));
+        assert!(actor.observer.is_none());
+        // Only after dropping the sender do we execute this finite
+        // test consumer: it drains exactly the queued events then exits.
+        consumer.take().unwrap()();
+        {
+            let events = first.events.lock().unwrap();
+            let kinds: Vec<_> = events.iter().map(|event| event.kind.clone()).collect();
+            assert_eq!(
+                kinds,
+                vec![
+                    OutboundEventKind::Enqueued,
+                    OutboundEventKind::Granted,
+                    OutboundEventKind::Started,
+                    OutboundEventKind::Completed { outcome: OutboundCompletion::Success },
+                ]
+            );
+            assert!(events.iter().all(|event| event.correlation_id == Some(id)));
+            assert!(initial_failure.events.lock().unwrap().is_empty());
+            assert!(rejected.events.lock().unwrap().is_empty());
+        }
+
+        let next = Arc::new(RecordingObserver::default());
+        actor.replace_observer_with(Some(next.clone()), |run| {
+            consumer = Some(run);
+            Ok(())
+        });
+        let id = OutboundCorrelationId::new(302);
+        let acquire = handle.acquire_with_correlation(metadata(OutboundPriority::NORMAL), id);
+        let command = actor.enqueue.try_recv().expect("one later enqueue");
+        actor.handle_command(command);
+        actor.run_admission().await.unwrap();
+        let mut permit = acquire.await.unwrap();
+        permit.start();
+        permit.complete(OutboundCompletion::Success);
+        actor.run_admission().await.unwrap();
+        actor.replace_observer_with(None, |_| panic!("explicit clear needs no consumer"));
+        consumer.take().unwrap()();
+        let events = next.events.lock().unwrap();
+        assert_eq!(events.len(), 4);
+        assert!(events.iter().all(|event| event.correlation_id == Some(id)));
+        assert_eq!(actor.scheduler.snapshot().in_flight, 0);
+    }
+
+    #[tokio::test]
     async fn observer_lifecycle_preserves_correlation_and_is_panic_isolated() {
         let queue = OutboundQueue::new_spawn(settings()).unwrap();
         let handle = queue.handle();
@@ -2655,6 +2751,69 @@ mod tests {
         let permit =
             tokio::time::timeout(Duration::from_secs(1), replacement).await.unwrap().unwrap();
         permit.complete(OutboundCompletion::Success);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn latest_wins_ingress_refusal_does_not_supersede_accepted_slot() {
+        let mut cfg = settings_with(vec![window(1, Duration::from_secs(60))], Vec::new());
+        cfg.queue_capacity = 1;
+        let (handle, mut actor) =
+            OutboundQueueHandle::new_with_class_limits(cfg, OutboundClassLimits::default())
+                .unwrap();
+
+        let holder = handle.acquire(metadata(OutboundPriority::NORMAL));
+        let command = actor.enqueue.try_recv().expect("holder ingress command");
+        actor.handle_command(command);
+        actor.run_admission().await.unwrap();
+        let holder = holder.await.unwrap();
+        let original = handle.acquire_latest_wins(metadata(OutboundPriority::NORMAL), 7);
+        let command = actor.enqueue.try_recv().expect("accepted latest-wins ingress command");
+        actor.handle_command(command);
+        actor.run_admission().await.unwrap();
+        tokio::pin!(original);
+        assert!(futures::poll!(original.as_mut()).is_pending());
+        assert_eq!(actor.scheduler.snapshot().pending, 1);
+
+        // A separate command occupies the ingress, not the scheduler.
+        let unrelated = handle.acquire(metadata(OutboundPriority::NORMAL));
+        let rejected = handle.acquire_latest_wins(metadata(OutboundPriority::NORMAL), 7);
+        let error = match rejected.await {
+            Err(error) => error,
+            Ok(_) => panic!("a full ingress must reject before reaching the actor"),
+        };
+        assert_eq!(error, OutboundAcquireError::QueueFull);
+        assert!(futures::poll!(original.as_mut()).is_pending());
+        assert_eq!(actor.scheduler.snapshot().pending, 1);
+        assert_eq!(actor.scheduler.snapshot().in_flight, 1);
+
+        // Drain only the one ingress command; it is a brand-new job at
+        // full scheduler backlog and is rejected by that separate bound.
+        let command = actor.enqueue.try_recv().expect("ordinary queued ingress command");
+        actor.handle_command(command);
+        let error = match unrelated.await {
+            Err(error) => error,
+            Ok(_) => panic!("ordinary job cannot grow full scheduler backlog"),
+        };
+        assert_eq!(error, OutboundAcquireError::QueueFull);
+        let replacement = handle.acquire_latest_wins(metadata(OutboundPriority::NORMAL), 7);
+        let command = actor.enqueue.try_recv().expect("replacement now reaches actor");
+        actor.handle_command(command);
+        let error = match original.await {
+            Err(error) => error,
+            Ok(_) => panic!("accepted replacement must supersede original slot"),
+        };
+        assert_eq!(error, OutboundAcquireError::Superseded);
+        assert_eq!(actor.scheduler.snapshot().pending, 1);
+
+        holder.complete(OutboundCompletion::Success);
+        tokio::time::advance(Duration::from_secs(60)).await;
+        actor.run_admission().await.unwrap();
+        let replacement = replacement.await.unwrap();
+        assert_eq!(actor.scheduler.snapshot().pending, 0);
+        assert_eq!(actor.scheduler.snapshot().in_flight, 1);
+        replacement.complete(OutboundCompletion::Success);
+        actor.run_admission().await.unwrap();
+        assert_eq!(actor.scheduler.snapshot().in_flight, 0);
     }
 
     #[tokio::test(start_paused = true)]

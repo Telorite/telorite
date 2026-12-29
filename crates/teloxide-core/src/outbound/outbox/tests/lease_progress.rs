@@ -23,6 +23,9 @@ enum Scenario {
     NoReply,
     HungBeginAndRenew,
     HungTerminalAndRenew,
+    // Synthetic response from a renewal after a terminal future started.
+    // The renewal never writes or replaces the actual lease in this case.
+    TerminalRenewalFailure { invalid_ack: bool },
 }
 
 // Test-only journal: gate decisions are observations, not oracle inputs.
@@ -160,6 +163,17 @@ impl OutboxStore for TestStore {
         Box::pin(async move {
             self.record_poll_contract(PollContractEvent::RenewalRequest(l, until));
             let _connection = self.one_connection.lock().await;
+            if let Scenario::TerminalRenewalFailure { invalid_ack } = self.fault {
+                self.renew_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if invalid_ack {
+                    // Same fence, but not a live acknowledged expiry.
+                    let invalid = OutboxLease { until: outbox_wall_now(), ..l };
+                    self.record_poll_contract(PollContractEvent::RenewalReply(invalid));
+                    return Ok(invalid);
+                }
+                self.record_poll_contract(PollContractEvent::RenewalRejected);
+                return Err(InMemoryOutboxError::LeaseMismatch { id });
+            }
             if matches!(self.fault, Scenario::Lost | Scenario::Unknown | Scenario::WriteError) {
                 self.record_poll_contract(PollContractEvent::RenewalRejected);
                 return Err(InMemoryOutboxError::LeaseMismatch { id });
@@ -418,6 +432,167 @@ async fn check_transition(fault: Scenario) {
         matches!(result, Ok(Ok(1))),
         "committed status {:?}, worker returned {result:?}",
         snap.status
+    );
+}
+
+// The terminal observation policy is independent of which terminal
+// mutation was already issued. Each row has one synthetic claim,
+// one begin and one terminal future, and a bounded local clock.
+#[tokio::test(start_paused = true)]
+async fn terminal_observation_preserves_definite_reply_after_either_renewal_error() {
+    #[derive(Clone, Copy, Debug)]
+    enum Kind {
+        Complete,
+        Fail,
+        Reschedule,
+    }
+    #[derive(Clone, Copy, Debug)]
+    enum Reply {
+        BeforeCutoff,
+        AtCutoff,
+        AfterCutoff,
+        Rejected,
+        Missing,
+    }
+    let _clock = PausedOutboxWallClock::start();
+    let mut failures = Vec::new();
+    for invalid_ack in [false, true] {
+        for kind in [Kind::Complete, Kind::Fail, Kind::Reschedule] {
+            for reply in [
+                Reply::BeforeCutoff,
+                Reply::AtCutoff,
+                Reply::AfterCutoff,
+                Reply::Rejected,
+                Reply::Missing,
+            ] {
+                let inner = InMemoryOutboxStore::new();
+                let OutboxEnqueueResult::Inserted(id) =
+                    inner.enqueue(request("terminal-observation")).await.unwrap()
+                else {
+                    unreachable!()
+                };
+                let started_at = tokio::time::Instant::now();
+                let now = outbox_wall_now();
+                let lease_for = Duration::from_secs(30);
+                let lease = inner
+                    .claim_due(
+                        OutboxWorkerId::new(1),
+                        now,
+                        lease_for,
+                        NonZeroUsize::new(1).unwrap(),
+                    )
+                    .await
+                    .unwrap()
+                    .pop()
+                    .unwrap()
+                    .lease;
+                assert_eq!(
+                    inner.begin_attempt(id, lease).await.unwrap(),
+                    OutboxAttemptStart::Started { attempt: 1 }
+                );
+                let store = Arc::new(TestStore::new(
+                    inner.clone(),
+                    Scenario::TerminalRenewalFailure { invalid_ack },
+                ));
+                let mut heartbeat =
+                    LeaseHeartbeat::new(store.clone(), id, lease, lease_for, started_at).unwrap();
+                // Construct this one terminal write under the original
+                // fence. Its reply is delayed independently of the write.
+                let operation = match kind {
+                    Kind::Complete => inner.complete(id, lease, now),
+                    Kind::Fail => {
+                        inner.fail(id, lease, OutboxFailure::new(OutboxFailureKind::Permanent))
+                    }
+                    Kind::Reschedule => inner.reschedule(
+                        id,
+                        lease,
+                        OutboxRetry {
+                            available_at: now + Duration::from_secs(60),
+                            failure: OutboxFailure::new(OutboxFailureKind::Transient),
+                        },
+                    ),
+                };
+                let starts = AtomicUsize::new(0);
+                let commits = AtomicUsize::new(0);
+                let replies = AtomicUsize::new(0);
+                let mutation = async {
+                    starts.fetch_add(1, Ordering::SeqCst);
+                    if matches!(reply, Reply::Rejected) {
+                        tokio::time::sleep(Duration::from_secs(20)).await;
+                        replies.fetch_add(1, Ordering::SeqCst);
+                        return Err(InMemoryOutboxError::InjectedFailure);
+                    }
+                    operation.await?;
+                    commits.fetch_add(1, Ordering::SeqCst);
+                    let delay = match reply {
+                        Reply::BeforeCutoff => 20,
+                        Reply::AtCutoff => 30,
+                        Reply::AfterCutoff => 31,
+                        Reply::Missing => std::future::pending::<u64>().await,
+                        Reply::Rejected => unreachable!(),
+                    };
+                    tokio::time::sleep(Duration::from_secs(delay)).await;
+                    replies.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                };
+                let result =
+                    tokio::time::timeout(Duration::from_secs(40), heartbeat.finish(mutation)).await;
+                let snap = inner.get(id).unwrap().unwrap();
+                let expected_status = if matches!(reply, Reply::Rejected) {
+                    OutboxStatus::Claimed
+                } else {
+                    match kind {
+                        Kind::Complete => OutboxStatus::Completed,
+                        Kind::Fail => OutboxStatus::Failed(OutboxFailureKind::Permanent),
+                        Kind::Reschedule => OutboxStatus::Pending,
+                    }
+                };
+                let expected_reply =
+                    matches!(reply, Reply::BeforeCutoff | Reply::AtCutoff | Reply::Rejected);
+                let correct_result = match (reply, result) {
+                    (Reply::BeforeCutoff | Reply::AtCutoff, Ok(Ok(()))) => true,
+                    (
+                        Reply::Rejected,
+                        Ok(Err(OutboxWorkerError::Store(InMemoryOutboxError::InjectedFailure))),
+                    ) => true,
+                    (
+                        Reply::AfterCutoff | Reply::Missing,
+                        Ok(Err(OutboxWorkerError::InvalidLeaseDuration)),
+                    ) if invalid_ack => true,
+                    (
+                        Reply::AfterCutoff | Reply::Missing,
+                        Ok(Err(OutboxWorkerError::Store(InMemoryOutboxError::LeaseMismatch {
+                            id: actual,
+                        }))),
+                    ) if !invalid_ack => actual == id,
+                    _ => false,
+                };
+                let expected_elapsed =
+                    if matches!(reply, Reply::BeforeCutoff | Reply::Rejected) { 20 } else { 30 };
+                // A definite reply already ready at the cutoff is observed:
+                // Tokio's timeout polls the original future first. This
+                // cannot authorize new execution or adopt a renewal.
+                let correct_state = snap.status == expected_status
+                    && snap.attempt == 1
+                    && snap.claim_count == 1
+                    && heartbeat.lease() == lease
+                    && store.renew_calls.load(Ordering::SeqCst) == 1
+                    && starts.load(Ordering::SeqCst) == 1
+                    && commits.load(Ordering::SeqCst)
+                        == usize::from(!matches!(reply, Reply::Rejected))
+                    && replies.load(Ordering::SeqCst) == usize::from(expected_reply)
+                    && started_at.elapsed() == Duration::from_secs(expected_elapsed);
+                if !correct_result || !correct_state {
+                    failures.push((invalid_ack, kind, reply, correct_result, correct_state));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} incorrect terminal observations: {:?}",
+        failures.len(),
+        failures
     );
 }
 
@@ -2030,6 +2205,48 @@ async fn check_actual_executor_poll_entries(
         })
         .collect();
     checkpoints
+}
+
+#[tokio::test(start_paused = true)]
+async fn positive_poll_interval_empty_worker_stops_at_shutdown_boundary() {
+    // No zero-interval loop or resource pressure: one empty synthetic
+    // store with a positive deadline and a finite shutdown horizon.
+    let _clock = PausedOutboxWallClock::start();
+    let journal = Arc::new(Mutex::new(Vec::new()));
+    let store = TestStore::new(InMemoryOutboxStore::new(), Scenario::Normal)
+        .with_poll_contract(journal.clone());
+    let started = Arc::new(Mutex::new(Vec::new()));
+    let executor =
+        RecordingExecutor { started: started.clone(), result: Mutex::new(VecDeque::new()) };
+    let worker = OutboundOutbox::new(
+        store,
+        executor,
+        queue(),
+        OutboxWorkerSettings { poll_interval: Duration::from_secs(2), ..Default::default() },
+    );
+    let origin = tokio::time::Instant::now();
+    assert!(tokio::time::timeout(
+        Duration::from_secs(6),
+        worker.run_until(tokio::time::sleep(Duration::from_secs(5))),
+    )
+    .await
+    .unwrap()
+    .is_ok());
+    let observations = journal.lock().unwrap();
+    let claim_at: Vec<_> = observations
+        .iter()
+        .filter_map(|entry| {
+            if matches!(entry.event, PollContractEvent::ClaimRequest) {
+                Some(entry.at.duration_since(origin))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(claim_at, vec![Duration::ZERO, Duration::from_secs(2), Duration::from_secs(4)]);
+    assert_eq!(observations.len(), 3);
+    assert_eq!(origin.elapsed(), Duration::from_secs(5));
+    assert!(started.lock().unwrap().is_empty());
 }
 
 #[tokio::test(start_paused = true)]

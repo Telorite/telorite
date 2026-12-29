@@ -67,6 +67,10 @@ pub trait PreviewSource: Send + Sync + 'static {
     fn snapshot(&self) -> Option<PreviewSnapshot<Self::Preview>>;
     fn current_revision(&self) -> DraftRevision;
     fn dirty_since(&self) -> Option<Instant>;
+    /// Settles an acknowledged revision of the current segment. A stale
+    /// or future ordinal cannot clear a newer dirty snapshot. Callers must
+    /// associate receipt with its original segment; the public ordinal
+    /// alone is not a cross-segment identity.
     fn mark_delivered(&self, revision: DraftRevision);
     fn begin_transition(&self);
     /// Rotates into a fresh segment after a successful commit.
@@ -201,7 +205,7 @@ impl<P: Clone + Send + 'static> PreviewSource for ReplacePreview<P> {
 
     fn mark_delivered(&self, revision: DraftRevision) {
         let mut state = self.lock();
-        if state.gate != SourceGate::Failed && state.revision <= revision {
+        if state.gate != SourceGate::Failed && state.revision == revision {
             state.dirty_since = None;
         }
     }
@@ -343,7 +347,7 @@ impl<A: DraftAccumulator> PreviewSource for AccumulatorSource<A> {
 
     fn mark_delivered(&self, revision: DraftRevision) {
         let mut state = self.lock();
-        if state.gate != SourceGate::Failed && state.revision <= revision {
+        if state.gate != SourceGate::Failed && state.revision == revision {
             state.dirty_since = None;
         }
     }
@@ -519,6 +523,57 @@ mod tests {
         accumulator.reopen_segment();
         assert!(Arc::ptr_eq(&snapshot.flush_target().segment, &a.segment));
         assert!(Arc::ptr_eq(&accumulator.flush_target().segment, &b.segment));
+    }
+
+    fn mark_delivery_scope_controls<S>(source: S)
+    where
+        S: PreviewSource<Update = String, Preview = String>,
+    {
+        let one = source.apply("one".to_owned()).unwrap();
+        let initial_dirty = source.dirty_since().expect("actual dirty preview");
+        source.mark_delivered(DraftRevision(u64::MAX));
+        assert_eq!(
+            source.dirty_since(),
+            Some(initial_dirty),
+            "future revision must not clear current dirty preview"
+        );
+        let two = source.apply("two".to_owned()).unwrap();
+        source.mark_delivered(one);
+        assert_eq!(
+            source.dirty_since(),
+            Some(initial_dirty),
+            "older acknowledgement must retain newer dirty preview"
+        );
+        source.mark_delivered(two);
+        assert_eq!(source.dirty_since(), None, "exact current receipt clears dirty preview");
+
+        let previous_segment_high = source.apply("three".to_owned()).unwrap();
+        source.begin_transition();
+        source.reopen_segment();
+        let new = source.apply("new-segment".to_owned()).unwrap();
+        assert!(new < previous_segment_high);
+        let dirty = source.dirty_since().expect("actual dirty revision after rotate");
+        source.mark_delivered(previous_segment_high);
+        assert_eq!(
+            source.dirty_since(),
+            Some(dirty),
+            "retired segment's higher ordinal must not clear current dirty preview"
+        );
+        source.mark_delivered(new);
+        assert_eq!(source.dirty_since(), None);
+    }
+
+    #[test]
+    fn snapshot_future_or_retired_high_revision_cannot_clear_dirty() {
+        mark_delivery_scope_controls(ReplacePreview::<String>::new());
+    }
+
+    #[test]
+    fn accumulator_future_or_retired_high_revision_cannot_clear_dirty() {
+        mark_delivery_scope_controls(AccumulatorSource::new(CountingAccumulator {
+            current: None,
+            resets: Arc::new(AtomicUsize::new(0)),
+        }));
     }
 
     /// Preview whose `Drop` counts invocations (benign probe).

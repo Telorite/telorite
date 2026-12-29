@@ -2873,6 +2873,116 @@ mod tests {
         assert_eq!(entered.load(Ordering::SeqCst), 0);
     }
 
+    // Distinguish application Clone from the inner send_ref call and
+    // actual future entry. The ScheduledRequest owns a snapshot clone;
+    // Throttle's separate Arc-only contract is not asserted here.
+    struct CloneWitness<R> {
+        inner: R,
+        clones: Arc<AtomicUsize>,
+    }
+
+    impl<R: Clone> Clone for CloneWitness<R> {
+        fn clone(&self) -> Self {
+            self.clones.fetch_add(1, Ordering::SeqCst);
+            Self { inner: self.inner.clone(), clones: self.clones.clone() }
+        }
+    }
+
+    impl<R: HasPayload> HasPayload for CloneWitness<R> {
+        type Payload = R::Payload;
+        fn payload_ref(&self) -> &Self::Payload {
+            self.inner.payload_ref()
+        }
+        fn payload_mut(&mut self) -> &mut Self::Payload {
+            self.inner.payload_mut()
+        }
+    }
+
+    impl<R: Request> IntoFuture for CloneWitness<R> {
+        type Output = Result<Output<R>, R::Err>;
+        type IntoFuture = R::Send;
+        fn into_future(self) -> Self::IntoFuture {
+            self.inner.send()
+        }
+    }
+
+    impl<R: Request> Request for CloneWitness<R> {
+        type Err = R::Err;
+        type Send = R::Send;
+        type SendRef = R::SendRef;
+        fn send(self) -> Self::Send {
+            self.inner.send()
+        }
+        fn send_ref(&self) -> Self::SendRef {
+            self.inner.send_ref()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scheduled_send_ref_snapshot_clone_is_distinct_from_deferred_inner_call() {
+        let mut cfg = settings();
+        cfg.limits.global = vec![window(1, Duration::from_secs(60))];
+        let queue = OutboundQueue::new_spawn(cfg).unwrap();
+        let handle = queue.handle();
+        let holder = handle.acquire(chat_metadata(1)).await.unwrap();
+        let request = fake_chat_action(Ok(True));
+        let calls = request.send_ref_calls.clone();
+        let polls = request.polls.clone();
+        let clones = Arc::new(AtomicUsize::new(0));
+        let scheduled = ScheduledRequest::new(
+            CloneWitness { inner: request, clones: clones.clone() },
+            queue.clone(),
+        );
+        let plan = scheduled.send_ref();
+        assert_eq!(clones.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(polls.load(Ordering::SeqCst), 0);
+        tokio::pin!(plan);
+        assert!(poll_once(plan.as_mut()).is_pending());
+        assert_eq!(clones.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        holder.complete(OutboundCompletion::Success);
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), plan).await.unwrap().unwrap(),
+            True
+        );
+        assert_eq!(clones.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(polls.load(Ordering::SeqCst), 1);
+
+        let other = OutboundQueue::new_spawn(settings()).unwrap();
+        let lane = other.handle().serial_lane();
+        let request = fake_chat_action(Ok(True));
+        let calls = request.send_ref_calls.clone();
+        let polls = request.polls.clone();
+        let clones = Arc::new(AtomicUsize::new(0));
+        let scheduled =
+            ScheduledRequest::new(CloneWitness { inner: request, clones: clones.clone() }, queue)
+                .on_lane(&lane);
+        let plan = scheduled.send_ref();
+        assert_eq!(clones.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(matches!(
+            plan.await,
+            Err(OutboundRequestError::Acquire(OutboundAcquireError::ForeignLane))
+        ));
+        assert_eq!(clones.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(polls.load(Ordering::SeqCst), 0);
+
+        let request = fake_chat_action(Ok(True));
+        let calls = request.send_ref_calls.clone();
+        let polls = request.polls.clone();
+        let clones = Arc::new(AtomicUsize::new(0));
+        let scheduled =
+            ScheduledRequest::new(CloneWitness { inner: request, clones: clones.clone() }, other);
+        assert_eq!(scheduled.send().await.unwrap(), True);
+        assert_eq!(clones.load(Ordering::SeqCst), 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(polls.load(Ordering::SeqCst), 1);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn send_ref_rejects_foreign_bounded_lane_before_start() {
         let queue = OutboundQueue::new_spawn(settings()).unwrap();

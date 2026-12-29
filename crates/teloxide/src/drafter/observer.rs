@@ -51,6 +51,9 @@ pub enum DrafterEventKind {
     BackendTimeout,
     CallerCancelled,
     TransientRetry,
+    /// A preview operation starts while maintenance is due, preceding its
+    /// PreviewStart even when a changed preview also supplies maintenance.
+    /// No event is emitted for an abandoned admission or a local no-op.
     Refresh,
     FlushStart,
     FlushComplete,
@@ -193,6 +196,7 @@ pub struct DrafterMetricsSnapshot {
     pub received_updates: u64,
     pub sent_previews: u64,
     pub coalesced_updates: u64,
+    /// Preview operations started to perform due maintenance.
     pub refresh_requests: u64,
     pub retry_count: u64,
     pub rate_limit_count: u64,

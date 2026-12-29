@@ -788,6 +788,18 @@ where
         preview_checkpoint(now, base_wait.max(cadence_wait).max(retry_wake))
     }
 
+    /// Ordinary changed-preview coalescing is independent of a refresh
+    /// already waiting for admission. A dirty source before its coalescing
+    /// boundary remains eligible for refresh without priority promotion.
+    fn ordinary_changed_wait(&self, now: Instant) -> Option<Duration> {
+        if self.source.current_revision() <= self.last_delivered {
+            return None;
+        }
+        self.source
+            .dirty_since()
+            .map(|since| preview_wait_remaining(now, since, self.config.coalesce_window))
+    }
+
     async fn run_due_preview(&mut self) -> PreviewRunResult<B> {
         if !self.source.is_running() {
             return PreviewRunResult::Idle;
@@ -826,14 +838,6 @@ where
         } else {
             DrafterPriority::RefreshPreview
         };
-        if refresh_due {
-            self.record(
-                DrafterEventKind::Refresh,
-                Some(current_revision),
-                Some(DrafterOperation::Refresh),
-            );
-        }
-
         let Some(backend) = self.backend.as_ref() else {
             return PreviewRunResult::Idle;
         };
@@ -862,6 +866,19 @@ where
             let acquire = self.limiter.acquire(key, priority, request_class);
             tokio::pin!(acquire);
             loop {
+                // A plain sink update, unlike a Flush command, may first
+                // become independently eligible after coalescing. Keep the
+                // exact refresh acquire while that window is not yet due.
+                let changed_recheck = if changed_due {
+                    None
+                } else {
+                    let now = Instant::now();
+                    match self.ordinary_changed_wait(now) {
+                        Some(wait) if wait.is_zero() => return PreviewRunResult::Continue,
+                        Some(wait) => preview_checkpoint(now, wait),
+                        None => None,
+                    }
+                };
                 tokio::select! {
                     permit = &mut acquire => break permit,
                     command = self.command_rx.recv() => match command {
@@ -881,6 +898,14 @@ where
                         }
                         command => return PreviewRunResult::Command(command),
                     },
+                    _ = self.notify.notified(), if !changed_due => {},
+                    _ = async {
+                        if let Some(deadline) = changed_recheck {
+                            tokio::time::sleep_until(deadline).await;
+                        } else {
+                            std::future::pending::<()>().await;
+                        }
+                    }, if !changed_due => {},
                     _ = self.flush_cancelled.notified() => {
                         prune_closed_flush_waiters(&mut self.flush_waiters);
                         // Preserve the very same acquisition while a live
@@ -929,6 +954,13 @@ where
             return PreviewRunResult::Continue;
         }
 
+        if !changed_due
+            && self.ordinary_changed_wait(Instant::now()).is_some_and(|wait| wait.is_zero())
+        {
+            complete_permit(&self.limiter, permit, DrafterPermitCompletion::NoRequest).await;
+            return PreviewRunResult::Continue;
+        }
+
         // The state is intentionally read only now. Updates that arrived while
         // waiting for the shared limiter therefore replace the stale payload.
         let Some(snapshot) = self.source.snapshot() else {
@@ -947,16 +979,15 @@ where
             complete_permit(&self.limiter, permit, DrafterPermitCompletion::NoRequest).await;
             return PreviewRunResult::Continue;
         }
+        if !changed_due
+            && self.ordinary_changed_wait(Instant::now()).is_some_and(|wait| wait.is_zero())
+        {
+            complete_permit(&self.limiter, permit, DrafterPermitCompletion::NoRequest).await;
+            return PreviewRunResult::Continue;
+        }
         // Admission can span the watchdog boundary. Preserve the already
         // admitted operation/class but never locally skip required maintenance.
         let refresh_due_after_grant = refresh_due || self.watchdog_due(Instant::now());
-        if refresh_due_after_grant && !refresh_due {
-            self.record(
-                DrafterEventKind::Refresh,
-                Some(snapshot.revision),
-                Some(DrafterOperation::Refresh),
-            );
-        }
         if may_check_local_preview_noop(request_scheduling, refresh_due_after_grant)
             && self.backend.as_ref().is_some_and(|backend| {
                 backend.may_skip_preview() && backend.preview_is_noop(&snapshot.preview)
@@ -1025,6 +1056,16 @@ where
         });
         self.last_attempt = Some(Instant::now());
         self.retry_not_before = None;
+        // Refresh denotes an operation actually starting to perform due
+        // maintenance, even when that operation is admitted as Preview.
+        // An abandoned/refused acquire must not count as a refresh request.
+        if refresh_due_after_grant {
+            self.record(
+                DrafterEventKind::Refresh,
+                Some(snapshot.revision),
+                Some(DrafterOperation::Refresh),
+            );
+        }
         self.record(DrafterEventKind::PreviewStart, Some(snapshot.revision), Some(operation));
         let result = {
             let backend = self.backend.as_mut().expect("backend exists before preview");
@@ -3323,6 +3364,7 @@ mod tests {
         cancelled: Arc<AtomicUsize>,
         produced: Arc<AtomicUsize>,
         priorities: Arc<Mutex<Vec<DrafterPriority>>>,
+        classes: Arc<Mutex<Vec<DrafterRequestClass>>>,
         entered: Arc<Notify>,
         released: Arc<Notify>,
         cancellation_observed: Arc<Notify>,
@@ -3375,13 +3417,14 @@ mod tests {
             &self,
             _key: DrafterRateLimitKey,
             priority: DrafterPriority,
-            _request_class: DrafterRequestClass,
+            request_class: DrafterRequestClass,
         ) -> Result<DrafterPermit, DrafterAcquireError> {
             if matches!(priority, DrafterPriority::ChangedPreview | DrafterPriority::RefreshPreview)
             {
                 let mut pending = PendingFlushAcquire { gate: self, completed: false };
                 self.started.fetch_add(1, Ordering::SeqCst);
                 self.priorities.lock().unwrap().push(priority);
+                self.classes.lock().unwrap().push(request_class);
                 self.entered.notify_one();
                 self.released.notified().await;
                 pending.completed = true;
@@ -3580,6 +3623,300 @@ mod tests {
         assert_eq!(&*previews.lock().unwrap(), &["old", "latest"]);
         assert_eq!(observer.completed.load(Ordering::SeqCst), 3);
         drafter.abort().await.unwrap();
+    }
+
+    // The public timing contract permits a watchdog refresh to use the
+    // newest dirty payload before ordinary coalescing expires, but an
+    // independently eligible changed preview must use changed priority.
+    // Use different first-request classes to catch stale admission as well
+    // as stale observer labels; no network or external scheduler.
+    struct RefreshPriorityBackend {
+        previews: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl DrafterBackend for RefreshPriorityBackend {
+        type Preview = String;
+        type Final = String;
+        type SegmentOutput = String;
+        type Output = String;
+        type Error = std::convert::Infallible;
+
+        fn capabilities(&self) -> DrafterCapabilities {
+            DrafterCapabilities {
+                mode: DrafterMode::NativeDraft,
+                expires_without_refresh: true,
+                supports_draft_thinking: false,
+                supports_rich_preview: false,
+            }
+        }
+
+        fn first_request_class(&self, operation: DrafterOperation) -> DrafterRequestClass {
+            if operation == DrafterOperation::Refresh {
+                DrafterRequestClass::Mutation
+            } else {
+                DrafterRequestClass::Send
+            }
+        }
+
+        async fn update(&mut self, preview: String) -> Result<PreviewAck, Self::Error> {
+            self.previews.lock().unwrap().push(preview);
+            Ok(PreviewAck)
+        }
+        async fn commit_segment(&mut self, payload: &String) -> Result<String, Self::Error> {
+            Ok(payload.clone())
+        }
+        async fn finish(&mut self, payload: &String) -> Result<String, Self::Error> {
+            Ok(payload.clone())
+        }
+        async fn abort(&mut self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn classify_error(
+            &self,
+            _: DrafterOperation,
+            error: &Self::Error,
+        ) -> DrafterErrorDisposition {
+            match *error {}
+        }
+    }
+
+    #[derive(Default)]
+    struct RefreshPriorityObserver {
+        preview: Notify,
+        successful_operations: Mutex<Vec<DrafterOperation>>,
+        events: Mutex<Vec<DrafterEvent>>,
+        metrics: super::super::DrafterMetricsCollector,
+    }
+
+    impl DrafterObserver for RefreshPriorityObserver {
+        fn record(&self, event: DrafterEvent) {
+            self.events.lock().unwrap().push(event);
+            self.metrics.record(event);
+            if event.kind == DrafterEventKind::PreviewSuccess {
+                self.successful_operations
+                    .lock()
+                    .unwrap()
+                    .push(event.operation.expect("actual operation"));
+                self.preview.notify_one();
+            }
+        }
+    }
+
+    async fn plain_dirty_after_refresh_wait(release_at_ms: u64, expect_event_coherence: bool) {
+        const COALESCE: Duration = Duration::from_millis(10);
+        let gate = FlushGateLimiter::default();
+        let observer = Arc::new(RefreshPriorityObserver::default());
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let (drafter, sink) = Drafter::snapshots_with_observer(
+            RefreshPriorityBackend { previews: previews.clone() },
+            gate.clone(),
+            DraftConfig {
+                coalesce_window: COALESCE,
+                min_update_interval: Duration::from_millis(1),
+                refresh_interval: Duration::from_secs(5),
+                request_timeout: Duration::from_secs(1),
+                ..DraftConfig::default()
+            },
+            observer.clone(),
+        )
+        .unwrap();
+        let old = sink.update("old".to_owned()).unwrap();
+        let mut initial = Box::pin(drafter.flush());
+        assert!(futures::poll!(initial.as_mut()).is_pending());
+        await_flush_probe(&gate.entered).await;
+        gate.released.notify_one();
+        assert_eq!(initial.await.unwrap(), old);
+        await_flush_probe(&observer.preview).await;
+        tokio::time::advance(Duration::from_secs(5)).await;
+        await_flush_probe(&gate.entered).await;
+        gate.assert_accounting(2, 0, 1, &[DrafterPermitCompletion::Success]);
+        assert_eq!(
+            gate.priorities.lock().unwrap().as_slice(),
+            &[DrafterPriority::ChangedPreview, DrafterPriority::RefreshPreview]
+        );
+
+        // No flush or command is issued for the latest payload.
+        let latest = sink.update("latest".to_owned()).unwrap();
+        assert!(latest > old);
+        let dirty = tokio::time::Instant::now();
+        let release_at = Duration::from_millis(release_at_ms);
+        let changed_eligible = release_at >= COALESCE;
+        // Real release and coalescing timer can become ready on one poll.
+        // Set explicit virtual time first, release before yielding the
+        // current-thread test to the worker. Either cancelled pending
+        // refresh or refunded unused grant is a valid transition.
+        let mut advance = Box::pin(tokio::time::advance(release_at));
+        assert!(futures::poll!(advance.as_mut()).is_pending());
+        assert_eq!(tokio::time::Instant::now(), dirty + release_at);
+        gate.released.notify_one();
+        advance.await;
+
+        // Await either actual successful delivery or actual updated
+        // acquisition. If the old grant was produced but unused, that
+        // completion is the independent reason to release the next gate.
+        let mut observed_new_gate = false;
+        tokio::time::timeout(Duration::from_secs(1), async {
+        tokio::select! {
+            biased;
+            _ = observer.preview.notified() => {},
+            _ = gate.entered.notified() => {
+                observed_new_gate = true;
+                if gate.completions.lock().unwrap().contains(&DrafterPermitCompletion::NoRequest) {
+                    gate.released.notify_one();
+                }
+                await_flush_probe(&observer.preview).await;
+            }
+        }
+        }).await.expect("actual refresh delivery/reclassified gate did not arrive");
+        assert_eq!(
+            tokio::time::Instant::now(),
+            dirty + release_at,
+            "no hidden clock advance to satisfy changed-priority witness"
+        );
+
+        let priorities = gate.priorities.lock().unwrap().clone();
+        let classes = gate.classes.lock().unwrap().clone();
+        let operations = observer.successful_operations.lock().unwrap().clone();
+        assert_eq!(&*previews.lock().unwrap(), &["old", "latest"]);
+        if expect_event_coherence {
+            let events = observer.events.lock().unwrap();
+            let refreshes = events
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.kind == DrafterEventKind::Refresh)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                refreshes.len(),
+                1,
+                "one maintenance request must not count abandoned refresh admission"
+            );
+            let (refresh_index, refresh) = refreshes[0];
+            assert_eq!(
+                refresh.revision,
+                Some(latest),
+                "Refresh event must identify actual maintenance snapshot rather than prior \
+                 admission target"
+            );
+            assert_eq!(refresh.operation, Some(DrafterOperation::Refresh));
+            let started = events
+                .iter()
+                .position(|event| {
+                    event.kind == DrafterEventKind::PreviewStart && event.revision == Some(latest)
+                })
+                .expect("actual latest preview start");
+            assert!(refresh_index < started);
+            assert_eq!(observer.metrics.snapshot().refresh_requests, 1);
+        }
+        if changed_eligible {
+            assert_eq!(
+                priorities,
+                vec![
+                    DrafterPriority::ChangedPreview,
+                    DrafterPriority::RefreshPreview,
+                    DrafterPriority::ChangedPreview,
+                ],
+                "independently due plain update must not inherit refresh admission priority"
+            );
+            assert_eq!(
+                classes,
+                vec![
+                    DrafterRequestClass::Send,
+                    DrafterRequestClass::Mutation,
+                    DrafterRequestClass::Send,
+                ]
+            );
+            assert_eq!(operations, vec![DrafterOperation::Preview, DrafterOperation::Preview]);
+            let outcomes = gate.completions.lock().unwrap();
+            let refunded =
+                outcomes.iter().filter(|v| **v == DrafterPermitCompletion::NoRequest).count();
+            assert_eq!(
+                gate.cancelled.load(Ordering::SeqCst) + refunded,
+                1,
+                "cancel the obsolete pending acquire or refund the actual unused grant exactly \
+                 once"
+            );
+        } else {
+            assert!(!observed_new_gate);
+            assert_eq!(
+                priorities,
+                vec![DrafterPriority::ChangedPreview, DrafterPriority::RefreshPreview]
+            );
+            assert_eq!(classes, vec![DrafterRequestClass::Send, DrafterRequestClass::Mutation]);
+            assert_eq!(operations, vec![DrafterOperation::Preview, DrafterOperation::Refresh]);
+            gate.assert_accounting(
+                2,
+                0,
+                2,
+                &[DrafterPermitCompletion::Success, DrafterPermitCompletion::Success],
+            );
+        }
+        drafter.abort().await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn plain_update_during_refresh_wait_reclassifies_when_coalesced_due() {
+        plain_dirty_after_refresh_wait(10, false).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn plain_update_during_refresh_wait_keeps_refresh_before_coalescing() {
+        plain_dirty_after_refresh_wait(9, false).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refresh_event_uses_actual_snapshot_before_coalescing() {
+        plain_dirty_after_refresh_wait(9, true).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refresh_event_once_for_reclassified_coeligible_request() {
+        plain_dirty_after_refresh_wait(10, true).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn abandoned_refresh_admission_does_not_count_request() {
+        let gate = FlushGateLimiter::default();
+        let observer = Arc::new(RefreshPriorityObserver::default());
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let (drafter, sink) = Drafter::snapshots_with_observer(
+            RefreshPriorityBackend { previews: previews.clone() },
+            gate.clone(),
+            DraftConfig {
+                coalesce_window: Duration::from_millis(10),
+                min_update_interval: Duration::from_millis(1),
+                refresh_interval: Duration::from_secs(5),
+                request_timeout: Duration::from_secs(1),
+                ..DraftConfig::default()
+            },
+            observer.clone(),
+        )
+        .unwrap();
+        let old = sink.update("old".to_owned()).unwrap();
+        let mut initial = Box::pin(drafter.flush());
+        assert!(futures::poll!(initial.as_mut()).is_pending());
+        await_flush_probe(&gate.entered).await;
+        gate.released.notify_one();
+        assert_eq!(initial.await.unwrap(), old);
+        await_flush_probe(&observer.preview).await;
+        tokio::time::advance(Duration::from_secs(5)).await;
+        await_flush_probe(&gate.entered).await;
+        gate.assert_accounting(2, 0, 1, &[DrafterPermitCompletion::Success]);
+        // Never release this refresh grant. Abort must cancel the actual
+        // pending admission, without a new preview request or refresh event.
+        tokio::time::timeout(Duration::from_secs(1), drafter.abort()).await.unwrap().unwrap();
+        gate.assert_accounting(2, 1, 1, &[DrafterPermitCompletion::Success]);
+        assert_eq!(&*previews.lock().unwrap(), &["old"]);
+        assert_eq!(
+            observer.metrics.snapshot().refresh_requests,
+            0,
+            "abandoned maintenance admission must not count refresh request"
+        );
+        assert!(!observer
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e.kind == DrafterEventKind::Refresh));
     }
 
     #[tokio::test(start_paused = true)]

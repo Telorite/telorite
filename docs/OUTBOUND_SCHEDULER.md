@@ -421,8 +421,11 @@ state. The actor clock derives `now` from the Tokio clock, so
   never sees the command). Inside the scheduler the backlog is bounded the
   same way — the check lives in `SchedulerState::enqueue`, so a latest-wins
   replacement (which removes the superseded job and does not grow the
-  backlog) is admitted even at capacity, while a brand-new job at capacity
-  fails fast.
+  backlog) is admitted even at scheduler-backlog capacity, while a
+  brand-new job at that capacity fails fast. This replacement rule applies
+  after the command reaches the actor; it does not reserve bypass space in
+  the ingress channel. A full ingress rejects either kind of command
+  without changing an already accepted pending slot.
 - Lifecycle commands (cancel, complete, penalize, limits, snapshot,
   shutdown) flow through a separate **unbounded** channel: `Drop`-based
   completions are synchronous and can never await a bounded send, and a
@@ -639,8 +642,11 @@ pub trait OutboundPayload {
   needed because `send_ref` defers the inner `Request::send_ref` CALL
   (not just the polling) until after the grant: `Request::send_ref` is
   only *recommended* to be lazy, so any side effect it has (opening a
-  resource, capturing a deadline, ...) must happen after admission. The
-  inner error only needs `Error + Send + AsResponseParameters` (no
+  resource, capturing a deadline, ...) must happen after admission.
+  The outer `send_ref()` still takes one owned request snapshot by calling
+  its `Clone` before polling/admission; user-defined Clone effects are
+  outside the deferred inner-call guarantee. This differs from Throttle's
+  explicit Arc-only compatibility path. The inner error only needs `Error + Send + AsResponseParameters` (no
   `'static` on the error wrapper), though the request types themselves
   are `'static`. The generated impl doubles as a compile-time
   completeness test for the whole trait.
@@ -899,6 +905,10 @@ request context alone does not establish feedback ownership. Each primary retry
 attempt and each separate cleanup has its own receipt collector. If the
 observable classification has no matching completion owner, the worker applies
 the guidance directly. The public retry budget and result contract are unchanged.
+The typed request context reports Telegram RetryAfter as a global penalty.
+A custom backend's different observable scope or duration is independent
+guidance, not a match for the typed completion and not a way to retract it.
+Only identical operation-local scope and duration consume a matching receipt.
 
 The lifecycle observer keeps the original `record(DrafterEvent)` callback and
 adds the backward-compatible `record_error(DrafterErrorEvent)` hook. Classified

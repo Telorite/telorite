@@ -467,6 +467,16 @@ jobs:
               "drafter::source::tests::flush_segment_identity_never_aliases_reused_ordinals",
               "drafter::machine::tests::dirty_watchdog_precedes_coalesce_pre_grant",
               "drafter::machine::tests::dirty_watchdog_precedes_coalesce_post_grant",
+              "drafter::machine::tests::plain_update_during_refresh_wait_reclassifies_when_coalesced_due",
+              "drafter::machine::tests::plain_update_during_refresh_wait_keeps_refresh_before_coalescing",
+              "drafter::machine::tests::refresh_event_uses_actual_snapshot_before_coalescing",
+              "drafter::machine::tests::refresh_event_once_for_reclassified_coeligible_request",
+              "drafter::machine::tests::abandoned_refresh_admission_does_not_count_request",
+              "drafter::source::tests::snapshot_future_or_retired_high_revision_cannot_clear_dirty",
+              "drafter::source::tests::accumulator_future_or_retired_high_revision_cannot_clear_dirty",
+              "outbound::actor::tests::observer_start_failure_preserves_working_sink_and_allows_reinstall",
+              "outbound::actor::tests::latest_wins_ingress_refusal_does_not_supersede_accepted_slot",
+              "outbound::adaptor::tests::scheduled_send_ref_snapshot_clone_is_distinct_from_deferred_inner_call",
           )
           for name in required:
               if lines[f"test {name} ... ok"] != 1:

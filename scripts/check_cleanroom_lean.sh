@@ -33,6 +33,17 @@ diff -u "$source/CleanupDeadlineModel.axioms.txt" CleanupDeadlineModel.log
 test "$(grep -c "^'CleanupDeadline\." CleanupDeadlineModel.log)" = 17
 cat CleanupDeadlineModel.log
 echo "PASS: independent cleanup deadline 17 model theorems (not runtime admission)"
+# Independently stated third-review contracts. Actual Tokio/runtime, receipt
+# identity and externally known segment identity remain separate obligations.
+for name in RefreshAndTerminalObservation ObserverAndRevision; do
+  cp -- "$source/$name.lean" "$work/"
+  "${LEAN:-lean}" -DwarningAsError=true "$name.lean" > "$name.log"
+  diff -u "$source/$name.axioms.txt" "$name.log"
+  cat "$name.log"
+done
+test "$(grep -c "^'" RefreshAndTerminalObservation.log)" = 23
+test "$(grep -c "^'" ObserverAndRevision.log)" = 11
+echo "PASS: independent refresh/terminal/observer/revision 34 model theorems (not runtime admission)"
 # Independent scheduler cutoff/order proofs: check exact audited reports.
 "${LEAN:-lean}" -DwarningAsError=true AdmissionCut.lean > scheduler-proofs.log
 "${LEAN:-lean}" -DwarningAsError=true ReservationFairness.lean >> scheduler-proofs.log

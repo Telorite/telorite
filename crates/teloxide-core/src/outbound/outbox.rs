@@ -613,25 +613,33 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
         mutation: impl Future<Output = Result<(), S::Error>>,
     ) -> Result<(), OutboxWorkerError<S::Error>> {
         tokio::pin!(mutation);
-        let outcome = match self.drive(&mut mutation).await {
-            Ok(reply) => reply,
-            Err(OutboxWorkerError::Store(error)) => {
-                // Commit may already have retired the lease. Wait only for
-                // this same fenced write, never issue a second mutation.
+        match self.drive(&mut mutation).await {
+            Ok(reply) => reply.map_err(OutboxWorkerError::Store),
+            Err(
+                error @ (OutboxWorkerError::Store(_) | OutboxWorkerError::InvalidLeaseDuration),
+            ) => {
+                // Commit may already have retired the lease. Observe only
+                // this same issued, fenced write, never issue it again.
+                // Invalid renewal replies never replace the acknowledged
+                // lease or authorize any later request.
                 let remaining = self
                     .lease
                     .until
                     .duration_since(outbox_wall_now())
                     .unwrap_or_default()
                     .min(self.lease_for);
-                let deadline = heartbeat_deadline(tokio::time::Instant::now(), remaining)
-                    .ok_or(OutboxWorkerError::InvalidLeaseDuration)?;
-                let reply = tokio::time::timeout_at(deadline, &mut mutation).await.ok();
+                let Some(deadline) = heartbeat_deadline(tokio::time::Instant::now(), remaining)
+                else {
+                    return Err(error);
+                };
+                let reply = tokio::time::timeout_at(deadline, &mut mutation)
+                    .await
+                    .ok()
+                    .map(|reply| reply.map_err(OutboxWorkerError::Store));
                 heartbeat_policy::terminal_outcome(reply, Err(error))
             }
-            Err(error) => return Err(error),
-        };
-        outcome.map_err(OutboxWorkerError::Store)
+            Err(error) => Err(error),
+        }
     }
 }
 

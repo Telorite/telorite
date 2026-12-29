@@ -509,7 +509,7 @@
     {
       "id": "D02-primary-context-deadline",
       "cell": "D02",
-      "patch_sha256": "f811ff95482ac2b49e7742ba984cc332fe51b155a0815aad2251aa0cb433c0d1",
+      "patch_sha256": "b9c435ab1a8ae1e945e8712ca830533e12a74bc5c4c41c333d681f3f8029c91a",
       "paths": [
         "crates/teloxide/src/drafter/machine.rs",
         "crates/teloxide/src/drafter/machine/terminal.rs"
@@ -735,7 +735,7 @@
     {
       "id": "D04-cleanup-followup-certainty",
       "cell": "D04",
-      "patch_sha256": "9d21c06d295b71b04a915d9cadeb7fbc52e8d00b58dd9f3220c6872855758f92",
+      "patch_sha256": "98263e06ab7688cd48db80aa59c60a8a1440c660562e29a75beb412d58d3991e",
       "paths": [
         "crates/teloxide/src/drafter/machine.rs"
       ],

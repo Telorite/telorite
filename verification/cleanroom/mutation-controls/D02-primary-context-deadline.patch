@@ -1,8 +1,8 @@
 diff --git a/crates/teloxide/src/drafter/machine.rs b/crates/teloxide/src/drafter/machine.rs
-index 0333bd3df4f31969dfeb451c20d1aed3c1276af7..ee40387353daa0aa60226ef6bec3f1ad40767beb 100644
+index 661a1cd94cd616108401aa263aa136a9ad4fdc24..11197570293a7147854ad456437fc19904337e91 100644
 --- a/crates/teloxide/src/drafter/machine.rs
 +++ b/crates/teloxide/src/drafter/machine.rs
-@@ -964,7 +964,7 @@ where
+@@ -977,7 +977,7 @@ where
          };
          // Capabilities are only a hint: a returned permit retains
          // operation-level ownership, including its request timeout.
@@ -12,10 +12,10 @@ index 0333bd3df4f31969dfeb451c20d1aed3c1276af7..ee40387353daa0aa60226ef6bec3f1ad
          } else {
              let Some(deadline) =
 diff --git a/crates/teloxide/src/drafter/machine/terminal.rs b/crates/teloxide/src/drafter/machine/terminal.rs
-index 3efc0faad5faba32175eb2089c9e01e97e4da179..64cc3115d608d49e0dc5281132f840f74625a17d 100644
+index 9c2c78aac43b4a0d521f6cc586b0888e4f85955e..ed632ebf83049ae7e5c008214414925e1fe16459 100644
 --- a/crates/teloxide/src/drafter/machine/terminal.rs
 +++ b/crates/teloxide/src/drafter/machine/terminal.rs
-@@ -186,7 +186,7 @@ where
+@@ -202,7 +202,7 @@ where
                  (Some(permit), None)
              };
              let operation_request_timeout =
@@ -24,7 +24,7 @@ index 3efc0faad5faba32175eb2089c9e01e97e4da179..64cc3115d608d49e0dc5281132f840f7
              let primary_feedback =
                  request_context.as_mut().map(DrafterRequestContext::track_retry_feedback);
              if request_scheduling {
-@@ -575,7 +575,7 @@ where
+@@ -596,7 +596,7 @@ where
                  (Some(permit), None)
              };
              let operation_request_timeout =

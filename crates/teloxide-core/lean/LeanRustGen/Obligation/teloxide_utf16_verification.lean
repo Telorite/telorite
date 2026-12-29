@@ -306,6 +306,10 @@ def teloxide_utf16_verification.model_message_actor.obligation.refines : Prop :=
 def teloxide_utf16_verification.model_message_target_observable.obligation.refines : Prop :=
   ∀ reply_author_present self_reply, teloxide_utf16_verification.model_message_target_observable reply_author_present self_reply = ok (_root_.event_ops_spec.message_target_observable reply_author_present self_reply)
 
+/-- `refines` of `crate::model_new_interaction_allowed`. -/
+def teloxide_utf16_verification.model_new_interaction_allowed.obligation.refines : Prop :=
+  ∀ is_edit, teloxide_utf16_verification.model_new_interaction_allowed is_edit = ok (_root_.event_ops_spec.new_interaction_allowed is_edit)
+
 /-- `refines` of `crate::model_member_transition`. -/
 def teloxide_utf16_verification.model_member_transition.obligation.refines : Prop :=
   ∀ was_present is_present, teloxide_utf16_verification.model_member_transition was_present is_present = ok (_root_.event_ops_spec.member_transition was_present is_present)

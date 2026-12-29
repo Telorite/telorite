@@ -54,9 +54,11 @@ pub struct NormalizedEvent {
     pub received_at: i64,
     /// Edit timestamp for `message.edited`, else `None`.
     pub revision: Option<i64>,
-    /// Acting user id as a string. `None` for anonymous senders
-    /// (sender-chat posts, channel posts, anonymous aggregates) —
-    /// operations needing a user miss explicitly instead of guessing.
+    /// Acting user id as a string. For a message edit, this is the
+    /// observable original author, not an independently observed editor.
+    /// `None` for anonymous senders (sender-chat posts, channel posts,
+    /// anonymous aggregates) — operations needing a user miss explicitly
+    /// instead of guessing.
     pub actor: Option<String>,
     /// True when the observable sender is a chat acting on behalf of a
     /// user (anonymous admin / sender chat), with no user identity.
@@ -396,6 +398,7 @@ pub fn reply_present(event: &NormalizedEvent) -> bool {
 
 /// `reply.other`: reply to a message by a different, observable user.
 /// Anonymous or self replies are an explicit miss, never a guess.
+/// Edits retain the observable author/target relationship.
 pub fn reply_other(event: &NormalizedEvent) -> bool {
     match (&event.actor, &event.target) {
         (Some(actor), Some(target)) => actor != target,
@@ -415,8 +418,12 @@ pub struct Interaction {
 }
 
 /// `interaction`: builds the plan element for `reply.other` command
-/// events; `None` when actor, target, or their distinctness is missing.
+/// events; `None` for edits, or when actor, target, distinctness or command
+/// text is missing. Subscribe to `message.edited` explicitly to react to edits.
 pub fn interaction(event: &NormalizedEvent) -> Option<Interaction> {
+    if !event_ops_policy::new_interaction_allowed(event.event_kind == "message.edited") {
+        return None;
+    }
     let actor = event.actor.clone()?;
     let target = event.target.clone()?;
     if actor == target {
@@ -560,7 +567,8 @@ pub const OPERATIONS: &[OperationInfo] = &[
         name: "interaction",
         version: 1,
         kind: OperationKind::Action,
-        description: "interaction plan element {actor, verb, target} for reply commands",
+        description: "new interaction plan element {actor, verb, target} for reply commands (not \
+                      edits)",
         input: "NormalizedEvent",
         output: "Interaction | null",
         permission: "readable",

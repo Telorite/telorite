@@ -352,10 +352,12 @@ run_cmd do
 #print axioms Teloxide.EventOpsPolicy.messageActor_user_iff
 #print axioms Teloxide.EventOpsPolicy.messageActor_senderChat_iff
 #print axioms Teloxide.EventOpsPolicy.messageTargetObservable_iff
+#print axioms Teloxide.EventOpsPolicy.newInteractionAllowed_iff
 #print axioms Teloxide.EventOpsPolicy.reactionActor_aggregate_is_anonymous
 #print axioms Teloxide.EventOpsPolicy.foldKeeps_mark_needs_base
 #print axioms teloxide_utf16_verification.model_message_actor.proof.refines
 #print axioms teloxide_utf16_verification.model_message_target_observable.proof.refines
+#print axioms teloxide_utf16_verification.model_new_interaction_allowed.proof.refines
 #print axioms teloxide_utf16_verification.model_member_transition.proof.refines
 #print axioms teloxide_utf16_verification.model_member_kind_present.proof.refines
 #print axioms teloxide_utf16_verification.model_reaction_actor.proof.refines

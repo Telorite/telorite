@@ -35,5 +35,5 @@ export declare function topicEq(e: NormalizedEvent, value: string): boolean;
 export declare function replyPresent(e: NormalizedEvent): boolean;
 // reply.other v1 (Predicate) — reply to a message by a different observable user
 export declare function replyOther(e: NormalizedEvent): boolean;
-// interaction v1 (Action) — interaction plan element {actor, verb, target} for reply commands
+// interaction v1 (Action) — new interaction plan element {actor, verb, target} for reply commands (not edits)
 export declare function interaction(e: NormalizedEvent): Interaction | null;

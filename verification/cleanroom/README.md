@@ -35,3 +35,24 @@ deadline, 13 heartbeat scheduling and 32 Drafter desired-revision traces.
 The six model protocols also retain explicit historical failure witnesses;
 new model-derived probes complement rather than replace existing lifetime
 and cancellation regressions.
+
+
+## Independent event-ops fold-class and edit projection contracts
+
+The source-blind class oracle splits at separators/unavailable scalars and
+removes orphan initial marks per run. Its 341 literal expectations are
+regenerated and checked by Lean; the public synthetic runtime projection
+also compares all 116,281 raw/prepared pattern-haystack pairs. The model
+proves class-filter shape/idempotence, not the complete Unicode normalization
+algorithm or compiler/UCD version agreement. The selected data/profile and
+runtime matcher are a separate trust boundary, checked by the existing official
+Unicode fixtures and the new runtime witnesses.
+
+The source-blind edit projection keeps original observable author and target,
+not an inferred editor, preserves the distinct reply relationship and denies
+a new interaction for every edit. The 128 independent finite rows check three
+assertions each. Created-message identity and valid-shape/command obligations
+remain explicit. These models separate independent specification from the
+adapter/wire and runtime; actual source-linked pure policy validation and
+runtime/mutation execution remain required. No semantic cell is closed by
+model theorem or corpus counts alone.

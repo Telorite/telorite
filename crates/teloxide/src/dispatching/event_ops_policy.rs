@@ -3,6 +3,7 @@
 //! Every classification decision `event_ops::NormalizedEvent::from_update`
 //! makes about *whose* id may appear in the envelope lives here as a total
 //! function over observable presence flags — no Telegram types, no I/O.
+//! Event operations also use the pure new-interaction eligibility rule here.
 //! The invariants are the contract: an anonymous sender is never replaced
 //! by an observable user, a self-reply retains its observable author as target,
 //! a member event's actor is the subject (never the inviter in `from`), a
@@ -44,6 +45,14 @@ pub const fn message_actor(from_present: bool, sender_chat_present: bool) -> Mes
 #[must_use]
 pub const fn message_target_observable(reply_author_present: bool, _is_self_reply: bool) -> bool {
     reply_author_present
+}
+
+/// Edits preserve observable reply relationships, but do not represent a new
+/// interaction. This guard leaves all non-edit attribution and text checks
+/// to the caller.
+#[must_use]
+pub const fn new_interaction_allowed(is_edit: bool) -> bool {
+    !is_edit
 }
 
 /// The membership transition a chat-member update represents.

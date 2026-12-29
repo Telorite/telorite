@@ -20,7 +20,9 @@ public-contract breaks use minor releases.
   policy for reply targets. Keep the reply message reference without
   attributing a fake user or creating a false interaction. Retain the
   observable author of self-replies as `target`, without treating them
-  as interactions.
+  as interactions. Edited replies retain the observable original author and
+  reply target (not an inferred editor) and preserve `reply_other`, but
+  `interaction` no longer treats an edit as another send.
 - In text-fold operations, discard orphan combining marks, break mark
   adjacency across discarded characters, classify marks before alphabetic
   letters using the normalization crate's Unicode data, and normalize the

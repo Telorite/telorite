@@ -38,5 +38,22 @@ for name in ExecutorPollingContract LeaseContinuation CleanupFeedbackOwnership R
 done
 python3 "$repo/scripts/check_drafter_abort_contract.py" --formal --lean "${LEAN:-lean}"
 python3 "$repo/scripts/check_whole_pass_contract.py" --lean "${LEAN:-lean}"
+# Independently frozen Event Ops role and fold-class models. The generators
+# operate only on public contract classes, not Rust implementation output.
+for name in EventOpsFoldClassContract EventOpsEditProjectionContract; do
+  cp -- "$source/$name.lean" "$work/"
+  LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true -o "$name.olean" "$name.lean" > "$name.log"
+  diff -u "$source/$name.axioms.txt" "$name.log"
+  cat "$name.log"
+done
+cp -- "$source"/{generate_event_ops_fold_contract,generate_event_ops_edit_projection}.py "$work/"
+python3 generate_event_ops_fold_contract.py
+python3 generate_event_ops_edit_projection.py
+python3 -c 'from pathlib import Path; import hashlib; expected={"EventOpsFoldClassTraces.tsv":"d5d772fe72530df4d6c50300fc44fc012cd0b7e01de2a59a2cd4e772660e7252","EventOpsEditProjectionTraces.tsv":"be4afbaa0e50052de46bdead36eb136d44487115e6709f14505f1f9290eef2bc"}; assert all(hashlib.sha256(Path(p).read_bytes()).hexdigest()==h for p,h in expected.items())'
+for name in EventOpsFoldClassWitnesses EventOpsEditProjectionWitnesses; do
+  cmp "$source/$name.lean" "$name.lean"
+  LEAN_PATH="$work${LEAN_PATH:+:$LEAN_PATH}" "${LEAN:-lean}" -DwarningAsError=true "$name.lean"
+done
+echo "PASS: independent EventOps 341 fold-class and 128 edit-role witnesses"
 cd "$source"
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_extract

@@ -14,6 +14,8 @@ fn cleanroom_telegram_identity_matrix() {
     let mut count = 0;
     let mut unsupported = 0;
     let mut checked = 0;
+    let mut edits = 0;
+    let mut distinct_edits = 0;
     for line in include_str!("fixtures/cleanroom/telegram.jsonl").lines() {
         let row: Value = serde_json::from_str(line).unwrap();
         let id = row["case_id"].as_str().unwrap();
@@ -86,6 +88,10 @@ fn cleanroom_telegram_identity_matrix() {
             // Frozen oracle distinguishes performer and subject; the public
             // Telorite member event contract intentionally projects subject.
             user(&expected["target"])
+        } else if edited {
+            // Approved public projection: the observed original author is the
+            // actor for an edit. The independent oracle's editor remains unknown.
+            user(&expected["author"])
         } else {
             user(&expected["actor"])
         };
@@ -104,20 +110,16 @@ fn cleanroom_telegram_identity_matrix() {
         assert_eq!(reply_present(&e), reply_id.is_some(), "{id}: reply present");
         checked += 4;
 
-        // The independent app-level oracle says Telegram does not expose an
-        // editor identity, whereas this API may project the observed author.
-        // Until that public role is resolved, forbid unrelated/fake identities
-        // but do not claim independent editor attribution is tested/proved.
-        if edited && user(&expected["author"]).is_some() {
-            assert!(
-                e.actor.is_none() || e.actor == user(&expected["author"]),
-                "{id}: unrelated editor"
-            );
-        } else {
-            assert_eq!(e.actor, actor, "{id}: actor");
-        }
+        assert_eq!(e.actor, actor, "{id}: actor");
         checked += 1;
-        if !edited {
+        if edited {
+            edits += 1;
+            let other = matches!((&actor, &target), (Some(a), Some(t)) if a != t);
+            distinct_edits += usize::from(other);
+            assert_eq!(reply_other(&e), other, "{id}: edited reply relationship");
+            assert!(interaction(&e).is_none(), "{id}: edit cannot create a new interaction");
+            checked += 2;
+        } else {
             let other = kind == "message"
                 && expected["personal_reply"].as_array().is_some_and(|p| p[0] != p[1]);
             assert_eq!(reply_other(&e), other, "{id}: distinct user reply");
@@ -139,7 +141,9 @@ fn cleanroom_telegram_identity_matrix() {
     }
     assert_eq!(count, 102);
     assert_eq!(unsupported, 5);
-    assert_eq!(checked, 97 * 17 + 55 * 2, "independent field assertion inventory");
+    assert_eq!(edits, 42, "all supported edit rows");
+    assert_eq!(distinct_edits, 6, "edited known distinct author/target rows");
+    assert_eq!(checked, 97 * 19, "independent field assertion inventory");
 }
 
 // These optional fields are absent from the existing frozen identity corpus.

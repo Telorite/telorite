@@ -1094,3 +1094,11 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_drafter_preview_failure_limit.proof.refines"
 axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.EventOpsPolicy.newInteractionAllowed_iff"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_new_interaction_allowed.proof.refines"
+axioms = ["Quot.sound", "propext"]

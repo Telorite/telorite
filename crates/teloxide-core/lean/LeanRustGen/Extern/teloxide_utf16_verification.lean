@@ -197,6 +197,9 @@ def teloxide_utf16_verification.model_message_actor.rs : type_of% @teloxide_utf1
 @[extern "rs:crate::model_message_target_observable(_,_)"]
 def teloxide_utf16_verification.model_message_target_observable.rs : type_of% @teloxide_utf16_verification.model_message_target_observable := @teloxide_utf16_verification.model_message_target_observable
 
+@[extern "rs:crate::model_new_interaction_allowed(_)"]
+def teloxide_utf16_verification.model_new_interaction_allowed.rs : type_of% @teloxide_utf16_verification.model_new_interaction_allowed := @teloxide_utf16_verification.model_new_interaction_allowed
+
 @[extern "rs:crate::model_member_transition(_,_)"]
 def teloxide_utf16_verification.model_member_transition.rs : type_of% @teloxide_utf16_verification.model_member_transition := @teloxide_utf16_verification.model_member_transition
 

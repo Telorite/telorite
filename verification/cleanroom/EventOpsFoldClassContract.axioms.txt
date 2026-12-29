@@ -1,0 +1,9 @@
+'retain_shape' does not depend on any axioms
+'retain_idempotent' depends on axioms: [propext]
+'retain_no_barriers' depends on axioms: [propext]
+'no_orphan_head' does not depend on any axioms
+'separator_resets' does not depend on any axioms
+'unavailable_resets' does not depend on any axioms
+'empty_rejected' does not depend on any axioms
+'retained_admission_stable' depends on axioms: [propext]
+'prepared_agrees_if_stable' does not depend on any axioms

@@ -1275,6 +1275,9 @@ lean_rust::lean! {
     def message_target_observable (reply_author_present self_reply : Bool) : Bool :=
       Teloxide.EventOpsPolicy.messageTargetObservable reply_author_present self_reply
 
+    def new_interaction_allowed (is_edit : Bool) : Bool :=
+      Teloxide.EventOpsPolicy.newInteractionAllowed is_edit
+
     def member_transition (was_present is_present : Bool) : Std.U8 :=
       Teloxide.EventOpsPolicy.memberTransition was_present is_present
 
@@ -1304,6 +1307,11 @@ pub fn model_message_actor(from_present: bool, sender_chat_present: bool) -> u8 
 #[lean_rust::model(refines = event_ops_spec::message_target_observable)]
 pub fn model_message_target_observable(reply_author_present: bool, self_reply: bool) -> bool {
     event_ops_policy::message_target_observable(reply_author_present, self_reply)
+}
+
+#[lean_rust::model(refines = event_ops_spec::new_interaction_allowed)]
+pub fn model_new_interaction_allowed(is_edit: bool) -> bool {
+    event_ops_policy::new_interaction_allowed(is_edit)
 }
 
 #[lean_rust::model(refines = event_ops_spec::member_transition)]

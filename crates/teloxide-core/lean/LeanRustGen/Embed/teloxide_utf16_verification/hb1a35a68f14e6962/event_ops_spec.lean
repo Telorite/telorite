@@ -9,6 +9,9 @@ def message_actor (from_present sender_chat_present : Bool) : Std.U8 :=
 def message_target_observable (reply_author_present self_reply : Bool) : Bool :=
   Teloxide.EventOpsPolicy.messageTargetObservable reply_author_present self_reply
 
+def new_interaction_allowed (is_edit : Bool) : Bool :=
+  Teloxide.EventOpsPolicy.newInteractionAllowed is_edit
+
 def member_transition (was_present is_present : Bool) : Std.U8 :=
   Teloxide.EventOpsPolicy.memberTransition was_present is_present
 

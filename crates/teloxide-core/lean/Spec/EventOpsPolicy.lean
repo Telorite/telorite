@@ -45,6 +45,17 @@ def messageActor (fromPresent senderChatPresent : Bool) : U8 :=
 def messageTargetObservable (replyAuthorPresent _selfReply : Bool) : Bool :=
   replyAuthorPresent
 
+-- A new interaction is ineligible for every edit, independently of
+-- the observable reply relationship and command text. The adapter owns
+-- event-kind classification and the pre-existing non-edit guards.
+def newInteractionAllowed (isEdit : Bool) : Bool :=
+  if isEdit then false else true
+
+@[utf16_audit]
+theorem newInteractionAllowed_iff (isEdit : Bool) :
+    newInteractionAllowed isEdit = true ↔ isEdit = false := by
+  cases isEdit <;> decide
+
 def memberTransition (wasPresent isPresent : Bool) : U8 :=
   if !wasPresent && isPresent then 1#u8
   else if wasPresent && !isPresent then 2#u8

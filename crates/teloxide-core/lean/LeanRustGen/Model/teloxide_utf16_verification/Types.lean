@@ -80,7 +80,7 @@ inductive ephemeral_address_policy.EphemeralSendMode where
 | Receiver : ephemeral_address_policy.EphemeralSendMode
 
 /-- [teloxide_utf16_verification::event_ops_policy::MessageActor]
-    Source: 'src/event_ops_policy.rs', lines 16:0-24:1
+    Source: 'src/event_ops_policy.rs', lines 17:0-25:1
     Visibility: public -/
 @[discriminant isize]
 inductive event_ops_policy.MessageActor where
@@ -89,7 +89,7 @@ inductive event_ops_policy.MessageActor where
 | None : event_ops_policy.MessageActor
 
 /-- [teloxide_utf16_verification::event_ops_policy::MemberTransition]
-    Source: 'src/event_ops_policy.rs', lines 51:0-58:1
+    Source: 'src/event_ops_policy.rs', lines 60:0-67:1
     Visibility: public -/
 @[discriminant isize]
 inductive event_ops_policy.MemberTransition where
@@ -98,7 +98,7 @@ inductive event_ops_policy.MemberTransition where
 | Left : event_ops_policy.MemberTransition
 
 /-- [teloxide_utf16_verification::event_ops_policy::ReactionActor]
-    Source: 'src/event_ops_policy.rs', lines 81:0-89:1
+    Source: 'src/event_ops_policy.rs', lines 90:0-98:1
     Visibility: public -/
 @[discriminant isize]
 inductive event_ops_policy.ReactionActor where
@@ -107,7 +107,7 @@ inductive event_ops_policy.ReactionActor where
 | AnonymousAggregate : event_ops_policy.ReactionActor
 
 /-- [teloxide_utf16_verification::event_ops_policy::FoldClass]
-    Source: 'src/event_ops_policy.rs', lines 112:0-119:1
+    Source: 'src/event_ops_policy.rs', lines 121:0-128:1
     Visibility: public -/
 @[discriminant isize]
 inductive event_ops_policy.FoldClass where

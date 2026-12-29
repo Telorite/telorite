@@ -241,7 +241,7 @@ def ephemeral_address_policy.EphemeralSendMode.from_address
       else ok ephemeral_address_policy.EphemeralSendMode.EmptyParameters
 
 /-- [teloxide_utf16_verification::event_ops_policy::message_actor]:
-    Source: 'src/event_ops_policy.rs', lines 31:0-39:1
+    Source: 'src/event_ops_policy.rs', lines 32:0-40:1
     Visibility: public -/
 def event_ops_policy.message_actor
   (from_present : Bool) (sender_chat_present : Bool) :
@@ -255,14 +255,21 @@ def event_ops_policy.message_actor
     else ok event_ops_policy.MessageActor.None
 
 /-- [teloxide_utf16_verification::event_ops_policy::message_target_observable]:
-    Source: 'src/event_ops_policy.rs', lines 45:0-47:1
+    Source: 'src/event_ops_policy.rs', lines 46:0-48:1
     Visibility: public -/
 def event_ops_policy.message_target_observable
   (reply_author_present : Bool) (_is_self_reply : Bool) : Result Bool := do
   ok reply_author_present
 
+/-- [teloxide_utf16_verification::event_ops_policy::new_interaction_allowed]:
+    Source: 'src/event_ops_policy.rs', lines 54:0-56:1
+    Visibility: public -/
+def event_ops_policy.new_interaction_allowed
+  (is_edit : Bool) : Result Bool := do
+  ok (¬ is_edit)
+
 /-- [teloxide_utf16_verification::event_ops_policy::member_transition]:
-    Source: 'src/event_ops_policy.rs', lines 62:0-68:1
+    Source: 'src/event_ops_policy.rs', lines 71:0-77:1
     Visibility: public -/
 def event_ops_policy.member_transition
   (was_present : Bool) (is_present : Bool) :
@@ -279,7 +286,7 @@ def event_ops_policy.member_transition
     else ok event_ops_policy.MemberTransition.None
 
 /-- [teloxide_utf16_verification::event_ops_policy::member_kind_present]:
-    Source: 'src/event_ops_policy.rs', lines 75:0-77:1
+    Source: 'src/event_ops_policy.rs', lines 84:0-86:1
     Visibility: public -/
 def event_ops_policy.member_kind_present
   (kind_code : Std.U8) (restricted_is_member : Bool) : Result Bool := do
@@ -296,7 +303,7 @@ def event_ops_policy.member_kind_present
            else ok false
 
 /-- [teloxide_utf16_verification::event_ops_policy::reaction_actor]:
-    Source: 'src/event_ops_policy.rs', lines 94:0-108:1
+    Source: 'src/event_ops_policy.rs', lines 103:0-117:1
     Visibility: public -/
 def event_ops_policy.reaction_actor
   (aggregate : Bool) (user_present : Bool) (chat_present : Bool) :
@@ -313,7 +320,7 @@ def event_ops_policy.reaction_actor
       else ok event_ops_policy.ReactionActor.AnonymousAggregate
 
 /-- [teloxide_utf16_verification::event_ops_policy::fold_keeps]:
-    Source: 'src/event_ops_policy.rs', lines 126:0-132:1
+    Source: 'src/event_ops_policy.rs', lines 135:0-141:1
     Visibility: public -/
 def event_ops_policy.fold_keeps
   (have_base : Bool) («class» : event_ops_policy.FoldClass) :
@@ -325,7 +332,7 @@ def event_ops_policy.fold_keeps
   | event_ops_policy.FoldClass.Other => ok false
 
 /-- [teloxide_utf16_verification::event_ops_policy::fold_base_after]:
-    Source: 'src/event_ops_policy.rs', lines 138:0-144:1
+    Source: 'src/event_ops_policy.rs', lines 147:0-153:1
     Visibility: public -/
 def event_ops_policy.fold_base_after
   (have_base : Bool) («class» : event_ops_policy.FoldClass) :
@@ -2375,7 +2382,7 @@ def model_timestamp_floor
   timestamp_floor_policy.floor_seconds seconds nanos
 
 /-- [teloxide_utf16_verification::model_message_actor]:
-    Source: 'src/lib.rs', lines 1296:0-1302:1
+    Source: 'src/lib.rs', lines 1299:0-1305:1
     Visibility: public -/
 def model_message_actor
   (from_present : Bool) (sender_chat_present : Bool) : Result Std.U8 := do
@@ -2386,14 +2393,20 @@ def model_message_actor
   | event_ops_policy.MessageActor.None => ok 2#u8
 
 /-- [teloxide_utf16_verification::model_message_target_observable]:
-    Source: 'src/lib.rs', lines 1305:0-1307:1
+    Source: 'src/lib.rs', lines 1308:0-1310:1
     Visibility: public -/
 def model_message_target_observable
   (reply_author_present : Bool) (self_reply : Bool) : Result Bool := do
   event_ops_policy.message_target_observable reply_author_present self_reply
 
+/-- [teloxide_utf16_verification::model_new_interaction_allowed]:
+    Source: 'src/lib.rs', lines 1313:0-1315:1
+    Visibility: public -/
+def model_new_interaction_allowed (is_edit : Bool) : Result Bool := do
+  event_ops_policy.new_interaction_allowed is_edit
+
 /-- [teloxide_utf16_verification::model_member_transition]:
-    Source: 'src/lib.rs', lines 1310:0-1316:1
+    Source: 'src/lib.rs', lines 1318:0-1324:1
     Visibility: public -/
 def model_member_transition
   (was_present : Bool) (is_present : Bool) : Result Std.U8 := do
@@ -2404,14 +2417,14 @@ def model_member_transition
   | event_ops_policy.MemberTransition.Left => ok 2#u8
 
 /-- [teloxide_utf16_verification::model_member_kind_present]:
-    Source: 'src/lib.rs', lines 1319:0-1321:1
+    Source: 'src/lib.rs', lines 1327:0-1329:1
     Visibility: public -/
 def model_member_kind_present
   (kind : Std.U8) (restricted_is_member : Bool) : Result Bool := do
   event_ops_policy.member_kind_present kind restricted_is_member
 
 /-- [teloxide_utf16_verification::model_reaction_actor]:
-    Source: 'src/lib.rs', lines 1324:0-1330:1
+    Source: 'src/lib.rs', lines 1332:0-1338:1
     Visibility: public -/
 def model_reaction_actor
   (aggregate : Bool) (user_present : Bool) (chat_present : Bool) :
@@ -2425,7 +2438,7 @@ def model_reaction_actor
   | event_ops_policy.ReactionActor.AnonymousAggregate => ok 2#u8
 
 /-- [teloxide_utf16_verification::model_fold_keeps]:
-    Source: 'src/lib.rs', lines 1333:0-1342:1
+    Source: 'src/lib.rs', lines 1341:0-1350:1
     Visibility: public -/
 def model_fold_keeps (have_base : Bool) (cls : Std.U8) : Result Bool := do
   let «class» ←
@@ -2438,7 +2451,7 @@ def model_fold_keeps (have_base : Bool) (cls : Std.U8) : Result Bool := do
   event_ops_policy.fold_keeps have_base «class»
 
 /-- [teloxide_utf16_verification::model_fold_base_after]:
-    Source: 'src/lib.rs', lines 1345:0-1354:1
+    Source: 'src/lib.rs', lines 1353:0-1362:1
     Visibility: public -/
 def model_fold_base_after (have_base : Bool) (cls : Std.U8) : Result Bool := do
   let «class» ←
@@ -2978,7 +2991,7 @@ def polling_admission_policy.after_event
               else ok phase
 
 /-- [teloxide_utf16_verification::model_polling_admission_event]:
-    Source: 'src/lib.rs', lines 1383:0-1385:1
+    Source: 'src/lib.rs', lines 1391:0-1393:1
     Visibility: public -/
 def model_polling_admission_event
   (phase : Std.U8) (event : Std.U8) : Result Std.U8 := do
@@ -2993,7 +3006,7 @@ def polling_admission_policy.may_continue
   else ok (phase = 0#u8)
 
 /-- [teloxide_utf16_verification::model_polling_admission_continue]:
-    Source: 'src/lib.rs', lines 1388:0-1390:1
+    Source: 'src/lib.rs', lines 1396:0-1398:1
     Visibility: public -/
 def model_polling_admission_continue
   (phase : Std.U8) (owned_future : Bool) : Result Bool := do
@@ -3006,7 +3019,7 @@ def polling_admission_policy.strictly_increasing
   ok (previous < candidate)
 
 /-- [teloxide_utf16_verification::model_polling_admission_order]:
-    Source: 'src/lib.rs', lines 1393:0-1395:1
+    Source: 'src/lib.rs', lines 1401:0-1403:1
     Visibility: public -/
 def model_polling_admission_order
   (previous : Std.I64) (candidate : Std.I64) : Result Bool := do
@@ -3023,7 +3036,7 @@ def polling_admission_policy.offset_after
   else ok previous
 
 /-- [teloxide_utf16_verification::model_polling_admission_offset]:
-    Source: 'src/lib.rs', lines 1398:0-1400:1
+    Source: 'src/lib.rs', lines 1406:0-1408:1
     Visibility: public -/
 def model_polling_admission_offset
   (previous : Std.I64) (candidate : Std.I64) (confirmed : Bool) :
@@ -3040,14 +3053,14 @@ def polling_admission_policy.ack_offset
   else ok none
 
 /-- [teloxide_utf16_verification::model_polling_admission_ack]:
-    Source: 'src/lib.rs', lines 1403:0-1405:1
+    Source: 'src/lib.rs', lines 1411:0-1413:1
     Visibility: public -/
 def model_polling_admission_ack
   (phase : Std.U8) (admitted : Std.I64) : Result (Option Std.I64) := do
   polling_admission_policy.ack_offset phase admitted
 
 /-- [teloxide_utf16_verification::model_drafter_confirmation]:
-    Source: 'src/lib.rs', lines 1431:0-1438:1
+    Source: 'src/lib.rs', lines 1439:0-1446:1
     Visibility: public -/
 def model_drafter_confirmation
   (matching : Bool) (retained : Bool) : Result Std.U8 := do
@@ -3058,14 +3071,14 @@ def model_drafter_confirmation
   | drafter_confirmation_policy.Confirmation.WithOutput => ok 2#u8
 
 /-- [teloxide_utf16_verification::model_drafter_restore_on_rejection]:
-    Source: 'src/lib.rs', lines 1441:0-1443:1
+    Source: 'src/lib.rs', lines 1449:0-1451:1
     Visibility: public -/
 def model_drafter_restore_on_rejection
   (rejected : Bool) (retained : Bool) : Result Bool := do
   drafter_confirmation_policy.restore_after_rejection rejected retained
 
 /-- [teloxide_utf16_verification::model_drafter_abort_delete]:
-    Source: 'src/lib.rs', lines 1446:0-1453:1
+    Source: 'src/lib.rs', lines 1454:0-1461:1
     Visibility: public -/
 def model_drafter_abort_delete
   (acknowledged : Bool) (refused : Bool) (retained : Bool) :
@@ -3083,14 +3096,14 @@ def model_drafter_abort_delete
     ok 2#u8
 
 /-- [teloxide_utf16_verification::model_drafter_preview_failure_count]:
-    Source: 'src/lib.rs', lines 1474:0-1476:1
+    Source: 'src/lib.rs', lines 1482:0-1484:1
     Visibility: public -/
 def model_drafter_preview_failure_count
   (previous : Std.U32) (confirmed : Bool) : Result Std.U32 := do
   drafter_preview_failure_policy.count_after_observation previous confirmed
 
 /-- [teloxide_utf16_verification::model_drafter_preview_failure_limit]:
-    Source: 'src/lib.rs', lines 1479:0-1481:1
+    Source: 'src/lib.rs', lines 1487:0-1489:1
     Visibility: public -/
 def model_drafter_preview_failure_limit
   (count : Std.U32) (limit : Option Std.U32) : Result Bool := do

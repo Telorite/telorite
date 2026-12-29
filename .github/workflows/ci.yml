@@ -562,6 +562,7 @@ jobs:
             anonymous_reply_to_real_user_cannot_create_interaction \
             reply_to_sender_chat_without_compatibility_from_keeps_reference \
             edited_reply_to_sender_chat_has_no_user_interaction \
+            edit_keeps_reply_relationship_without_creating_another_interaction \
             channel_posts_remain_outside_v1_subscriptions
           do
             grep -Fx "test $test_name ... ok" "$log"
@@ -578,6 +579,10 @@ jobs:
             "${features[@]}" --test review_event_ops_unicode18 -- --format pretty | tee "$log"
           grep -Fx "test cleanroom_unicode18_all_marks ... ok" "$log"
           grep -Fx "test cleanroom_unicode18_forward_assignment_boundary ... ok" "$log"
+          cargo "+$EVENT_OPS_TOOLCHAIN" test --locked -p telorite \
+            "${features[@]}" --test semantic_e02_independent_projection -- --format pretty | tee "$log"
+          grep -Fx "test independent_unicode_class_projection_and_pairs ... ok" "$log"
+          grep -Fx "test independent_hangul_recomposition_witness ... ok" "$log"
           cargo "+$EVENT_OPS_TOOLCHAIN" test --locked -p telorite \
             "${features[@]}" --test review_cleanroom_outbound -- --format pretty | tee "$log"
           grep -Fx "test cleanroom_outbound_runtime_matrix ... ok" "$log"
@@ -609,6 +614,9 @@ jobs:
           [[test]]
           name = "review_event_ops_unicode18"
           path = "$GITHUB_WORKSPACE/crates/teloxide/tests/review_event_ops_unicode18.rs"
+          [[test]]
+          name = "semantic_e02_independent_projection"
+          path = "$GITHUB_WORKSPACE/crates/teloxide/tests/semantic_e02_independent_projection.rs"
           EOF
           # Do not let a future change accidentally lower the declared floor.
           python3 -c 'import tomllib; d=tomllib.load(open("crates/teloxide/Cargo.toml","rb")); assert d["dependencies"]["unicode-normalization"]["version"] == "0.1.26"'
@@ -625,6 +633,11 @@ jobs:
             --test review_event_ops_unicode18 -- --format pretty | tee "$probe/report"
           grep -Fx "test cleanroom_unicode18_all_marks ... ok" "$probe/report"
           grep -Fx "test cleanroom_unicode18_forward_assignment_boundary ... ok" "$probe/report"
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo "+$EVENT_OPS_TOOLCHAIN" \
+            test --locked --manifest-path "$probe/Cargo.toml" --features event-ops \
+            --test semantic_e02_independent_projection -- --format pretty | tee "$probe/report"
+          grep -Fx "test independent_unicode_class_projection_and_pairs ... ok" "$probe/report"
+          grep -Fx "test independent_hangul_recomposition_witness ... ok" "$probe/report"
 
       - name: Test opt-in atomic dialogue storage
         if: ${{ matrix.rust == 'stable' }}

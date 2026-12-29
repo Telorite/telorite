@@ -1174,8 +1174,8 @@ items = [
 label = "refines"
 spec = "event_ops_spec.message_actor"
 spec_block = "crate::event_ops_spec"
-spec_hash = "sha256:916a0aad624eef3b161ae5220e02a8564cdfc7bf8c4e94573974a502277c9f5c"
-hash = "sha256:0426166299c204253bd0b649c94e65722589d5aa11064f61ce3b7a4e0cb4e78b"
+spec_hash = "sha256:4528306fad76ca18b97df885f6796c04fc4d67b1c50c5dabe73bf87201da237e"
+hash = "sha256:d787f6f817ccd4198727439dfebd2e357a0cf72067b0933b7c79a3d5ff2ba823"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/EventOpsPolicy.lean:9"
@@ -1192,11 +1192,29 @@ items = [
 label = "refines"
 spec = "event_ops_spec.message_target_observable"
 spec_block = "crate::event_ops_spec"
-spec_hash = "sha256:916a0aad624eef3b161ae5220e02a8564cdfc7bf8c4e94573974a502277c9f5c"
-hash = "sha256:839551d035af1b54f646693f38ff81904291eb641dafddb837a80f4c70f2617e"
+spec_hash = "sha256:4528306fad76ca18b97df885f6796c04fc4d67b1c50c5dabe73bf87201da237e"
+hash = "sha256:c54589956518bee8cd92071c0165f2d637eaec187a415231068390fd86701d81"
 status = "proved"
 axioms = ["Quot.sound", "propext"]
 proof = "lean/Proofs/EventOpsPolicy.lean:18"
+
+[[model]]
+rust = "crate::model_new_interaction_allowed"
+lean = "teloxide_utf16_verification.model_new_interaction_allowed"
+items = [
+  { rust = "crate::event_ops_policy::new_interaction_allowed", hash = "sha256:ad40993155d88bf17c0d89c4d1c0e0ef7e288d63a5483ae5c014441431395726" },
+  { rust = "crate::model_new_interaction_allowed", hash = "sha256:45812df81d9f3c34be307b9bf50f45fe010e4721d65963af1dba1acde1df027a" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "event_ops_spec.new_interaction_allowed"
+spec_block = "crate::event_ops_spec"
+spec_hash = "sha256:4528306fad76ca18b97df885f6796c04fc4d67b1c50c5dabe73bf87201da237e"
+hash = "sha256:cc9697813f90ccada31df7fa322b5cb6dee5fbd66494a56ca5836fa55f6f6a91"
+status = "proved"
+axioms = ["Quot.sound", "propext"]
+proof = "lean/Proofs/EventOpsPolicy.lean:29"
 
 [[model]]
 rust = "crate::model_member_transition"
@@ -1211,11 +1229,11 @@ items = [
 label = "refines"
 spec = "event_ops_spec.member_transition"
 spec_block = "crate::event_ops_spec"
-spec_hash = "sha256:916a0aad624eef3b161ae5220e02a8564cdfc7bf8c4e94573974a502277c9f5c"
-hash = "sha256:11c6e34c1aa12ed2d9a5ee271e24f68dc65a248c47cfb9608c2154d4cea6fe01"
+spec_hash = "sha256:4528306fad76ca18b97df885f6796c04fc4d67b1c50c5dabe73bf87201da237e"
+hash = "sha256:cb9f62dcd3377c754641c00abf2b19d70a0d8ba86b1924357d56911da65c108e"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/EventOpsPolicy.lean:29"
+proof = "lean/Proofs/EventOpsPolicy.lean:38"
 
 [[model]]
 rust = "crate::model_member_kind_present"
@@ -1229,11 +1247,11 @@ items = [
 label = "refines"
 spec = "event_ops_spec.member_kind_present"
 spec_block = "crate::event_ops_spec"
-spec_hash = "sha256:916a0aad624eef3b161ae5220e02a8564cdfc7bf8c4e94573974a502277c9f5c"
-hash = "sha256:770cbe2f97acc5c631f35f4574b2d9dd315a7d7085cee04a4655cd212e5d9535"
+spec_hash = "sha256:4528306fad76ca18b97df885f6796c04fc4d67b1c50c5dabe73bf87201da237e"
+hash = "sha256:318e17759950285c8b5cfaffc75829108c37c36833d6ba49c6b76f879b8d32f2"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/EventOpsPolicy.lean:38"
+proof = "lean/Proofs/EventOpsPolicy.lean:47"
 
 [[model]]
 rust = "crate::model_reaction_actor"
@@ -1248,11 +1266,11 @@ items = [
 label = "refines"
 spec = "event_ops_spec.reaction_actor"
 spec_block = "crate::event_ops_spec"
-spec_hash = "sha256:916a0aad624eef3b161ae5220e02a8564cdfc7bf8c4e94573974a502277c9f5c"
-hash = "sha256:c3b5c00f3b941809074d08a45d06c544459890eadf248a8b785f746bacad8815"
+spec_hash = "sha256:4528306fad76ca18b97df885f6796c04fc4d67b1c50c5dabe73bf87201da237e"
+hash = "sha256:36ac6033798df414d12c946f9af15896b64e3b4b4668488c3961bdd336fb150c"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/EventOpsPolicy.lean:53"
+proof = "lean/Proofs/EventOpsPolicy.lean:62"
 
 [[model]]
 rust = "crate::model_fold_keeps"
@@ -1267,11 +1285,11 @@ items = [
 label = "refines"
 spec = "event_ops_spec.fold_keeps"
 spec_block = "crate::event_ops_spec"
-spec_hash = "sha256:916a0aad624eef3b161ae5220e02a8564cdfc7bf8c4e94573974a502277c9f5c"
-hash = "sha256:6fdc8ea8da688ab91aa1e7fe4e8d80e3c4f6d253c5a883079e36d5afdfc4a378"
+spec_hash = "sha256:4528306fad76ca18b97df885f6796c04fc4d67b1c50c5dabe73bf87201da237e"
+hash = "sha256:a84518310f28d5549b699e77d9fb5f356d805271022fbf3176f328974eee9947"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/EventOpsPolicy.lean:62"
+proof = "lean/Proofs/EventOpsPolicy.lean:71"
 
 [[model]]
 rust = "crate::model_fold_base_after"
@@ -1286,11 +1304,11 @@ items = [
 label = "refines"
 spec = "event_ops_spec.fold_base_after"
 spec_block = "crate::event_ops_spec"
-spec_hash = "sha256:916a0aad624eef3b161ae5220e02a8564cdfc7bf8c4e94573974a502277c9f5c"
-hash = "sha256:76d5478624f0939182952fd86c6202aa44e092a792c32d059cfadcb635af11aa"
+spec_hash = "sha256:4528306fad76ca18b97df885f6796c04fc4d67b1c50c5dabe73bf87201da237e"
+hash = "sha256:23cbfdb2315dc9357914ac0f6f8f2d8eb573d3b07520036ad467bc3d9c4b4116"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/EventOpsPolicy.lean:73"
+proof = "lean/Proofs/EventOpsPolicy.lean:82"
 
 [[model]]
 rust = "crate::model_polling_admission_event"

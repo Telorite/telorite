@@ -408,6 +408,12 @@ def teloxide_utf16_verification.model_message_target_observable.impl : type_of% 
 
 @[csimp] theorem teloxide_utf16_verification.model_message_target_observable.csimp : @event_ops_spec.message_target_observable = @teloxide_utf16_verification.model_message_target_observable.impl := rfl
 
+/-- `event_ops_spec.new_interaction_allowed` runs the Rust function `crate::model_new_interaction_allowed`: `teloxide_utf16_verification.model_new_interaction_allowed.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_new_interaction_allowed(_)"]
+def teloxide_utf16_verification.model_new_interaction_allowed.impl : type_of% @event_ops_spec.new_interaction_allowed := @event_ops_spec.new_interaction_allowed
+
+@[csimp] theorem teloxide_utf16_verification.model_new_interaction_allowed.csimp : @event_ops_spec.new_interaction_allowed = @teloxide_utf16_verification.model_new_interaction_allowed.impl := rfl
+
 /-- `event_ops_spec.member_transition` runs the Rust function `crate::model_member_transition`: `teloxide_utf16_verification.model_member_transition.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_member_transition(_,_)"]
 def teloxide_utf16_verification.model_member_transition.impl : type_of% @event_ops_spec.member_transition := @event_ops_spec.member_transition

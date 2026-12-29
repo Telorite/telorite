@@ -278,8 +278,8 @@ fn class_window_sets(
 }
 
 /// A candidate that failed admission: it sleeps until `until` and is then
-/// re-inserted into the candidate heap. The reference is re-validated on
-/// promotion, so a lane entry whose head changed wakes the current head.
+/// re-inserted into the candidate heap. The exact ticket and lane
+/// lifetime are re-validated before a wake can affect blocked state.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct BlockedJob {
     until: Instant,
@@ -291,6 +291,10 @@ struct BlockedJob {
     /// live blocked state when it surfaces.
     generation: u64,
     reference: CandidateRef,
+    // Lane keys can be reused after retirement, and a lifetime can
+    // change heads. Neither event transfers an old wake token.
+    lane_origin: Option<JobId>,
+    job: JobId,
 }
 
 impl Ord for BlockedJob {
@@ -303,6 +307,8 @@ impl Ord for BlockedJob {
             .then_with(|| self.until.cmp(&other.until))
             .then_with(|| self.generation.cmp(&other.generation))
             .then_with(|| self.reference.cmp(&other.reference))
+            .then_with(|| self.lane_origin.cmp(&other.lane_origin))
+            .then_with(|| self.job.cmp(&other.job))
     }
 }
 
@@ -1164,37 +1170,35 @@ impl SchedulerState {
                         self.stale_candidates += 1;
                     }
                     if was_lane_head && lane_state.in_blocked_heap {
-                        if lane_state.pending.iter().any(|&(_, id)| self.jobs.contains_key(&id)) {
-                            // A successor survives, but the current node's
-                            // deadline was computed for the cancelled
-                            // head's weight/scope and would hold the
-                            // successor back. Wake the lane immediately
-                            // with a fresh node; the old node is accounted
-                            // stale (its generation no longer matches) and
-                            // never touches the lane when it surfaces.
-                            // The counter wraps after 2^64 wake nodes
-                            // (astronomically unreachable); in the wrap
-                            // epoch a very old node could collide with a
-                            // fresh generation, which would only re-push a
-                            // lane head early once - acceptable for the
-                            // draft model.
-                            lane_state.blocked_generation =
-                                lane_state.blocked_generation.wrapping_add(1);
-                            self.stale_blocked += 1;
-                            self.blocked.push(Reverse(BlockedJob {
-                                until: now,
-                                permanent: false,
-                                generation: lane_state.blocked_generation,
-                                reference: CandidateRef::Lane(lane),
-                            }));
-                        } else {
-                            // No live pending job left: the node is dead
-                            // and accounted for compaction. Clear the
-                            // lane's blocked flag together with the node:
-                            // a later job on the same lane must be able to
-                            // become a candidate again.
-                            self.stale_blocked += 1;
-                            lane_state.in_blocked_heap = false;
+                        // The old head's node is now stale, regardless of
+                        // whether the lane has a successor or is retired.
+                        lane_state.blocked_generation =
+                            lane_state.blocked_generation.wrapping_add(1);
+                        self.stale_blocked += 1;
+                        lane_state.in_blocked_heap = false;
+                        if wake_lane {
+                            // Ordinary cancellation can give the exact
+                            // next head an immediate wake. Replacement
+                            // cannot: its inherited slot is inserted only
+                            // after removal, and must be offered directly.
+                            while let Some(&(_, id)) = lane_state.pending.first() {
+                                if self.jobs.contains_key(&id) {
+                                    break;
+                                }
+                                lane_state.pending.pop_first();
+                                lane_state.stale -= 1;
+                            }
+                            if let Some(&(_, successor)) = lane_state.pending.first() {
+                                lane_state.in_blocked_heap = true;
+                                self.blocked.push(Reverse(BlockedJob {
+                                    until: now,
+                                    permanent: false,
+                                    generation: lane_state.blocked_generation,
+                                    reference: CandidateRef::Lane(lane),
+                                    lane_origin: Some(lane_state.origin),
+                                    job: successor,
+                                }));
+                            }
                         }
                     }
                 }
@@ -1626,9 +1630,8 @@ impl SchedulerState {
         self.stale_blocked = 0;
     }
 
-    /// Whether a blocked node is still live: a job node dies with its job;
-    /// a lane node dies when the lane has no live pending job or when its
-    /// generation no longer matches the lane's current blocked node.
+    /// Whether a blocked node owns the exact current waiting state:
+    /// job identity, blocked generation and, for lanes, origin and head.
     fn blocked_node_alive(&self, node: BlockedJob) -> bool {
         blocked_node_alive(node, &self.jobs, &self.lanes)
     }
@@ -1641,56 +1644,22 @@ impl SchedulerState {
             if top.0.permanent || top.0.until > now {
                 break;
             }
-            let BlockedJob { reference, generation, .. } = self.blocked.pop().unwrap().0;
-            match reference {
+            let node = self.blocked.pop().unwrap().0;
+            // Use the same exact check as deadline selection, compaction
+            // and rebuild. A stale node may not clear another ticket's flag.
+            if !self.blocked_node_alive(node) {
+                self.stale_blocked = self.stale_blocked.saturating_sub(1);
+                continue;
+            }
+            match node.reference {
                 CandidateRef::Job(job_id) => {
-                    // A dead reference was already counted in
-                    // `stale_blocked` when its job died; drop it here.
-                    if !self.jobs.contains_key(&job_id) {
-                        self.stale_blocked = self.stale_blocked.saturating_sub(1);
-                        continue;
-                    }
-                    let Some(job) = self.jobs.get(&job_id) else { continue };
-                    if job.not_before.is_some() {
-                        continue; // re-delayed somehow; the heap will wake it
-                    }
-                    if !job.in_blocked_heap || job.blocked_generation != generation {
-                        // A refund may have re-armed and then re-blocked this
-                        // owner while its old deadline was still in the heap.
-                        self.stale_blocked = self.stale_blocked.saturating_sub(1);
-                        continue;
-                    }
-                    self.jobs.get_mut(&job_id).expect("job exists").in_blocked_heap = false;
+                    let job = self.jobs.get_mut(&job_id).expect("live blocked job exists");
+                    job.in_blocked_heap = false;
                     self.push_job_candidate(job_id, now);
                 }
                 CandidateRef::Lane(lane) => {
-                    let Some(lane_state) = self.lanes.get_mut(&lane) else {
-                        self.stale_blocked = self.stale_blocked.saturating_sub(1);
-                        continue;
-                    };
-                    if generation != lane_state.blocked_generation {
-                        // A stale node (replaced by a fresh wake node): it
-                        // was accounted when it was superseded and must
-                        // never touch the lane's current blocked state.
-                        self.stale_blocked = self.stale_blocked.saturating_sub(1);
-                        continue;
-                    }
-                    if !lane_state.in_blocked_heap {
-                        // A refund re-armed the current lane head while this
-                        // old deadline was still waiting in the heap.
-                        self.stale_blocked = self.stale_blocked.saturating_sub(1);
-                        continue;
-                    }
-                    if !lane_state.pending.iter().any(|&(_, id)| self.jobs.contains_key(&id)) {
-                        // The current node of a lane with no live pending
-                        // job left: accounted when the last job died. The
-                        // lane flag is cleared defensively so the state is
-                        // self-healing even on unexpected paths.
-                        lane_state.in_blocked_heap = false;
-                        self.stale_blocked = self.stale_blocked.saturating_sub(1);
-                        continue;
-                    }
-                    lane_state.in_blocked_heap = false;
+                    self.lanes.get_mut(&lane).expect("live blocked lane exists").in_blocked_heap =
+                        false;
                     self.push_lane_head_candidate(lane, now);
                 }
             }
@@ -2081,26 +2050,25 @@ impl SchedulerState {
     /// lane node as live. `BLOCKED_FOREVER_DELAY` is used for zero-capacity
     /// windows and is ignored by `next_deadline`.
     fn block_candidate(&mut self, candidate: &Candidate, until: Instant, permanent: bool) {
-        let generation = if let Some(job) = self.jobs.get(&candidate.job) {
-            if let Some(lane) = job.meta.lane {
-                let lane_state = self.lanes.get_mut(&lane).expect("lane exists");
-                lane_state.in_blocked_heap = true;
-                lane_state.blocked_generation = lane_state.blocked_generation.wrapping_add(1);
-                lane_state.blocked_generation
-            } else {
-                let job = self.jobs.get_mut(&candidate.job).expect("job exists");
-                job.in_blocked_heap = true;
-                job.blocked_generation = job.blocked_generation.wrapping_add(1);
-                job.blocked_generation
-            }
+        let Some(job) = self.jobs.get(&candidate.job) else { return };
+        let (generation, lane_origin) = if let Some(lane) = job.meta.lane {
+            let lane_state = self.lanes.get_mut(&lane).expect("lane exists");
+            lane_state.in_blocked_heap = true;
+            lane_state.blocked_generation = lane_state.blocked_generation.wrapping_add(1);
+            (lane_state.blocked_generation, Some(lane_state.origin))
         } else {
-            0
+            let job = self.jobs.get_mut(&candidate.job).expect("job exists");
+            job.in_blocked_heap = true;
+            job.blocked_generation = job.blocked_generation.wrapping_add(1);
+            (job.blocked_generation, None)
         };
         self.blocked.push(Reverse(BlockedJob {
             until,
             permanent,
             generation,
             reference: self.reference_of(candidate),
+            lane_origin,
+            job: candidate.job,
         }));
     }
 
@@ -3022,13 +2990,28 @@ fn blocked_node_alive(
     lanes: &HashMap<OutboundLaneKey, LaneState>,
 ) -> bool {
     match node.reference {
-        CandidateRef::Job(job_id) => jobs
-            .get(&job_id)
-            .is_some_and(|job| job.in_blocked_heap && job.blocked_generation == node.generation),
+        CandidateRef::Job(job_id) => {
+            node.job == job_id
+                && node.lane_origin.is_none()
+                && jobs.get(&job_id).is_some_and(|job| {
+                    job.in_blocked_heap
+                        && job.blocked_generation == node.generation
+                        && job.not_before.is_none()
+                        && job.parked_in.is_none()
+                })
+        }
         CandidateRef::Lane(lane) => lanes.get(&lane).is_some_and(|state| {
             state.in_blocked_heap
+                && node.lane_origin == Some(state.origin)
                 && state.blocked_generation == node.generation
-                && state.pending.iter().any(|&(_, id)| jobs.contains_key(&id))
+                && state
+                    .pending
+                    .iter()
+                    .find(|(_, id)| jobs.contains_key(id))
+                    .is_some_and(|&(_, id)| id == node.job)
+                && jobs
+                    .get(&node.job)
+                    .is_some_and(|job| job.meta.lane == Some(lane) && job.parked_in.is_none())
         }),
     }
 }
@@ -5964,6 +5947,193 @@ mod tests {
         assert!(s.grant_ready(t0 + Duration::from_secs(1)).is_empty());
         // В T2 penalty истёк, light проходит.
         assert_eq!(jobs(&s.grant_ready(t0 + Duration::from_secs(3))), vec![light]);
+    }
+
+    #[test]
+    fn retired_blocked_lane_wake_cannot_change_reused_lane_admission() {
+        // Fresh-key control and reused-key case have identical legal
+        // deadlines and grants. Preserve a minority of stale nodes,
+        // select natural deadline cleanup, or rebuild unchanged limits.
+        // This is a finite local scheduler fixture, not request transport.
+        for mode in [
+            OutboundLaneMode::Serial,
+            OutboundLaneMode::OrderedStart,
+            OutboundLaneMode::BoundedOrderedStart(std::num::NonZeroUsize::new(2).unwrap()),
+        ] {
+            for reuse in [false, true] {
+                for cleanup in 0..=2 {
+                    let w = Duration::from_secs(10);
+                    let limits =
+                        OutboundLimits { global: vec![WindowLimit::new(2, w)], chat: vec![] };
+                    let mut s = scheduler(
+                        limits.clone(),
+                        AgingPolicy { quantum: Duration::from_secs(3600), max_boost: 255 },
+                    );
+                    let t0 = base();
+                    let at = |seconds| t0 + Duration::from_secs(seconds);
+                    let scope =
+                        |name| OutboundScope::Resource(OutboundResourceKey::shared_widget(name));
+                    let weighted = |scope, weight, lane| OutboundMeta {
+                        weight: NonZeroU32::new(weight).unwrap(),
+                        ..meta(scope, lane, OutboundPriority::HIGHEST)
+                    };
+                    let early_scope = scope("early");
+                    let old_scope = scope("old");
+                    let late_scope = scope("late");
+                    let new_scope = scope("new");
+                    for (scope, seconds) in [
+                        (early_scope.clone(), 8),
+                        (old_scope.clone(), 10),
+                        (late_scope.clone(), 40),
+                        (new_scope.clone(), 30),
+                    ] {
+                        s.penalize(scope, at(seconds));
+                    }
+                    let early = fifo(&mut s, weighted(early_scope, 1, None), t0);
+                    let old_lane = OutboundLaneKey(1);
+                    let old = s
+                        .enqueue_with_lane_mode(
+                            weighted(old_scope, 1, Some(old_lane)),
+                            mode,
+                            OutboundEnqueueMode::Fifo,
+                            usize::MAX,
+                            None,
+                            t0,
+                        )
+                        .unwrap()
+                        .job;
+                    let late = fifo(&mut s, weighted(late_scope, 1, None), t0);
+                    assert!(s.grant_ready(t0).is_empty());
+                    let obsolete = s
+                        .blocked
+                        .iter()
+                        .find(|node| node.0.reference == CandidateRef::Lane(old_lane))
+                        .unwrap()
+                        .0;
+                    assert!(s.blocked_node_alive(obsolete));
+                    s.cancel(old, t0);
+                    assert!(!s.lanes.contains_key(&old_lane));
+                    // One of three nodes is stale; compaction must not be
+                    // required for correctness of the remaining entries.
+                    assert!(s.blocked.iter().any(|node| node.0 == obsolete));
+                    let lane = if reuse { old_lane } else { OutboundLaneKey(2) };
+                    let waiting = s
+                        .enqueue_with_lane_mode(
+                            weighted(new_scope, 2, Some(lane)),
+                            mode,
+                            OutboundEnqueueMode::Fifo,
+                            usize::MAX,
+                            None,
+                            t0,
+                        )
+                        .unwrap()
+                        .job;
+                    assert!(s.grant_ready(t0).is_empty());
+                    assert!(!s.blocked_node_alive(obsolete), "{mode:?}/{reuse}/{cleanup}");
+                    let current = s
+                        .blocked
+                        .iter()
+                        .find(|node| {
+                            node.0.reference == CandidateRef::Lane(lane) && node.0.until == at(30)
+                        })
+                        .unwrap()
+                        .0;
+                    assert!(s.blocked_node_alive(current));
+                    if cleanup == 2 {
+                        s.set_limits(limits, t0).unwrap();
+                        assert!(s.grant_ready(t0).is_empty());
+                    }
+                    assert_eq!(s.next_deadline(t0), SchedulerWakeup::At(at(8)));
+                    assert_eq!(jobs(&s.grant_ready(at(8))), vec![early]);
+                    s.complete(early, OutboundCompletion::Success, at(8), at(8));
+                    if cleanup == 1 {
+                        assert_eq!(s.next_deadline(at(8)), SchedulerWakeup::At(at(30)));
+                    }
+                    assert!(s.grant_ready(at(10)).is_empty());
+                    let unrelated = fifo(&mut s, weighted(OutboundScope::Global, 1, None), at(11));
+                    assert_eq!(
+                        jobs(&s.grant_ready(at(11))),
+                        vec![unrelated],
+                        "{mode:?}/{reuse}/{cleanup}"
+                    );
+                    s.complete(unrelated, OutboundCompletion::Success, at(11), at(11));
+                    assert!(s.grant_ready(at(29)).is_empty());
+                    assert_eq!(jobs(&s.grant_ready(at(30))), vec![waiting]);
+                    if mode == OutboundLaneMode::OrderedStart {
+                        s.start(waiting, at(30));
+                    }
+                    s.complete(waiting, OutboundCompletion::Success, at(30), at(30));
+                    assert_eq!(jobs(&s.grant_ready(at(40))), vec![late]);
+                    s.complete(late, OutboundCompletion::Success, at(40), at(40));
+                    assert_eq!(s.snapshot().pending, 0);
+                    assert_eq!(s.next_deadline(at(40)), SchedulerWakeup::ExternalEvent);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn replacing_blocked_head_invalidates_exact_wake_before_new_slot() {
+        // Same lane lifetime and original sequence, different ticket.
+        // Preserve the old node with independent later deadlines while
+        // replacing its head; the successor must never become eligible
+        // until the replacement grants.
+        for delayed in [false, true] {
+            let w = Duration::from_secs(10);
+            let mut s = scheduler(
+                OutboundLimits { global: vec![WindowLimit::new(2, w)], chat: vec![] },
+                AgingPolicy { quantum: Duration::from_secs(3600), max_boost: 255 },
+            );
+            let t0 = base();
+            let at = |secs| t0 + Duration::from_secs(secs);
+            let scope = |name| OutboundScope::Resource(OutboundResourceKey::shared_widget(name));
+            let head_scope = scope("head");
+            let early_scope = scope("early");
+            let late_scope = scope("late");
+            let weighted =
+                |scope, priority, lane| meta(scope, lane, OutboundPriority::new(priority));
+            for (scope, secs) in
+                [(head_scope.clone(), 10), (early_scope.clone(), 8), (late_scope.clone(), 40)]
+            {
+                s.penalize(scope, at(secs));
+            }
+            let early = fifo(&mut s, weighted(early_scope, 255, None), t0);
+            let late = fifo(&mut s, weighted(late_scope, 255, None), t0);
+            let lane_key = OutboundLaneKey(1);
+            let lane = Some(lane_key);
+            let old = replace(&mut s, weighted(head_scope.clone(), 200, lane), 7, t0).job;
+            assert!(s.grant_ready(t0).is_empty());
+            let obsolete = s
+                .blocked
+                .iter()
+                .find(|node| node.0.reference == CandidateRef::Lane(lane_key))
+                .unwrap()
+                .0;
+            let successor = fifo(&mut s, weighted(OutboundScope::Global, 255, lane), t0);
+            s.penalize(head_scope.clone(), at(30));
+            let changed = s
+                .enqueue(
+                    weighted(head_scope, 254, lane),
+                    OutboundEnqueueMode::ReplacePending { user_key: 7 },
+                    usize::MAX,
+                    delayed.then_some(at(20)),
+                    t0,
+                )
+                .unwrap();
+            assert_eq!(changed.superseded, Some(old));
+            assert!(s.grant_ready(t0).is_empty());
+            assert!(!s.blocked_node_alive(obsolete));
+            assert_eq!(jobs(&s.grant_ready(at(8))), vec![early]);
+            s.complete(early, OutboundCompletion::Success, at(8), at(8));
+            assert!(s.grant_ready(at(10)).is_empty());
+            assert!(s.grant_ready(at(20)).is_empty());
+            assert_eq!(jobs(&s.grant_ready(at(30))), vec![changed.job]);
+            s.complete(changed.job, OutboundCompletion::Success, at(30), at(30));
+            assert_eq!(jobs(&s.grant_ready(at(30))), vec![successor]);
+            s.complete(successor, OutboundCompletion::Success, at(30), at(30));
+            assert_eq!(jobs(&s.grant_ready(at(40))), vec![late]);
+            assert_eq!(s.snapshot().pending, 0);
+        }
     }
 
     #[test]

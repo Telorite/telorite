@@ -352,6 +352,97 @@ async fn changed_parked_lane_head_orders_public_permits_at_refill() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn cancelled_blocked_lane_reuse_has_same_public_permit_trace_as_fresh_lane() {
+    use crate::outbound::types::OutboundResourceKey;
+
+    // Real public permits on a manually driven local paused actor.
+    // Fresh/reused lane keys have the same externally visible timeline.
+    for reuse in [false, true] {
+        let w = Duration::from_secs(10);
+        let mut cfg = settings_with(vec![window(2, w)], Vec::new());
+        cfg.aging = AgingPolicy { quantum: Duration::from_secs(3600), max_boost: 255 };
+        let (handle, mut actor) =
+            OutboundQueueHandle::new_with_class_limits(cfg, OutboundClassLimits::default())
+                .unwrap();
+        let anchor = tokio::time::Instant::now();
+        let scope = |name| OutboundScope::Resource(OutboundResourceKey::shared_widget(name));
+        let weighted = |scope, weight| OutboundMetadata {
+            scope,
+            ..global_metadata(OutboundPriority::HIGHEST, weight)
+        };
+        let early_scope = scope("early");
+        let old_scope = scope("old");
+        let late_scope = scope("late");
+        let new_scope = scope("new");
+        for (scope, secs) in [
+            (early_scope.clone(), 8),
+            (old_scope.clone(), 10),
+            (late_scope.clone(), 40),
+            (new_scope.clone(), 30),
+        ] {
+            handle.penalize(scope, Duration::from_secs(secs));
+        }
+        let old_lane = handle.serial_lane();
+        let mut early = handle.acquire(weighted(early_scope, 1));
+        let old = old_lane.acquire(weighted(old_scope, 1));
+        let mut late = handle.acquire(weighted(late_scope, 1));
+        for _ in 0..3 {
+            let cmd = actor.enqueue.recv().await.unwrap();
+            actor.handle_command(cmd);
+        }
+        assert!(actor.run_admission().await.is_some());
+        assert_eq!(actor.waiters.len(), 3);
+        drop(old);
+        assert!(actor.run_admission().await.is_some());
+        assert_eq!(actor.waiters.len(), 2);
+        let lane = if reuse { old_lane } else { handle.serial_lane() };
+        let mut waiting = lane.acquire(weighted(new_scope, 2));
+        let cmd = actor.enqueue.recv().await.unwrap();
+        actor.handle_command(cmd);
+        assert!(actor.run_admission().await.is_some());
+        assert_eq!(actor.waiters.len(), 3);
+        tokio::time::advance(Duration::from_secs(8)).await;
+        assert!(actor.run_admission().await.is_some());
+        let std::task::Poll::Ready(Ok(early)) = futures::poll!(&mut early) else {
+            panic!("early permit missing")
+        };
+        early.complete(OutboundCompletion::Success);
+        assert!(actor.run_admission().await.is_some());
+        tokio::time::advance(Duration::from_secs(2)).await;
+        assert!(actor.run_admission().await.is_some());
+        assert!(futures::poll!(&mut waiting).is_pending());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let mut other = handle.acquire(weighted(OutboundScope::Global, 1));
+        let cmd = actor.enqueue.recv().await.unwrap();
+        actor.handle_command(cmd);
+        assert!(actor.run_admission().await.is_some());
+        let std::task::Poll::Ready(Ok(other)) = futures::poll!(&mut other) else {
+            panic!("fresh/reused lane delayed unrelated permit: {reuse}")
+        };
+        assert_eq!(anchor.elapsed(), Duration::from_secs(11));
+        other.complete(OutboundCompletion::Success);
+        assert!(actor.run_admission().await.is_some());
+        tokio::time::advance(Duration::from_secs(19)).await;
+        assert!(actor.run_admission().await.is_some());
+        let std::task::Poll::Ready(Ok(waiting)) = futures::poll!(&mut waiting) else {
+            panic!("current lane deadline missed")
+        };
+        assert_eq!(anchor.elapsed(), Duration::from_secs(30));
+        waiting.complete(OutboundCompletion::Success);
+        assert!(actor.run_admission().await.is_some());
+        tokio::time::advance(w).await;
+        assert!(actor.run_admission().await.is_some());
+        let std::task::Poll::Ready(Ok(late)) = futures::poll!(&mut late) else {
+            panic!("late independent permit missing")
+        };
+        assert_eq!(anchor.elapsed(), Duration::from_secs(40));
+        late.complete(OutboundCompletion::Success);
+        assert!(actor.run_admission().await.is_some());
+        assert!(actor.waiters.is_empty());
+    }
+}
+
 #[test]
 fn oversized_capacity_returns_a_configuration_error() {
     let mut cfg = settings();

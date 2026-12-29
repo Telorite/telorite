@@ -57,6 +57,41 @@ LIFECYCLE_MUTANTS = {
 }
 
 
+LIFETIME_MUTANTS = {
+    "omit-origin": (
+        "l.origin == r.origin && l.job == r.job && l.member == r.member &&",
+        "l.job == r.job && l.member == r.member &&",
+    ),
+    "omit-head-job": (
+        "l.origin == r.origin && l.job == r.job && l.member == r.member &&",
+        "l.origin == r.origin && l.member == r.member &&",
+    ),
+    "omit-head-member": (
+        "l.origin == r.origin && l.job == r.job && l.member == r.member &&",
+        "l.origin == r.origin && l.job == r.job &&",
+    ),
+    "omit-generation": (
+        "    slot l r.kind == some r.stamp",
+        "    (slot l r.kind).any (fun stamp => stamp.deadline == r.stamp.deadline)",
+    ),
+    "omit-absolute-deadline": (
+        "    slot l r.kind == some r.stamp",
+        "    (slot l r.kind).any (fun stamp => stamp.generation == r.stamp.generation)",
+    ),
+    "omit-record-kind": (
+        "    slot l r.kind == some r.stamp",
+        "    (slot l .blocked == some r.stamp || slot l .aging == some r.stamp || slot l .candidate == some r.stamp)",
+    ),
+    "deadline-reads-stale-records": (
+        "def effectiveRecords (s : State) : List Ref := s.records.filter (valid s)",
+        "def effectiveRecords (s : State) : List Ref := s.records",
+    ),
+    "reset-same-head": (
+        "  | some l => if l.job == job && l.member == member then s\n              else {s with live := update s.live key (some (fresh l.origin job member))}",
+        "  | some l => {s with live := update s.live key (some (fresh l.origin job member))}",
+    ),
+}
+
 def check_model(lean, stem, mutants, require_fixed_decide=False):
     model = CLEANROOM / f"{stem}.lean"
     expected = CLEANROOM / f"{stem}.expected.txt"
@@ -88,14 +123,14 @@ def check_model(lean, stem, mutants, require_fixed_decide=False):
                     or not any(marker in log for marker in (
                         "unsolved goals", "Tactic `rfl` failed",
                         "omega could not prove", "Tactic `decide` proved",
-                        "Type mismatch", "Tactic `apply` failed"))):
+                        "Type mismatch", "Tactic `apply` failed", "Application type mismatch", "'change' tactic failed"))):
                 raise SystemExit(f"Abstract mutant {name} not rejected by proof:\n" + log)
             if require_fixed_decide:
                 if "Tactic `decide` proved" not in log:
                     raise SystemExit(f"Abstract mutant {name} did not reject fixed-scenario theorem")
                 if not any(marker in log for marker in (
                     "unsolved goals", "Tactic `rfl` failed", "omega could not prove",
-                    "Type mismatch", "Tactic `apply` failed",
+                    "Type mismatch", "Tactic `apply` failed", "Application type mismatch", "'change' tactic failed",
                 )):
                     raise SystemExit(f"Abstract mutant {name} did not reject general proof")
             print(f"REJECTED {stem}/{name}: proof failure (abstract model mutant only)")
@@ -109,6 +144,7 @@ def main():
     check_model(args.lean, "WholePassContract", WHOLE_PASS_MUTANTS)
     check_model(args.lean, "ParkedAgingContract", PARKED_AGING_MUTANTS, require_fixed_decide=True)
     check_model(args.lean, "SchedulerIndexLifecycle", LIFECYCLE_MUTANTS, require_fixed_decide=True)
+    check_model(args.lean, "LaneLifetimeContract", LIFETIME_MUTANTS, require_fixed_decide=True)
 
 
 if __name__ == "__main__":
